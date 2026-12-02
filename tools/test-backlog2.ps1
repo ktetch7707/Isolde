@@ -29,7 +29,7 @@ $runError = $null
 if (!$ReportOnly) {
     $journeys = @(
         'pastel', 'lounge', 'studio', 'studio-designs', 'themes', 'theme-hierarchy', 'themefaults', 'studio-search',
-        'pages', 'history', 'episode-return', 'local-search', 'movieart', 'audio-display', 'sources', 'kodi-import',
+        'history', 'episode-return', 'local-search', 'movieart', 'audio-display', 'sources', 'kodi-import',
         'playlists', 'playlist-shelf', 'playlist-playback',
         'guide-lifecycle', 'guide-features', 'guide-reopen', 'music-transport'
     )

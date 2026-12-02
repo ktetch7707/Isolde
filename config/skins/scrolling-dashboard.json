@@ -35,6 +35,12 @@
           "ids": []
         },
         "family": "app-bar",
+        "contentSlot": {
+          "schemaVersion": 1,
+          "id": "apps",
+          "label": "Apps",
+          "kind": "apps"
+        },
         "categoryId": "apps",
         "source": {
           "provider": "shell",
@@ -63,6 +69,12 @@
         },
         "id": "featured",
         "name": "Featured content",
+        "contentSlot": {
+          "schemaVersion": 1,
+          "id": "featured",
+          "label": "Featured content",
+          "kind": "media"
+        },
         "presentation": {
           "libraryKind": "movies",
           "libraryColumns": 5,
@@ -94,6 +106,12 @@
         },
         "id": "shows",
         "name": "TV shows",
+        "contentSlot": {
+          "schemaVersion": 1,
+          "id": "shows",
+          "label": "TV shows",
+          "kind": "media"
+        },
         "presentation": {
           "libraryKind": "shows",
           "libraryColumns": 5,

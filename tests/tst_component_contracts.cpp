@@ -206,12 +206,13 @@ ComponentContractTests::slotValidationPermitsAndRejectsComponentKinds()
     QVariantMap slotWithPermitted{
         {"schemaVersion", 1}, {"id", "slot-1"}, {"label", "Media actions"}, {"kind", "media"},
         {"permitted", QVariantList{QVariant("button"), QVariant("image")}}};
-    QVERIFY(!ComponentSchema::component(
+    const auto componentWithSlot = ComponentSchema::component(
                 QVariantMap{{"schemaVersion", 1}, {"id", "comp-1"}, {"componentType", "button"},
                             {"kind", "widget"}, {"widgetType", "button"}, {"name", "Slot fixture"},
                             {"size", "standard"}, {"contentSlot", slotWithPermitted}},
-                true, &error)
-                .isEmpty());
+                true, &error);
+    QVERIFY(!componentWithSlot.isEmpty());
+    QCOMPARE(componentWithSlot.value("contentSlot").toMap(), slotWithPermitted);
     QCOMPARE(error, QString());
 
     // contentSlot validation rejects a permitted kind that is too long.

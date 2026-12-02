@@ -235,6 +235,7 @@ def main():
             def stopped_status():
                 status=rpc(directory,'Isolde.PlaybackStatus')
                 return status if status.get('state')=='ended' else None
+            rpc(directory,'Isolde.PlaybackControl',{'action':'stop'})
             stopped=wait(stopped_status,'Cold playback Stop')
             if stopped.get('naturalEnd') is not False:raise RuntimeError('Cold return requires explicit Stop, not natural completion')
             print('GUIDE_EXPLICIT_STOP '+json.dumps(stopped),flush=True)

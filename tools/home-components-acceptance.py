@@ -1616,7 +1616,9 @@ def exercise_studio_designs(evidence, layout, key, capture, expect, enter_from_s
     named("apply",1);key("Return")
     expect(lambda:len(current().get("pages",[]))==1,"Created a named destination through the normal remote page flow")
     original_ids=[node["id"] for node in original_root]
-    templates=json.loads((Path(__file__).resolve().parents[1]/"config/studio-templates.json").read_text())["templates"]
+    config_root=Path(__file__).resolve().parents[1]/"config"
+    templates=json.loads((config_root/"studio-templates.json").read_text())["templates"]
+    skin_ids=["compact-launcher","scrolling-dashboard","poster-sidebar","minimal-pastel"]
     for index,template in enumerate(templates):
         saved=layout.read_bytes();named("designs");key("Down",3+index);key("Return")
         phase="template"+["compact","scrolling","poster","pastel"][index];shot(phase)
@@ -1631,9 +1633,12 @@ def exercise_studio_designs(evidence, layout, key, capture, expect, enter_from_s
         assert current()["components"]==original_root
         shot(phase+"customized")
         saved=layout.read_bytes()
-        slot_ids=[item["contentSlot"]["id"] for item in template["layout"]["components"] if "contentSlot" in item]
+        skin=json.loads((config_root/"skins"/(skin_ids[index]+".json")).read_text())
+        slot_ids=[item["contentSlot"]["id"] for item in skin["layout"]["components"] if "contentSlot" in item]
         actual_slots=[item["contentSlot"]["id"] for item in page_document()["components"] if "contentSlot" in item]
-        assert actual_slots==slot_ids and slot_ids,"Template lost the declared content slots"
+        assert actual_slots==slot_ids and slot_ids,(
+            "Template lost the declared content slots: expected "
+            + json.dumps(slot_ids) + ", actual " + json.dumps(actual_slots))
         named("appearance");key("Down",6);key("Return")
         shot(phase+"slots")
         key("Down",len(slot_ids)+4);key("Return");key("Down");key("Return")

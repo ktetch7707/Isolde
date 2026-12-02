@@ -35,6 +35,12 @@
           "ids": []
         },
         "family": "app-bar",
+        "contentSlot": {
+          "schemaVersion": 1,
+          "id": "apps",
+          "label": "Apps",
+          "kind": "apps"
+        },
         "categoryId": "apps",
         "source": {
           "provider": "shell",
