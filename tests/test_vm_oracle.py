@@ -636,6 +636,29 @@ class OracleTests(unittest.TestCase):
             self.assertTrue((runs/'old-base/test-result.json').is_file());self.assertFalse((runs/'old-base/payload').exists())
             self.assertTrue((runs/'live-base/payload/bin/isolde').is_file())
 
+    def test_storage_retention_reclaims_unpinned_failed_payloads(self):
+        """Failed generated payloads are cache, not acceptance evidence, after an unchanged-tree audit."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            for name,state in (('failed','failed'),('cancelled','cancelled'),('running','running')):
+                run=root/'runs'/name;binary=run/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+                binary.write_text(name);(run/'status.json').write_text(json.dumps({'state':state}))
+                os.utime(run/'payload',(1,1));os.utime(run,(1,1))
+            for index in range(3):
+                run=root/'runs'/f'keep-{index}';binary=run/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+                binary.write_text(str(index))
+                oracle.atomic_json(run/'status.json',{'state':'passed'})
+                oracle.atomic_json(run/'test-result.json',{'passed':True,'fullSuite':True,
+                                                            'payload':oracle.payload_hashes(run/'payload')})
+                os.utime(run/'payload',(10+index,10+index));os.utime(run,(10+index,10+index))
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},{'failed','cancelled'})
+            self.assertTrue(all(item.get('failedCandidate') is True for item in plan['payloads']))
+            removed=oracle.apply_storage_retention(root,plan)
+            self.assertEqual({Path(path).parent.name for path in removed},{'failed','cancelled'})
+            self.assertFalse((root/'runs/failed/payload').exists())
+            self.assertTrue((root/'runs/running/payload').exists())
+
     def test_synthetic_media_dedup_preserves_paths_bytes_and_recent_fixtures(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);fixtures=[]
@@ -1656,6 +1679,30 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(oracle.remove_backed_up_archives(runs.parent,backup,allow_source_copy=True),backup)
         self.assertFalse((run/'source.tar.gz').exists());oracle.verify_tree(run/'source',oracle.manifest(run/'files.sha256'))
         self.assertEqual((payload/'isolde').read_bytes(),b'retain staged candidate')
+
+    def test_duplicate_source_transport_cleanup_removes_unpinned_tree_and_archive(self):
+        """Use the host-backed archive as the sole recovery copy for ended runs without payloads."""
+        run,runs=self.recovery_snapshot('redundant-transport')
+        (run/'status.json').write_text('{"state":"failed"}')
+        backup=[{'runId':run.name,'sha256':oracle.digest(run/'source.tar.gz')}]
+        removed=oracle.remove_backed_up_archives(
+            runs.parent,backup,allow_source_copy=True,target_free=10**18)
+        self.assertEqual(removed,backup)
+        self.assertFalse((run/'source').exists())
+        self.assertFalse((run/'source.tar.gz').exists())
+        self.assertTrue((run/'files.sha256').exists())
+
+    def test_duplicate_source_cleanup_reclaims_host_backed_tree_without_guest_archive(self):
+        """Reclaim obsolete extracted source when the exact archive is already backed up on the host."""
+        run,runs=self.recovery_snapshot('host-backed')
+        (run/'status.json').write_text('{"state":"failed"}')
+        backup=[{'runId':run.name,'sha256':(run/'archive.sha256').read_text().split()[0]}]
+        (run/'source.tar.gz').unlink()
+        removed=oracle.remove_backed_up_archives(runs.parent,backup,allow_source_copy=True,target_free=10**18)
+        self.assertEqual(removed,backup)
+        self.assertFalse((run/'source').exists())
+        self.assertTrue((run/'files.sha256').exists())
+        self.assertTrue((run/'archive.sha256').exists())
 
     def test_failed_source_cleanup_preserves_current_pinned_active_and_evidence(self):
         eligible,runs=self.recovery_snapshot('eligible')

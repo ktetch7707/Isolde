@@ -1216,18 +1216,25 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
     for candidate in (root/'runs').iterdir():
         payload=candidate/'payload';receipt=candidate/'test-result.json'
         if candidate in retained or not payload.exists():continue
+        status=candidate/'status.json'
         if candidate.resolve()!=candidate or payload.resolve()!=payload or receipt.resolve()!=receipt:
             plan['refused'].append(dict(path=str(payload),reason='redirected obsolete staged payload'));continue
-        if not receipt.is_file():
-            plan['unverifiedRetained'].append(dict(path=str(payload),reason='no passing test receipt'));continue
         if any(path==payload or path.is_relative_to(payload) for path in active):continue
         if any(m!=Path('/') and (m==payload or m.is_relative_to(payload) or payload.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted obsolete staged payload')
-        result=json.loads(receipt.read_text())
-        if result.get('passed') is not True:
-            plan['unverifiedRetained'].append(dict(path=str(payload),reason='no passing test receipt'));continue
-        if payload_hashes(payload)!=result.get('payload'):
-            plan['refused'].append(dict(path=str(payload),reason='obsolete staged payload identity mismatch'));continue
-        plan['payloads'].append(dict(path=str(payload),hashes=result['payload']))
+        if receipt.is_file():
+            result=json.loads(receipt.read_text())
+            if result.get('passed') is True and payload_hashes(payload)!=result.get('payload'):
+                plan['refused'].append(dict(path=str(payload),reason='obsolete staged payload identity mismatch'));continue
+            if result.get('passed') is True:
+                plan['payloads'].append(dict(path=str(payload),hashes=result['payload']))
+                continue
+        if status.is_file() and not status.is_symlink():
+            try:state=json.loads(status.read_text()).get('state')
+            except ValueError:state=None
+            if state in {'failed','cancelled'}:
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),failedCandidate=True))
+                continue
+        plan['unverifiedRetained'].append(dict(path=str(payload),reason='no terminal failure receipt'));continue
     return plan
 
 
@@ -3081,6 +3088,7 @@ def remove_runner_test_bundles(root, driver, mounts=(), target_free=3*1024**3):
 
 
 def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, target_free=None, protected=(), allow_source_copy=False):
+    """Remove exact host-backed guest source duplicates without sacrificing reproducibility."""
     if root.resolve()!=root or not isinstance(backups,list) or len(backups)>1024:raise RuntimeError('Invalid backed-up archive maintenance')
     runs=root/'runs';removed=[]
     recent=set()
@@ -3094,7 +3102,22 @@ def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, t
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',identity) or not re.fullmatch(r'[a-f0-9]{64}',checksum):raise RuntimeError('Unsafe backed-up archive identity')
         run=runs/identity;archive=run/'source.tar.gz';record=run/'archive.sha256'
         if run in recent or run in protected:continue
-        if not archive.exists():continue
+        if not archive.exists():
+            if not allow_source_copy:continue
+            source=run/'source';listing=run/'files.sha256';status=run/'status.json'
+            if any(path.is_symlink() for path in (run,source,listing,record,status) if path.exists() or path.is_symlink()):
+                raise RuntimeError('Redirected host-backed source cleanup')
+            if not source.is_dir() or not listing.is_file() or not record.is_file() or not status.is_file():continue
+            if (run/'payload').exists() or (run/'payload').is_symlink() or (run/'guide-soak-receipt.json').exists():
+                continue
+            if any(m!=Path('/') and (m==source or m.is_relative_to(source) or source.is_relative_to(m)) for m in mounts):
+                raise RuntimeError('Mounted host-backed source cleanup refused')
+            if json.loads(status.read_text()).get('state') not in {'passed','failed','cancelled'}:continue
+            if record.read_text().split()[0]!=checksum:continue
+            verify_tree(source,manifest(listing))
+            shutil.rmtree(source)
+            removed.append(entry)
+            continue
         if run.resolve()!=run or archive.resolve()!=archive or record.resolve()!=record:raise RuntimeError('Redirected archive backup')
         if any(m==archive or m.is_relative_to(archive) or (m!=Path('/') and archive.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted archive backup refused')
         if (run/'guide-soak-receipt.json').exists() or (run/'guide-soak-receipt.json').is_symlink():continue
@@ -3108,7 +3131,10 @@ def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, t
         status=run/'status.json'
         if status.resolve()!=status or not status.is_file() or json.loads(status.read_text()).get('state') not in {'passed','failed','cancelled'}:continue
         if record.read_text().split()[0]!=checksum or digest(archive)!=checksum:raise RuntimeError('Backed-up archive checksum mismatch')
-        archive.unlink();removed.append({'runId':identity,'sha256':checksum})
+        archive.unlink()
+        if retained and allow_source_copy and not (run/'payload').exists() and not (run/'payload').is_symlink():
+            shutil.rmtree(source)
+        removed.append({'runId':identity,'sha256':checksum})
     return removed
 
 def remove_backed_up_reports(root, backups, mounts=(), protected=(), target_free=3*1024**3, preserve_recent=True):

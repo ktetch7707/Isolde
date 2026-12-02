@@ -24,6 +24,13 @@ build graph. It first verifies the installed Kodi binary and its manifest,
 preserves active or mounted build paths, and records each object in
 `guest-managed-kodi-object-cleanup.json`.
 
+Obsolete extracted source trees are also removable when the host retains the
+exact checksum-addressed `source.tar.gz` receipt and the guest tree matches
+its bounded file manifest. The cleanup verifies ended-run state and refuses
+staged payloads, current/pinned runs, Guide soak evidence, links and mounts.
+This prevents source snapshots from becoming an unbounded second copy of data
+that is already safely backed up on the host.
+
 Evidence: `build/vm-oracle/vm-space-20261113-c/report` records actual cleanup;
 `vm-space-20261113-e/report` records an idempotent zero-removal repeat at
 12.8 GiB free and 129 passing safety checks. Safety coverage includes ten
