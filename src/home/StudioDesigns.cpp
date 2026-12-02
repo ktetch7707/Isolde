@@ -2,6 +2,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QSaveFile>
@@ -563,6 +564,7 @@ StudioSession::validateProposeInputs(const QString& scope, const QString& /*page
 bool
 StudioSession::normalizeDesignDocument(QJsonObject& document)
 {
+    const auto original = document;
     HomeLayout normalized(m_live->registry());
     configureWorker(normalized);
     if (!normalized.loadDocument(QJsonDocument(document).toJson(), false))
@@ -572,6 +574,47 @@ StudioSession::normalizeDesignDocument(QJsonObject& document)
     }
     document = QJsonDocument::fromJson(normalized.documentData()).object();
     document.remove("studioAppearance");
+    const auto preserveSlots = [](const QJsonObject& source, QJsonObject target, const auto& self) -> QJsonObject
+    {
+        QHash<QString, QJsonValue> slotById;
+        for (const auto& value : source["components"].toArray())
+        {
+            const auto component = value.toObject();
+            if (component.contains("contentSlot"))
+                slotById.insert(component["id"].toString(), component["contentSlot"]);
+        }
+        auto components = target["components"].toArray();
+        for (qsizetype i = 0; i < components.size(); ++i)
+        {
+            auto component = components[i].toObject();
+            const auto slot = slotById.constFind(component["id"].toString());
+            if (slot != slotById.cend())
+                component["contentSlot"] = slot.value();
+            components[i] = component;
+        }
+        target["components"] = components;
+        auto pages = target["pages"].toArray();
+        for (qsizetype i = 0; i < pages.size(); ++i)
+        {
+            auto page = pages[i].toObject();
+            QJsonObject originalPage;
+            for (const auto& value : source["pages"].toArray())
+                if (value.toObject()["id"] == page["id"])
+                {
+                    originalPage = value.toObject()["layout"].toObject();
+                    break;
+                }
+            if (!originalPage.isEmpty())
+                page["layout"] = self(originalPage, page["layout"].toObject(), self);
+            pages[i] = page;
+        }
+        if (pages.isEmpty() || !target.contains("pages"))
+            target.remove("pages");
+        else
+            target["pages"] = pages;
+        return target;
+    };
+    document = preserveSlots(original, document, preserveSlots);
     return true;
 }
 

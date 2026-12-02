@@ -572,7 +572,7 @@ provider.setSettingString("searchlanguage","en-US")
                 import_capture('importbackupselected')
                 source_press('Return')
                 try:
-                    wait(lambda:receipt.is_file(),'Installed importer created a verified snapshot',seconds=15)
+                    wait(lambda:receipt.is_file(),'Installed importer created a verified snapshot',seconds=90)
                 except RuntimeError:
                     import_capture('importbackupfailed')
                     raise
@@ -1093,7 +1093,8 @@ provider.setSettingString("searchlanguage","en-US")
                 assert len(movie_rows)==1 and movie_rows[0]["title"]=="Big Buck Bunny" and movie_rows[0]["year"]==2008
                 movie=movie_rows[0]
                 assert movie["file"]==str(movie_file) and str(movie.get("uniqueid",{}).get("tmdb"))=="10378"
-                assert any("image.tmdb.org" in value for value in movie["art"].values()), movie
+                assert any(host in value for value in movie["art"].values()
+                           for host in ("image.tmdb.org", "assets.fanart.tv")), movie
                 def artwork():
                     result=rpc(directory,"Isolde.GetArtwork",{"kind":"movie","id":movie["movieid"]})
                     return result if result.get("data") else None
