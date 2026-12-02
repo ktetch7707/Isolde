@@ -18,6 +18,7 @@ $repository = Split-Path $PSScriptRoot -Parent
 $evidence = Join-Path $repository "build/vm-oracle/$RunId"
 $runner = Join-Path $PSScriptRoot 'vm-test.ps1'
 $gate = Join-Path $PSScriptRoot 'backlog2-acceptance.py'
+$exporter = Join-Path $PSScriptRoot 'export-backlog2-receipts.py'
 $pythonCommand = (Get-Command $Python -CommandType Application).Source
 if ((Get-Item -LiteralPath $pythonCommand).Length -eq 0) {
     throw 'Python resolves to an app alias. Pass the installed executable using -Python.'
@@ -51,7 +52,7 @@ if (!$ReportOnly) {
 if (!(Test-Path -LiteralPath $evidence -PathType Container)) {
     throw "No VM evidence for $RunId."
 }
-$result = & $pythonCommand -B $gate $evidence
+$result = & $pythonCommand -B $exporter $evidence
 $gateExitCode = $LASTEXITCODE
 $report = Join-Path $evidence 'backlog2-acceptance.json'
 $result | Set-Content -LiteralPath $report -Encoding utf8

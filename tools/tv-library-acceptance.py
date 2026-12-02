@@ -594,8 +594,9 @@ provider.setSettingString("searchlanguage","en-US")
                     deadline=time.monotonic()+90
                     while not receipt.is_file() and time.monotonic()<deadline:
                         # The managed Kodi shutdown is asynchronous. A later
-                        # Confirm is an explicit retry, never an auto-start.
+                        # Backup confirmation is an explicit retry, never an auto-start.
                         time.sleep(2)
+                        source_press('Up',30);source_press('Down')
                         source_press('Return')
                     assert receipt.is_file(),'Installed importer created a verified snapshot'
                 except (AssertionError,RuntimeError):

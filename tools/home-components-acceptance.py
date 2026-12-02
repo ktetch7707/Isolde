@@ -1620,7 +1620,8 @@ def exercise_studio_designs(evidence, layout, key, capture, expect, enter_from_s
     templates=json.loads((config_root/"studio-templates.json").read_text())["templates"]
     skin_ids=["compact-launcher","scrolling-dashboard","poster-sidebar","minimal-pastel"]
     for index,template in enumerate(templates):
-        saved=layout.read_bytes();named("designs");key("Down",3+index);key("Return")
+        # Four base skins precede the four built-in starter designs.
+        saved=layout.read_bytes();named("designs");key("Down",4+index);key("Return")
         phase="template"+["compact","scrolling","poster","pastel"][index];shot(phase)
         assert layout.read_bytes()==saved  # Preview is private and Cancel remains the default.
         key("Up");key("Return");apply()

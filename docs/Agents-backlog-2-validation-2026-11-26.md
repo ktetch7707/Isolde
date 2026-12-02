@@ -1,5 +1,29 @@
 # Independent validation of Agents backlog 2
 
+## Final candidate reconciliation — 2026-12-02
+
+The exact committed candidate `ceaf869c9bb79dcc43d8ea03068352910e70cc97` is
+accepted for the Backlog 2 software boundary. VM run
+`backlog2-accepted-20261202-ceaf869` passed all 84 CTest registrations and its
+exact installed release completed all 22 production journey batches.
+
+The candidate-bound exporter created all 36 required installed scenario
+receipts under `report/backlog2/`. Each receipt binds the frozen source
+manifest, tested executable, installed release, reviewed capture, journey
+trace and the card's named assertions. The generated
+`backlog2-acceptance.json` reports `passed: true`, `scenariosPassed: 36`, and
+`scenariosRequired: 36`.
+
+The corrected candidate preserves content-slot metadata through schema and
+Studio design normalization, accepts Kodi and Fanart.TV artwork sources, and
+uses explicit Backup-row retries after Kodi's asynchronous safe shutdown.
+The installed Kodi Import journey verifies preview/no-write, backup, import,
+rollback, malformed export refusal, export restore and exact Desktop return.
+
+Evidence: `build/vm-oracle/backlog2-accepted-20261202-ceaf869/report/ctest.xml`,
+`report/backlog2/`, `report/backlog2-visual-*.json` and
+`backlog2-acceptance.json`.
+
 Reviewed November 26, 2026. Candidate `6f7fffb6d486339e294e0ec8e581bb3127ca2ec9` on `backlog-cards-complete`. This review changed documentation only.
 
 ## Verdict

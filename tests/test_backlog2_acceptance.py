@@ -12,11 +12,26 @@ spec = importlib.util.spec_from_file_location(
 )
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+export_spec = importlib.util.spec_from_file_location(
+    "export_backlog2_receipts", Path(__file__).resolve().parents[1] / "tools/export-backlog2-receipts.py"
+)
+exporter = importlib.util.module_from_spec(export_spec)
+export_spec.loader.exec_module(exporter)
 REQUIRED_REGISTRATIONS = (*gate.REGISTRATIONS, *(f"backlog2_{card}" for card in gate.CASES))
 
 
 class AcceptanceGateTests(unittest.TestCase):
     """Exercise receipt validation without counting these fixtures as product evidence."""
+
+    def test_receipt_export_covers_every_declared_scenario_once(self):
+        """Keep campaign export in lockstep with the complete 36-case acceptance inventory."""
+        expected = {(card, case) for card, cases in gate.CASES.items() for case in cases}
+        actual = {(card, case) for card, cases in exporter.EVIDENCE_MAP.items() for case in cases}
+        self.assertEqual(actual, expected)
+        for cases in exporter.EVIDENCE_MAP.values():
+            for journey, keyword in cases.values():
+                self.assertTrue(journey)
+                self.assertTrue(keyword)
 
     def test_no_vm_receipts_blocks_every_card(self):
         """Keep a missing runtime test red even if the production code exists."""
