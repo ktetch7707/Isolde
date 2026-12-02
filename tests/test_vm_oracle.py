@@ -26,6 +26,17 @@ spec.loader.exec_module(oracle)
 
 
 class OracleTests(unittest.TestCase):
+    def test_maintenance_bundle_contains_every_self_test_dependency(self):
+        """Prevent a runner maintenance bundle from omitting files imported by its guest self-tests."""
+        root = Path(__file__).resolve().parents[1]
+        manifest_source = (root / 'tools/vm-test.ps1').read_text(encoding='utf-8')
+        expected_source = (root / 'tools/vm-oracle.py').read_text(encoding='utf-8')
+        dependency = 'tools/build-managed-kodi.py'
+        self.assertIn(dependency, manifest_source)
+        self.assertIn(dependency, expected_source)
+        self.assertRegex(manifest_source, r"\$maintenanceFiles\s*=\s*@\([^\)]*build-managed-kodi\.py")
+        self.assertIn(f'"{dependency}"', expected_source)
+
     def test_managed_kodi_disables_only_optional_addon_startup_prompts(self):
         """Keep the native compatibility recovery while making startup prompts opt out for Isolde."""
         builder_path = Path(__file__).resolve().parents[1] / 'tools/build-managed-kodi.py'
