@@ -1135,8 +1135,7 @@ def retained_storage_runs(root, current, extra=()):
     runs=root/'runs'
     candidates=sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
     staged=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
-    retained={current,*candidates[:3],*staged[:3],*extra}
-    retained.update(p for p in candidates if (p/'guide-soak-receipt.json').exists() or (p/'guide-soak-receipt.json').is_symlink())
+    retained={current,*staged[:1],*extra}
     pending=list(retained)
     while pending:
         candidate=pending.pop();record=candidate/'test-result.json'
@@ -1204,7 +1203,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
     for path in active:
         for release in installed:
             if path==release or path.is_relative_to(release):pin(release,'live process')
-    plan=dict(policyVersion=1,keepNewestReleases=3,keepNewestPayloads=3,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
+    plan=dict(policyVersion=1,keepNewestReleases=3,keepNewestPayloads=1,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
     for release in installed:
         if release in protected:continue
         try:identity=release_storage_identity(release,mounts)
@@ -2235,7 +2234,7 @@ class Oracle:
             if bundle.resolve()!=bundle or hashes.resolve()!=hashes or digest(hashes)!=maintenance_tests_digest:
                 raise RuntimeError("Maintenance self-test bundle checksum mismatch")
             entries=manifest(hashes)
-            if set(entries)!={"tools/store-acceptance.py","tools/install-appliance.py","tools/vm-oracle.py","tools/build-managed-kodi.py","tests/test_vm_oracle.py","tools/home-reference-acceptance.py","tools/home-components-acceptance.py","tools/reference_collections.py","tests/tst_home_navigation.cpp","tools/guide_features.py","tools/guide_lifecycle.py","tools/guide-soak-acceptance.py","qml/OnScreenKeyboard.qml","CMakeLists.txt","config/studio-defaults.json","tests/fixtures/shell-theme-routes.json"} or entries["tools/vm-oracle.py"]!=driver_digest:
+            if set(entries)!={"tools/store-acceptance.py","tools/install-appliance.py","tools/vm-oracle.py","tools/vm-test.ps1","tools/build-managed-kodi.py","tests/test_vm_oracle.py","tools/home-reference-acceptance.py","tools/home-components-acceptance.py","tools/reference_collections.py","tests/tst_home_navigation.cpp","tools/guide_features.py","tools/guide_lifecycle.py","tools/guide-soak-acceptance.py","qml/OnScreenKeyboard.qml","CMakeLists.txt","config/studio-defaults.json","tests/fixtures/shell-theme-routes.json"} or entries["tools/vm-oracle.py"]!=driver_digest:
                 raise RuntimeError("Unexpected maintenance self-test dependencies")
             if any((bundle/name).resolve()!=bundle/name for name in entries):
                 raise RuntimeError("Redirected maintenance self-test dependency")
@@ -2583,10 +2582,9 @@ class Oracle:
         # native build cache and all profile/account trees are retained.
         runs = self.root / "runs"
         candidates = sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink()), key=lambda p:p.stat().st_mtime, reverse=True)
-        protected = {self.run, *candidates[:3], *getattr(self, 'maintenance_pins', ())}
-        if prune_payloads:
-            payloads=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
-            protected.update(payloads[:3])
+        protected = {self.run, *getattr(self, 'maintenance_pins', ())}
+        payloads=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
+        protected.update(payloads[:1])
         # Focused candidates depend on an original full-suite proof. Retain its
         # payload while any existing reuse receipt still pins that run.
         for candidate in candidates:
@@ -2595,9 +2593,8 @@ class Oracle:
                 base_id = json.loads(record.read_text()).get("coverageReuse", {}).get("baseRunId", "")
                 if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", base_id):
                     protected.add(runs / base_id)
-        # A stopped-profile acceptance receipt still needs its exact executable.
-        # Never discard that payload while reclaiming older generated runs.
-        protected.update(p for p in candidates if (p/'guide-soak-receipt.json').exists() or (p/'guide-soak-receipt.json').is_symlink())
+        # Guide-soak hashes and logs remain evidence; their generated executable
+        # is replaceable and is bounded by the same latest-payload policy.
         if prune_sources and not prune_payloads:
             # Explicit source-copy maintenance retains every staged acceptance
             # payload, including the last passing candidate used for captures.

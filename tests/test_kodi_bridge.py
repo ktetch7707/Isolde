@@ -420,11 +420,14 @@ class BridgeTests(unittest.TestCase):
             for call in ast.walk(tree):
                 if not isinstance(call,ast.Call) or not isinstance(call.func,ast.Name) or call.func.id!='rpc' or len(call.args)<2 or not isinstance(call.args[1],ast.Constant):continue
                 method=call.args[1].value
-                self.assertIn(method,bridge.READ_METHODS|{'Isolde.PlaybackStatus','Isolde.GetArtwork'},(name,method))
+                self.assertIn(method,bridge.READ_METHODS|{
+                    'Isolde.PlaybackStatus','Isolde.GetArtwork','Isolde.PlaybackControl'},(name,method))
                 if method=='Player.GetItem':
                     params=call.args[2];self.assertIsInstance(params,ast.Dict)
                     properties=next(value for key,value in zip(params.keys,params.values) if ast.literal_eval(key)=='properties')
                     self.assertEqual(ast.literal_eval(properties),[],name)
+                if method=='Isolde.PlaybackControl':
+                    self.assertEqual(ast.literal_eval(call.args[2]),{'action':'stop'},name)
         helper_spec=importlib.util.spec_from_file_location('guide_fixture_identity',root/'tools/guide_lifecycle.py')
         helper=importlib.util.module_from_spec(helper_spec);helper_spec.loader.exec_module(helper)
         observed=[]

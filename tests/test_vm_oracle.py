@@ -631,10 +631,35 @@ class OracleTests(unittest.TestCase):
                 oracle.atomic_json(run/'test-result.json',receipt);os.utime(run/'payload',(index,index));os.utime(run,(index,index))
             plan=oracle.storage_retention_plan(root,current)
             self.assertIn('live-base',plan['retainedRuns']);self.assertNotIn('old-base',plan['retainedRuns'])
-            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},{'old-base','old-focused'})
+            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
+                             {'old-base','old-focused','new-a','new-b'})
             oracle.apply_storage_retention(root,plan)
             self.assertTrue((runs/'old-base/test-result.json').is_file());self.assertFalse((runs/'old-base/payload').exists())
             self.assertTrue((runs/'live-base/payload/bin/isolde').is_file())
+
+    def test_storage_retention_does_not_pin_old_payload_for_guide_soak_receipt(self):
+        """Keep long-running evidence but treat its generated executable as replaceable cache."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            old=root/'runs/old-soak';binary=old/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+            binary.write_text('old');(old/'guide-soak-receipt.json').write_text('{}')
+            (old/'status.json').write_text('{"state":"passed"}')
+            oracle.atomic_json(old/'test-result.json',{'passed':True,'fullSuite':True,
+                                                       'payload':oracle.payload_hashes(old/'payload')})
+            newest=[]
+            for index in range(3):
+                run=root/'runs'/f'new-{index}';payload=run/'payload/bin/isolde';payload.parent.mkdir(parents=True)
+                payload.write_text(str(index));oracle.atomic_json(run/'test-result.json',
+                    {'passed':True,'fullSuite':True,'payload':oracle.payload_hashes(run/'payload')})
+                os.utime(run/'payload',(index+20,index+20));os.utime(run,(index+20,index+20))
+                newest.append(run)
+            os.utime((old/'payload'),(5,5))
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertNotIn('old-soak',plan['retainedRuns'])
+            self.assertIn('old-soak',{Path(item['path']).parent.name for item in plan['payloads']})
+            oracle.apply_storage_retention(root,plan)
+            self.assertFalse((old/'payload').exists())
+            self.assertTrue((old/'guide-soak-receipt.json').exists())
 
     def test_storage_retention_reclaims_unpinned_failed_payloads(self):
         """Failed generated payloads are cache, not acceptance evidence, after an unchanged-tree audit."""
@@ -652,10 +677,14 @@ class OracleTests(unittest.TestCase):
                                                             'payload':oracle.payload_hashes(run/'payload')})
                 os.utime(run/'payload',(10+index,10+index));os.utime(run,(10+index,10+index))
             plan=oracle.storage_retention_plan(root,current)
-            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},{'failed','cancelled'})
-            self.assertTrue(all(item.get('failedCandidate') is True for item in plan['payloads']))
+            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
+                             {'failed','cancelled','keep-0','keep-1'})
+            self.assertTrue(all(
+                item.get('failedCandidate') is True
+                for item in plan['payloads'] if Path(item['path']).parent.name in {'failed','cancelled'}))
             removed=oracle.apply_storage_retention(root,plan)
-            self.assertEqual({Path(path).parent.name for path in removed},{'failed','cancelled'})
+            self.assertEqual({Path(path).parent.name for path in removed},
+                             {'failed','cancelled','keep-0','keep-1'})
             self.assertFalse((root/'runs/failed/payload').exists())
             self.assertTrue((root/'runs/running/payload').exists())
 
@@ -787,9 +816,9 @@ class OracleTests(unittest.TestCase):
         receipt=json.loads((runner.run/"guest-package-cache-cleanup.json").read_text())
         self.assertFalse(receipt["installedPackagesRemoved"])
         self.assertEqual(receipt["target"],"/var/cache/apt/archives")
-        self.assertTrue((runner.root/"runs/1/payload").exists())
+        self.assertFalse((runner.root/"runs/1/payload").exists())
         self.assertFalse((runner.root/"runs/2/payload").exists())
-        self.assertTrue((runner.root/"runs/3/payload").exists())
+        self.assertFalse((runner.root/"runs/3/payload").exists())
         self.assertTrue((runner.root/"runs/4/payload").exists())
         self.assertTrue((runner.root/"runs/1/source.log").is_file())
         self.assertEqual(profile.read_text(),"preserve user data")
@@ -1824,14 +1853,15 @@ class OracleTests(unittest.TestCase):
         proof={'baseRunId':'1','verified':True}
         focused=old[1]/'test-result.json'
         tested=json.loads(focused.read_text());tested.update(fullSuite=False,suite='store',coverageReuse=proof);focused.write_text(json.dumps(tested))
-        # All generated trees are old by directory mtime, while payload 3–5 are
-        # the latest actual staged candidates. Directory cleanup must not unpin them.
+        # Directory mtime cannot pin multiple obsolete executables. Retain only
+        # the latest staged payload plus the explicit coverage base.
         with patch.object(runner,'command',return_value='isolde-test'),patch.object(runner,'stage'),patch.object(oracle.Path,'home',return_value=home),patch.object(oracle.Path,'read_text',read_text),patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=2*1024**3)),patch.object(oracle,'focused_qml_coverage',return_value={'changed':True}):
             with self.assertRaisesRegex(RuntimeError,'coverage changed'):runner.prepare_guest_space(3,prune_payloads=True)
         self.assertTrue((old[1]/'payload').is_dir())
         with patch.object(runner,'command',return_value='isolde-test'),patch.object(runner,'stage'),patch.object(oracle.Path,'home',return_value=home),patch.object(oracle.Path,'read_text',read_text),patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=2*1024**3)),patch.object(oracle,'focused_qml_coverage',return_value=proof):
             runner.prepare_guest_space(3,prune_payloads=True)
-        for run in old[2:]:self.assertTrue((run/'payload/bin/isolde').is_file())
+        self.assertTrue((old[4]/'payload/bin/isolde').is_file())
+        for run in old[2:4]:self.assertFalse((run/'payload').exists())
         for run in old:self.assertEqual((run/'source.log').read_text(),'retain evidence')
         self.assertTrue((old[0]/'payload/bin/isolde').is_file())
         self.assertFalse((old[1]/'payload').exists());self.assertTrue((old[1]/'test-result.json').is_file())
