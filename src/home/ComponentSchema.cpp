@@ -3263,6 +3263,7 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
                     return reject(error, "Slot permitted component kind must be a non-empty name up to 40 characters.");
             }
         }
+        result["contentSlot"] = slot;
     }
     result["source"] = source;
     return result;

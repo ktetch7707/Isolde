@@ -213,6 +213,7 @@ ComponentContractTests::slotValidationPermitsAndRejectsComponentKinds()
                 true, &error);
     QVERIFY(!componentWithSlot.isEmpty());
     QCOMPARE(componentWithSlot.value("contentSlot").toMap(), slotWithPermitted);
+    QCOMPARE(componentWithSlot.value("contentSlot").toMap().value("id").toString(), QString("slot-1"));
     QCOMPARE(error, QString());
 
     // contentSlot validation rejects a permitted kind that is too long.

@@ -24,7 +24,6 @@ import sys
 import struct
 import subprocess
 import xml.etree.ElementTree as ET
-from guide_features import remote_text
 import tempfile
 import time
 import uuid
@@ -32,6 +31,23 @@ import zlib
 import re
 import runpy
 from xml.sax.saxutils import escape
+acceptance_executable = None
+
+
+def config_file(name):
+    """Resolve production config from frozen source or the verified installed release."""
+    source = Path(__file__).resolve().parents[1] / "config" / name
+    if source.is_file():
+        return source
+    if acceptance_executable is None:
+        return source
+    return Path(acceptance_executable).resolve().parent / "config" / name
+
+
+def remote_text(*args, **kwargs):
+    """Load the shared keyboard helper only for journeys that actually type text."""
+    from guide_features import remote_text as enter_text
+    return enter_text(*args, **kwargs)
 
 
 def run(*args, **kwargs):
@@ -93,7 +109,7 @@ def verify_protected_pvr_groups(directory, channel_id, wait):
 
 def settings_category_index(route):
     """Use the packaged category order so navigation does not enter a neighboring Settings section."""
-    defaults = Path(__file__).resolve().parents[1] / "config/studio-defaults.json"
+    defaults = config_file("studio-defaults.json")
     categories = json.loads(defaults.read_text(encoding="utf-8"))["settingsNavigation"]["categories"]
     matches = [index for index, category in enumerate(categories) if category.get("route") == route]
     if len(matches) != 1:
@@ -150,6 +166,8 @@ def main():
     parser.add_argument("--guide-lifecycle", action="store_true", help="Extend the real Guide journey with natural transitions, D-pad surfing and actual deleted-file repair")
     parser.add_argument("--guide-features", action="store_true", help="Extend the real Guide journey with native feeds, artwork, portability, templates and calendar controls")
     args = parser.parse_args()
+    global acceptance_executable
+    acceptance_executable = args.executable
     if args.audio_display:args.movie_art=True
     if args.episode_return:args.history=True
     if args.playlist_playback or args.playlist_shelf:args.playlists=True
@@ -376,7 +394,7 @@ provider.setSettingString("searchlanguage","en-US")
             composition=dict(schemaVersion=1,enabled=False,headerControls=['settings']))))
     if args.history:
         import copy
-        defaults=json.loads((Path(__file__).resolve().parents[1]/'config/studio-defaults.json').read_text())
+        defaults=json.loads(config_file('studio-defaults.json').read_text())
         items=[]
         for identity,y,height,count,capacity in [('history-wide',0,3,5,3),('history-single',3,2,1,1)]:
             item=copy.deepcopy(defaults['componentPresets']['recently-viewed'])
@@ -395,7 +413,7 @@ provider.setSettingString("searchlanguage","en-US")
             actions=[dict(schemaVersion=1,type='open-guide')],source=dict(schemaVersion=1,provider='isolde',kind='guide'))
         guide_home=dict(schemaVersion=2,categories=[dict(id='apps',name='Apps')],components=[guide_entry])
         if args.guide_surfaces:
-            defaults=json.loads((Path(__file__).resolve().parents[1]/'config/studio-defaults.json').read_text())
+            defaults=json.loads(config_file('studio-defaults.json').read_text())
             widget=defaults['componentPresets']['tv-guide']
             widget.update(schemaVersion=1,id='guide-widget',categoryId='apps',
                           placement={'x':0,'y':1,'width':6,'height':4},
@@ -546,7 +564,8 @@ provider.setSettingString("searchlanguage","en-US")
                 # Exercise the installed importer against the guest's existing
                 # desktop Kodi, read-only at the source. All writes remain in
                 # this disposable Isolde profile and its verified snapshots.
-                import_spec=importlib.util.spec_from_file_location('installed_import_inventory',Path(__file__).with_name('kodi-import.py'))
+                import_helper=Path(args.executable).resolve().parent.parent/'share/isolde/kodi-import.py'
+                import_spec=importlib.util.spec_from_file_location('installed_import_inventory',import_helper)
                 import_support=importlib.util.module_from_spec(import_spec);import_spec.loader.exec_module(import_support)
                 desktop=Path.home()/'.kodi'
                 desktop_before=import_support.inventory(desktop)
@@ -572,8 +591,14 @@ provider.setSettingString("searchlanguage","en-US")
                 import_capture('importbackupselected')
                 source_press('Return')
                 try:
-                    wait(lambda:receipt.is_file(),'Installed importer created a verified snapshot',seconds=90)
-                except RuntimeError:
+                    deadline=time.monotonic()+90
+                    while not receipt.is_file() and time.monotonic()<deadline:
+                        # The managed Kodi shutdown is asynchronous. A later
+                        # Confirm is an explicit retry, never an auto-start.
+                        time.sleep(2)
+                        source_press('Return')
+                    assert receipt.is_file(),'Installed importer created a verified snapshot'
+                except (AssertionError,RuntimeError):
                     import_capture('importbackupfailed')
                     raise
                 snapshot=json.loads(receipt.read_text())
@@ -657,7 +682,7 @@ provider.setSettingString("searchlanguage","en-US")
                 wait(lambda:rpc(directory,'JSONRPC.Version'),'Kodi returned after round-trip rollback',seconds=30)
                 assert (userdata/'sources.xml').read_bytes() == changed_sources
                 (evidence/'import-workflow.json').write_text(json.dumps(dict(profile=profile,sourceUnchanged=True,previewNoWrite=True,confirmationRequired=True,importAndRollback=True,cancelNoWrite=True,exportConfirmed=True,exportCancelNoWrite=True,exportRoundTrip=True,malformedExportRejected=True,sourceEntries=len(desktop_before)),indent=2))
-                desktop_label=json.loads((Path(__file__).resolve().parents[1]/'config/studio-defaults.json').read_text())['desktop']['returnLabel']
+                desktop_label=json.loads(config_file('studio-defaults.json').read_text())['desktop']['returnLabel']
                 def return_window():
                     return next((row[0] for row in windows() if row[2]==str(process.pid) and row[-1]==desktop_label),None)
                 source_press('Home');source_press('Up',20);source_press('Down');source_press('Right');source_press('Return')
@@ -2013,7 +2038,7 @@ provider.setSettingString("searchlanguage","en-US")
             if args.pages:
                 started=time.monotonic();input_trace=[];capture_trace=[]
                 layout=config/"profiles"/profile/"home-layout.json"
-                defaults=json.loads((Path(__file__).resolve().parents[1]/"config/default-home-layout.json").read_text())
+                defaults=json.loads(config_file("default-home-layout.json").read_text())
                 from importlib.machinery import SourceFileLoader
                 studio_path=Path(__file__).with_name('home-components-acceptance.py')
                 studio_spec=importlib.util.spec_from_loader('pages_studio',SourceFileLoader('pages_studio',str(studio_path)))

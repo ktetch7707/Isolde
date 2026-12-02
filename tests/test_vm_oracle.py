@@ -590,7 +590,8 @@ class OracleTests(unittest.TestCase):
             units=home/'.config/systemd/user';units.mkdir(parents=True);(units/'isolde-recovery.service').write_text('ExecStart='+str(versions[2]/'bin/isolde'))
             profile=home/'.config/Isolde/profiles/keep';profile.mkdir(parents=True);(profile/'data').write_text('untouched')
             active=[versions[3]/'bin/isolde'];plan=oracle.storage_retention_plan(root,current,active=active)
-            self.assertEqual([item['path'] for item in plan['releases']],[str(versions[4])]);self.assertEqual(plan['refused'],[])
+            self.assertEqual(set(item['path'] for item in plan['releases']),
+                             {str(versions[4]),str(versions[5])});self.assertEqual(plan['refused'],[])
             (versions[4]/'bin/isolde').write_bytes(b'changed')
             with self.assertRaises(RuntimeError):oracle.apply_storage_retention(root,plan,active=active)
             self.assertTrue(versions[4].is_dir());(versions[4]/'bin/isolde').write_bytes(b'isolde version 4')
@@ -598,8 +599,9 @@ class OracleTests(unittest.TestCase):
             (prefix/'current').unlink();(prefix/'current').symlink_to(versions[4],target_is_directory=True)
             with self.assertRaisesRegex(RuntimeError,'current or previous'):oracle.apply_storage_retention(root,plan,active=active)
             (prefix/'current').unlink();(prefix/'current').symlink_to(versions[0],target_is_directory=True)
-            self.assertEqual(oracle.apply_storage_retention(root,plan,active=active),[str(versions[4])])
-            for index,release in enumerate(versions):self.assertEqual(release.exists(),index!=4)
+            self.assertEqual(set(oracle.apply_storage_retention(root,plan,active=active)),
+                             {str(versions[4]),str(versions[5])})
+            for index,release in enumerate(versions):self.assertEqual(release.exists(),index not in (4,5))
             self.assertEqual((profile/'data').read_text(),'untouched')
             for index in range(8,18):
                 body=('isolde version '+str(index)).encode();identity=hashlib.sha256(b'bin/isolde\0'+body).hexdigest()[:24]
@@ -660,6 +662,26 @@ class OracleTests(unittest.TestCase):
             oracle.apply_storage_retention(root,plan)
             self.assertFalse((old/'payload').exists())
             self.assertTrue((old/'guide-soak-receipt.json').exists())
+
+    def test_storage_retention_drops_payload_already_installed_from_same_bytes(self):
+        """Keep the active installed release while removing its redundant staged copy."""
+        with tempfile.TemporaryDirectory() as temporary:
+            home=Path(temporary);root=home/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            candidate=root/'runs/candidate';binary=candidate/'payload/bin/isolde'
+            binary.parent.mkdir(parents=True);binary.write_bytes(b'exact deployed application')
+            os.utime(candidate/'payload',(100,100));os.utime(candidate,(100,100))
+            oracle.atomic_json(candidate/'test-result.json',{'passed':True,'fullSuite':True,
+                                                              'payload':oracle.payload_hashes(candidate/'payload')})
+            release=home/'.local/share/isolde-appliance/releases/123456789abc123456789abc';release_binary=release/'bin/isolde'
+            release_binary.parent.mkdir(parents=True);release_binary.write_bytes(binary.read_bytes())
+            oracle.atomic_json(candidate/'deploy-result.json',{'release':str(release)})
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertIn('candidate',{Path(item['path']).parent.name for item in plan['payloads']})
+            self.assertTrue(next(item['deployedCopy'] for item in plan['payloads']
+                                 if Path(item['path']).parent.name=='candidate'))
+            self.assertEqual(oracle.apply_storage_retention(root,plan),[str(candidate/'payload')])
+            self.assertFalse((candidate/'payload').exists())
+            self.assertEqual(release_binary.read_bytes(),b'exact deployed application')
 
     def test_storage_retention_reclaims_unpinned_failed_payloads(self):
         """Failed generated payloads are cache, not acceptance evidence, after an unchanged-tree audit."""
@@ -2168,11 +2190,15 @@ class OracleTests(unittest.TestCase):
         executable.write_bytes(b"tested executable")
         (runner.run / "files.sha256").write_text("source manifest", encoding="utf-8")
         oracle.atomic_json(runner.run / "deploy-result.json", {"release": str(release)})
+        oracle.atomic_json(runner.run / "test-result.json", {
+            "passed": True, "fullSuite": True,
+            "payload": {"bin/isolde": oracle.digest(executable)},
+        })
         receipt_path = runner.run / "backlog2-visual-studio.json"
         oracle.atomic_json(receipt_path, {"passed": True})
         service = {"ActiveState": "active"}
         with patch.object(runner, "prepare_visual_desktop"), \
-                patch.object(runner, "tested_payload", return_value=release), \
+                patch.object(runner, "tested_payload", side_effect=AssertionError("installed visual should not need staging")), \
                 patch.object(runner, "service", return_value=service), \
                 patch.object(runner, "links", return_value={"current": str(release)}), \
                 patch.object(runner, "layout_hashes", return_value={}), \

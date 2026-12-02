@@ -1189,7 +1189,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
             if not link.is_symlink():raise RuntimeError('Release link is not a symlink')
             pin(link.resolve(strict=True),name)
     installed=sorted((p for p in releases.iterdir() if p.is_dir()),key=lambda p:p.stat().st_mtime,reverse=True) if releases.exists() else []
-    for path in installed[:3]:pin(path,'newest three releases')
+    for path in installed[:2]:pin(path,'newest rollback releases')
     for candidate in retained:
         receipt=candidate/'deploy-result.json'
         if receipt.exists():
@@ -1203,7 +1203,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
     for path in active:
         for release in installed:
             if path==release or path.is_relative_to(release):pin(release,'live process')
-    plan=dict(policyVersion=1,keepNewestReleases=3,keepNewestPayloads=1,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
+    plan=dict(policyVersion=1,keepNewestReleases=2,keepNewestPayloads=1,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
     for release in installed:
         if release in protected:continue
         try:identity=release_storage_identity(release,mounts)
@@ -1214,12 +1214,24 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
         plan['releases'].append(dict(path=str(release),identity=identity))
     for candidate in (root/'runs').iterdir():
         payload=candidate/'payload';receipt=candidate/'test-result.json'
-        if candidate in retained or not payload.exists():continue
+        if not payload.exists():continue
         status=candidate/'status.json'
         if candidate.resolve()!=candidate or payload.resolve()!=payload or receipt.resolve()!=receipt:
             plan['refused'].append(dict(path=str(payload),reason='redirected obsolete staged payload'));continue
         if any(path==payload or path.is_relative_to(payload) for path in active):continue
         if any(m!=Path('/') and (m==payload or m.is_relative_to(payload) or payload.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted obsolete staged payload')
+        deployment=candidate/'deploy-result.json'
+        if candidate in retained and deployment.is_file() and not deployment.is_symlink():
+            deployed=json.loads(deployment.read_text()).get('release')
+            try:
+                deployed_binary=Path(deployed)/'bin/isolde' if deployed else None
+                deployed_match=deployed_binary.is_file() and not deployed_binary.is_symlink() and digest(deployed_binary)==digest(payload/'bin/isolde')
+            except (OSError,TypeError):
+                deployed_match=False
+            if deployed_match:
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),deployedCopy=True))
+                continue
+        if candidate in retained:continue
         if receipt.is_file():
             result=json.loads(receipt.read_text())
             if result.get('passed') is True and payload_hashes(payload)!=result.get('payload'):
@@ -2399,11 +2411,13 @@ class Oracle:
         if studio_helper_digest and case not in ('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog'):raise RuntimeError('Studio helper requires a Studio/desktop case')
         if case in ("repairs", "apps", "clients", "vpn", "shell", "androidapps") and not installed:
             raise RuntimeError("The explicit Studio Demo repair journey requires the verified installed release")
-        payload = self.tested_payload(diagnostic=diagnostic) if diagnostic else self.tested_payload()
         if installed:
             deployed = json.loads((self.run / "deploy-result.json").read_text())
+            tested = json.loads((self.run / "test-result.json").read_text())
             executable = Path(deployed["release"]) / "bin/isolde"
-            if self.links()["current"] != deployed["release"] or digest(executable) != digest(payload / "bin/isolde"):
+            expected = tested.get("payload", {}).get("bin/isolde")
+            if (self.links()["current"] != deployed["release"] or tested.get("passed") is not True or
+                    tested.get("fullSuite") is not True or digest(executable) != expected):
                 raise RuntimeError("Installed release does not match this tested run")
             # Reports merge into the existing host directory. A failed rerun
             # must overwrite any previously exported pass for this release.
@@ -2412,6 +2426,7 @@ class Oracle:
                 "sourceDigest": digest(self.run / "files.sha256"), "executableSha256": digest(executable),
             })
         else:
+            payload = self.tested_payload(diagnostic=diagnostic) if diagnostic else self.tested_payload()
             executable = payload / "bin/isolde"
         print("EXECUTABLE " + str(executable), flush=True)
         source = self.run / "source"

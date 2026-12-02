@@ -608,7 +608,7 @@ StudioSession::normalizeDesignDocument(QJsonObject& document)
                 page["layout"] = self(originalPage, page["layout"].toObject(), self);
             pages[i] = page;
         }
-        if (pages.isEmpty() || !target.contains("pages"))
+        if (!target.contains("pages") || pages.isEmpty())
             target.remove("pages");
         else
             target["pages"] = pages;
