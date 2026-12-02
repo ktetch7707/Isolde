@@ -266,10 +266,10 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual((self.prefix / "current").resolve(), r2)
         # Restoring the already-current version is rejected.
         with self.assertRaises(RuntimeError):
-            installer.restore_version(self.prefix, "0.0.1.3")
+            update_appliance.restore_version(self.prefix, "0.0.1.3")
         # Restoring an unsaved version is rejected.
         with self.assertRaises(RuntimeError):
-            installer.restore_version(self.prefix, "0.0.1.2")
+            update_appliance.restore_version(self.prefix, "0.0.1.2")
 
 
 if __name__ == "__main__":

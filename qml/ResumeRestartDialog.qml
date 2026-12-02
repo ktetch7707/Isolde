@@ -21,20 +21,26 @@ Item {
         {label: qsTr("Play from beginning"), subtitle: qsTr("No saved resume point"), action: false}
     ]
 
+    // Show the exact saved position even for recordings longer than an hour.
     function stamp(seconds) {
+        const hours = Math.floor(seconds / 3600)
         const minutes = Math.floor(seconds / 60) % 60
         const secs = String(seconds % 60).padStart(2, "0")
-        return minutes + ":" + secs
+        return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + secs : minutes + ":" + secs
     }
 
+    // Focus Resume when a new prompt opens so Confirm continues the saved title.
     function show(){visible=true;selectedIndex=0}
+    // Clear the old selection before the next title can open this prompt.
     function hide(){visible=false;selectedIndex=0}
     // Leave playback untouched if the viewer backs out of the prompt.
     function back(){hide();cancelled()}
+    // Preserve the focused action before hiding and resetting the selection.
     function confirm(){
         const choice = options[selectedIndex]
         hide();closed(choice.action)
     }
+    // Consume remote input within the prompt while it owns focus.
     function handleCommand(command){
         if(!visible)return
         if(command===inputManager.back){back();return}
@@ -52,15 +58,21 @@ Item {
     SurfacePalette { id:shell; appearance: root.appearance || ({}) }
     property var appearance: ({})
 
+    MouseArea {
+        anchors.fill: parent
+        onPressed: {} // Keep clicks outside the dialog from reaching the underlying library.
+    }
+
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(parent.width-96, 640)
-        height: 300
+        height: Math.min(parent.height - 48, dialogContent.implicitHeight + 56)
         radius: 18
         color: shell.surface
         border.width: 2
         border.color: shell.focus
         Column {
+            id: dialogContent
             anchors.fill: parent
             anchors.margins: 28
             spacing: 20
@@ -69,23 +81,24 @@ Item {
                 wrapMode: Text.WordWrap
                 text: hasResume ? qsTr("Resume “%1”?").arg(mediaTitle) : qsTr("Play “%1”?").arg(mediaTitle)
                 font.family: shell.fontFamily
-                font.pixelSize: 24
+                font.pixelSize: 24 * shell.textScale
                 color: shell.text
+                maximumLineCount: 3
                 elide: Text.ElideRight
             }
             Text {
                 width: parent.width
-                wrapMode: Text.Word
+                wrapMode: Text.WordWrap
                 text: hasResume ? qsTr("Resume at %1 or restart from the beginning.").arg(stamp(resumePosition))
                                 : qsTr("No saved resume point. Starting from the beginning.")
                 font.family: shell.fontFamily
-                font.pixelSize: 17
+                font.pixelSize: 17 * shell.textScale
                 color: shell.muted
             }
             ListView {
                 id: list
                 width: parent.width
-                height: Math.max(options.length * 56, 112)
+                height: options.length * 52 + Math.max(0, options.length - 1) * spacing
                 clip: true
                 model: options
                 currentIndex: root.selectedIndex
@@ -99,24 +112,28 @@ Item {
                     color: index === root.selectedIndex ? shell.selected : "transparent"
                     border.width: index === root.selectedIndex ? 2 : 0
                     border.color: shell.selectedFocus
-                    Row {
+                    Item {
                         anchors.fill: parent
                         anchors.margins: 14
-                        spacing: 12
+
                         Text {
                             text: modelData.label
                             color: index === root.selectedIndex ? shell.selectedText : shell.text
                             font.family: shell.fontFamily
-                            font.pixelSize: 20
+                            font.pixelSize: 20 * shell.textScale
                             font.bold: true
-                            width: parent.width - 160
+                            width: Math.max(0, subtitleText.x - 12)
+                            anchors.verticalCenter: parent.verticalCenter
                             elide: Text.ElideRight
                         }
                         Text {
+                            id: subtitleText
                             text: modelData.subtitle
+                            width: Math.min(implicitWidth, parent.width * 0.42)
+                            anchors.verticalCenter: parent.verticalCenter
                             color: index === root.selectedIndex ? shell.selectedText : shell.muted
                             font.family: shell.fontFamily
-                            font.pixelSize: 15
+                            font.pixelSize: 15 * shell.textScale
                             anchors.right: parent.right
                             elide: Text.ElideRight
                         }
@@ -127,23 +144,14 @@ Item {
                     }
                 }
             }
-            Row {
-                spacing: 16
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.topMargin: 8
-                anchors.rightMargin: 8
-                Text {
-                    text: qsTr("OK chooses · Back " + (hasResume ? qsTr("resumes") : qsTr("plays")))
-                    font.family: shell.fontFamily
-                    font.pixelSize: 14
-                    color: shell.muted
-                }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: qsTr("OK chooses · Back cancels")
+                font.family: shell.fontFamily
+                font.pixelSize: 14 * shell.textScale
+                color: shell.muted
             }
         }
-    }
-    MouseArea {
-        anchors.fill: parent
-        onPressed: {} // swallow clicks outside dialog
     }
 }

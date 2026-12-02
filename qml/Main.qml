@@ -260,7 +260,8 @@ Window {
         if (kodiMedia.playbackActive) {
             if (command === inputManager.home) kodiMedia.playbackControl("home")
             else if (command === inputManager.back) kodiMedia.playbackControl("stop")
-            else if (command === inputManager.menu || command === inputManager.confirm) playbackOptions.showControls()
+            else if ((command === inputManager.menu || command === inputManager.confirm)
+                     && kodiMedia.playbackMediaType !== "picture") playbackOptions.showControls()
             else if (command === inputManager.playPause) kodiMedia.playbackControl("pause")
             else if (command === inputManager.navigateLeft) kodiMedia.playbackControl("backward")
             else if (command === inputManager.navigateRight) kodiMedia.playbackControl("forward")
@@ -692,8 +693,9 @@ Window {
         height:availableHeight*(inOverlay?overlayHeightFraction:1)
         scale:window.uiScaleFactor;transformOrigin:Item.TopLeft;z:950
         controller:guideController;dispatcher:actionDispatcher;options:homeLayout.studioOptions.guide;appearance:homeLayout.homeAppearance
+        groupMedia: kodiMedia
         colorSettings:homeLayout.studioOptions.colorPicker
-        suppressed:sessionManager.active || kodiMedia.playbackActive || actionDispatcher.guideTransitionPending || launchErrorOverlay.visible
+        suppressed:sessionManager.active || (kodiMedia.playbackActive && !tuning) || actionDispatcher.guideTransitionPending || launchErrorOverlay.visible
         onClosed:origin=>{
             const state=window.guideSearchReturn;window.guideSearchReturn=null
             if(state){commandCenter.open=true;Qt.callLater(()=>{commandCenter.selectedIndex=state.index;commandCenter.focusArea=state.area;commandCenter.lastHeader=state.header})}
@@ -935,7 +937,15 @@ Window {
             else if (pageSurface.open) pageSurface.restoreOrigin(originId); else home.restoreFocus(originId)
         }
         function onPageRequested(id,originId) {commandCenter.open=false;if(id)pageSurface.showPage(id,originId,false);else{sessionManager.goHome();pageSurface.closeAll();home.restoreFocus(originId)}}
-        function onRejected(reason) { window.launchErrorSteamGame=false; window.launchErrorAppId = ""; window.launchErrorText = reason }
+        function onRejected(reason) {
+            // Keep live tune failures in the Guide so Confirm retries the same highlighted channel.
+            if (tvGuide.open && kodiMedia.playbackTimeline.state === "failed"
+                    && ["channel", "stream"].includes(kodiMedia.playbackMediaType)
+                    && reason === kodiMedia.playbackStatus) return
+            window.launchErrorSteamGame=false
+            window.launchErrorAppId = ""
+            window.launchErrorText = reason
+        }
         function onLibraryRequested(returnHome) {
             kodiLibrary.themeOrigin = commandCenter.open ? commandCenter.themeOrigin : pageSurface.open ? pageSurface.activeId : ""
             commandCenter.open = false

@@ -179,7 +179,10 @@ def main():
             key('Down');expect(lambda:state.get('selected')=='next','semantic navigation control')
             key('Return');expect(lambda:state.get('path','').endswith('/second'),'Confirm navigates to second page')
             key('Escape');expect(lambda:state.get('path','').endswith('/first'),'Back restores browser history');capture('back')
-            child.stdin.write(b'expect-return\n');child.stdin.flush()
+            try:
+                child.stdin.write(b'expect-return\n');child.stdin.flush()
+            except BrokenPipeError as error:
+                raise RuntimeError("Chrome fixture exited before the final Back action; see external-web-remote.log") from error
             key('F8');child.wait(timeout=8)
             if child.returncode:raise RuntimeError('Owned sandbox did not exit cleanly')
             receipt={'passed':True,'boundary':'controlled-loopback-page','browser':'actual-external-chrome','productionSandbox':True,'privateDisplay':True,'physicalXKeys':actions,'observations':observations,'frames':frames,'ownedExitVerified':True,'rootBackExitVerified':True,'normalProfileUsed':False,'visualReview':'pending'}
@@ -194,10 +197,17 @@ def main():
         finally:
             if write is not None:os.close(write)
             os.close(read)
-            if child and child.poll() is None:
-                child.stdin.write(b'quit\n');child.stdin.flush()
-                try:child.wait(timeout=8)
-                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
+            if child:
+                try:
+                    if child.poll() is None:
+                        child.stdin.write(b'quit\n');child.stdin.flush()
+                except BrokenPipeError:
+                    pass  # The child may exit between poll and the cleanup command.
+                finally:
+                    try:child.stdin.close()
+                    except BrokenPipeError:pass
+                    try:child.wait(timeout=8)
+                    except subprocess.TimeoutExpired:child.kill();child.wait(timeout=3)
             if display:x.XCloseDisplay(display)
             if xvfb:xvfb.terminate();xvfb.wait(timeout=5)
             server.shutdown();server.server_close()

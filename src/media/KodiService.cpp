@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include "KodiService.h"
 #include "MediaGrants.h"
 #include "sessions/NativeSandbox.h"
@@ -113,7 +114,7 @@ KodiService::libraryViews() const
     {
         const auto row = item.toObject();
         const auto kind = row["kind"].toString();
-        if (row.size() != 3 || !QStringList{"movies", "shows", "albums", "musicvideos", "pictures"}.contains(kind) || kinds.contains(kind) ||
+        if (row.size() != 3 || !QStringList{"movies", "shows", "albums", "musicvideos", "pictures", "watched", "browse-options", "sets", "artists", "musicgenres", "nodes", "node-create"}.contains(kind) || kinds.contains(kind) ||
             row["name"].toString().isEmpty() || row["name"].toString().size() > 160 ||
             !QStringList{"primary", "trailing"}.contains(row["position"].toString()))
             return {};
@@ -869,7 +870,7 @@ QStringList
 KodiService::buildSandboxExtras(const QString& addonsOverlay, const QString& overlayPath,
                                 const QStringList& libraryFolders)
 {
-    const QStringList extra{
+    QStringList extra{
         "--ro-bind",
         "/usr/share/kodi/addons",
         "/run/isolde-original-addons",
@@ -888,6 +889,16 @@ KodiService::buildSandboxExtras(const QString& addonsOverlay, const QString& ove
         "--setenv",
         "ISOLDE_LIBRARY_ROOTS",
         QString::fromUtf8(QJsonDocument::fromVariant(libraryFolders).toJson(QJsonDocument::Compact))};
+    // The managed binary lives in /opt, while distro binary add-ons stay in the system library tree.
+    const QString distroKodi = "/usr/lib/" + QSysInfo::buildCpuArchitecture() + "-linux-gnu/kodi";
+    for (const auto& directory : {distroKodi, QString("/usr/lib/kodi")})
+    {
+        if (!QDir(directory + "/addons").exists())
+            continue;
+        extra.append({"--setenv", "KODI_BIN_HOME", directory,
+                      "--setenv", "KODI_BINADDON_PATH", directory + "/addons/"});
+        break;
+    }
     return extra;
 }
 

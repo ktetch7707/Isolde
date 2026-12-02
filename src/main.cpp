@@ -40,6 +40,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -115,6 +116,7 @@ struct ProfileRuntime
     std::unique_ptr<GuideController> guide;
     ActionDispatcher actions{&registry, &sessions, &kodi, &kodiService, &catalog, &captureController};
     QQmlApplicationEngine engine;
+    QPointer<QProcess> kodiWindowRequest;
 
     explicit ProfileRuntime(ProfileManager& profiles,
                             bool initialLaunch,
@@ -214,6 +216,13 @@ setupKodiImporterGuard()
         [this]
         {
             kodiService.endFolderEditing();
+            // Keep the settings page in front while the managed backend maps its startup window.
+            QTimer::singleShot(1200, &engine, [this]
+            {
+                if (!kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active() &&
+                    kodiService.frontend() == "isolde")
+                    presentKodiWindow(false);
+            });
         },
         [this]
         {
@@ -310,6 +319,7 @@ void
 setupKodiShelvesConnections()
 {
     QObject::connect(&kodiService, &KodiService::unavailable, &pageData, &PageData::unavailable);
+    QObject::connect(&kodi, &KodiMedia::watchStateUpdated, &kodiShelves, &KodiShelves::refresh);
     homeLayout.setCollections(kodi.collections());
     QObject::connect(&kodi,
                      &KodiMedia::collectionsChanged,
@@ -597,12 +607,14 @@ setupQmlEngineAndPresentKodi()
                      });
     QObject::connect(&kodiService, &KodiService::ready, &engine, [this]
     {
-        if (sessions.hasActiveSession())
+        if (kodi.playbackActive() || sessions.hasActiveSession() || desktopMode.active() ||
+            kodiService.frontend() != "isolde")
             return;
         presentKodiWindow(false);
         QTimer::singleShot(3500, &engine, [this]
         {
-            if (!kodi.playbackActive() && !sessions.hasActiveSession())
+            if (!kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active() &&
+                kodiService.frontend() == "isolde")
                 presentKodiWindow(false);
         });
         if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
@@ -633,12 +645,21 @@ setupQmlEngineAndPresentKodi()
                      });
 }
 
+// Supersede an outstanding activation before returning focus to the Isolde shell.
 void
 presentKodiWindow(bool show)
 {
     // Supported X11/XWayland host only. Require exactly one Kodi window;
     // never activate an arbitrary match or execute a shell command.
+    if (kodiWindowRequest && kodiWindowRequest->state() != QProcess::NotRunning)
+    {
+        auto* stale = kodiWindowRequest.data();
+        kodiWindowRequest.clear();
+        stale->kill();
+        stale->waitForFinished(150);
+    }
     auto* query = new QProcess(&engine);
+    kodiWindowRequest = query;
     auto environment = QProcessEnvironment::systemEnvironment();
     const QDir runtime(environment.value("XDG_RUNTIME_DIR"));
     const auto auth = runtime.entryList({".mutter-Xwaylandauth.*"}, QDir::Files | QDir::Hidden, QDir::Time);
@@ -651,9 +672,12 @@ presentKodiWindow(bool show)
                      [this, query, show](int code, QProcess::ExitStatus)
                      {
                          query->deleteLater();
+                         if (kodiWindowRequest != query)
+                             return;
+                         kodiWindowRequest.clear();
                          if (show && code != 0 && kodi.playbackActive())
                              kodi.presentationFailed();
-                         if (!show && !kodi.playbackActive())
+                         if (!show && !kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active())
                          {
                              if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
                              {
@@ -670,7 +694,10 @@ presentKodiWindow(bool show)
                          if (error == QProcess::FailedToStart)
                          {
                              query->deleteLater();
-                             if (show)
+                             if (kodiWindowRequest != query)
+                                 return;
+                             kodiWindowRequest.clear();
+                             if (show && kodi.playbackActive())
                                  kodi.presentationFailed();
                          }
                      });

@@ -60,8 +60,211 @@ def repair_package_modes(work,source,receipt):
         if path.resolve()!=path or info.st_uid!=0 or info.st_mode&0o022:raise RuntimeError('Managed Kodi package permissions still unsafe: '+str(path)+' uid='+str(info.st_uid)+' mode='+oct(info.st_mode&0o7777)+' resolved='+str(path.resolve()))
     atomic(receipt,dict(passed=True,kind='dependency-package-permission-repair',binarySha256=sha(installed),package=str(deb),packageSha256=sha(deb)))
 
+def overlay_chapters(source):
+    """Expose Kodi-owned chapter names and exact chapter seek only in managed sessions."""
+    rpc = source / "xbmc/interfaces/json-rpc"
+    fields = rpc / "schema/types.json"
+    methods = rpc / "schema/methods.json"
+    operations = rpc / "PlayerOperations.cpp"
+    seek_marker = '      else if (value.isMember("time"))\n        g_application.SeekTime(ParseTimeInSeconds(value["time"]));'
+    edits = [
+        (fields, '      "subtitleenabled",', '      "isoldechapters",\n      "subtitleenabled",'),
+        (fields, '      "subtitleenabled": {',
+         '      "isoldechapters": {"type": "array", "items": {"type": "object"}},\n      "subtitleenabled": {'),
+        (operations, '#include "PlayerOperations.h"', '#include "PlayerOperations.h"\n\n#include <cstdlib>'),
+        (operations, '  else if (property == "subtitleenabled")', '''  else if (property == "isoldechapters")
+  {
+    const char* managed = std::getenv("ISOLDE_MANAGED_KODI");
+    if (player != Video || !managed || managed[0] != '1' || managed[1] != '\\0')
+      return FailedToExecute;
+    const auto appPlayer = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+    const int count = appPlayer->GetChapterCount();
+    if (count < 0 || count > 256)
+      return FailedToExecute;
+    result = CVariant(CVariant::VariantTypeArray);
+    const int current = appPlayer->GetChapter();
+    for (int chapter = 1; chapter <= count; ++chapter)
+    {
+      std::string name;
+      appPlayer->GetChapterName(name, chapter);
+      CVariant item(CVariant::VariantTypeObject);
+      item["index"] = chapter - 1;
+      item["name"] = name;
+      item["selected"] = chapter == current;
+      result.append(item);
+    }
+  }
+  else if (property == "subtitleenabled")'''),
+        (operations, seek_marker, '''      else if (value.isMember("isoldechapter"))
+      {
+        const char* managed = std::getenv("ISOLDE_MANAGED_KODI");
+        const int chapter = static_cast<int>(value["isoldechapter"].asInteger());
+        if (player != Video || !managed || managed[0] != '1' || managed[1] != '\\0' ||
+            chapter < 1 || chapter > appPlayer->GetChapterCount())
+          return FailedToExecute;
+        appPlayer->SeekChapter(chapter);
+      }
+''' + seek_marker),
+    ]
+    # The seek value has several union members. Patch only this RPC method.
+    text = methods.read_text()
+    start = text.index('  "Player.Seek": {')
+    end = text.index('\n  "Player.', start + 1)
+    seek = text[start:end]
+    if '"isoldechapter"' not in seek:
+        anchor = '"type": ['
+        position = seek.index(anchor) + len(anchor)
+        extended = seek[:position] + '''
+          {
+            "type": "object",
+            "properties": {
+              "isoldechapter": {"type": "integer", "minimum": 1, "maximum": 256, "required": true}
+            },
+            "additionalProperties": false,
+            "required": true
+          },''' + seek[position:]
+        updated = text[:start] + extended + text[end:]
+        json.loads(updated)
+        methods.write_text(updated)
+    for path, before, after in edits:
+        text = path.read_text()
+        if after not in text:
+            if text.count(before) != 1:
+                raise RuntimeError("Kodi chapter extension source layout changed: " + path.name)
+            path.write_text(text.replace(before, after))
+
+def overlay_pvr_membership(source):
+    """Register typed access to Kodi-owned local television group membership."""
+    rpc = source / "xbmc/interfaces/json-rpc"
+    operations = rpc / "PVROperations.cpp"
+    anchor = "JSONRPC_STATUS CPVROperations::GetChannels("
+    implementation = """// Resolve both identities in Kodi and persist only editable local groups.
+JSONRPC_STATUS CPVROperations::IsoldeGroupMembership(const std::string& method,
+    ITransportLayer*, IClient*, const CVariant& params, CVariant& result)
+{
+  const char* managed = std::getenv("ISOLDE_MANAGED_KODI");
+  auto& pvr = CServiceBroker::GetPVRManager();
+  if (!managed || std::string(managed) != "1" || !pvr.IsStarted())
+    return FailedToExecute;
+  const auto groups = pvr.ChannelGroups();
+  if (!groups)
+    return FailedToExecute;
+  const auto group = groups->GetByIdFromAll(static_cast<int>(params["groupid"].asInteger()));
+  const auto channel = groups->GetChannelById(static_cast<int>(params["channelid"].asInteger()));
+  if (!group || !channel || group->IsRadio() || channel->IsRadio())
+    return InvalidParams;
+  const auto all = groups->GetGroupAll(false);
+  if (!all)
+    return FailedToExecute;
+  const auto members = all->GetMembers();
+  const auto member = std::find_if(members.begin(), members.end(),
+      [&channel](const auto& candidate) { return candidate->Channel() == channel; });
+  if (member == members.end())
+    return InvalidParams;
+  const bool local = group != all && group->GetClientID() == PVR_GROUP_CLIENT_ID_LOCAL;
+  bool present = group->IsGroupMember(*member);
+  if (method == "PVR.SetIsoldeGroupMembership")
+  {
+    const bool desired = params["present"].asBoolean();
+    if (!local || (desired ? !group->SupportsMemberAdd() : !group->SupportsMemberRemove()) ||
+        present != params["expected"].asBoolean())
+      return FailedToExecute;
+    if (present != desired)
+    {
+      const bool changed = desired ? group->AppendToGroup(*member) : group->RemoveFromGroup(*member);
+      if (!changed)
+        return FailedToExecute;
+      if (!group->Persist())
+      {
+        if (desired)
+          group->RemoveFromGroup(*member);
+        else
+          group->AppendToGroup(*member);
+        return FailedToExecute;
+      }
+      present = group->IsGroupMember(*member);
+      if (present != desired)
+        return FailedToExecute;
+    }
+  }
+  result["present"] = present;
+  result["canAdd"] = local && group->SupportsMemberAdd();
+  result["canRemove"] = local && group->SupportsMemberRemove();
+  return OK;
+}
+
+"""
+    registration = '  { "PVR.GetChannels",'
+    declaration = "  static JSONRPC_STATUS GetChannels("
+    methods = rpc / "schema/methods.json"
+    schemas = {}
+    for operation in ("Get", "Set"):
+        arguments = [
+            {"name": name, "type": "integer", "minimum": 1, "maximum": 2147483647, "required": True}
+            for name in ("groupid", "channelid")
+        ]
+        if operation == "Set":
+            arguments.extend({"name": name, "type": "boolean", "required": True}
+                             for name in ("expected", "present"))
+        schemas[f"PVR.{operation}IsoldeGroupMembership"] = {
+            "type": "method", "transport": "Response",
+            "permission": "ControlPVR" if operation == "Set" else "ReadData",
+            "params": arguments,
+            "returns": {"type": "object", "properties": {
+                name: {"type": "boolean", "required": True} for name in ("present", "canAdd", "canRemove")
+            }},
+        }
+    schema_anchor = '  "PVR.GetChannels": {'
+    schema_fragment = json.dumps(schemas, indent=2)[2:-2]
+    edits = (
+        (operations, '#include "PVROperations.h"',
+         '#include "PVROperations.h"\n\n#include <algorithm>\n#include <cstdlib>\n'
+         '#include "pvr/channels/PVRChannelGroupMember.h"'),
+        (operations, anchor, implementation + anchor),
+        (rpc / "PVROperations.h", declaration,
+         '  static JSONRPC_STATUS IsoldeGroupMembership(const std::string&, ITransportLayer*, IClient*, const CVariant&, CVariant&);\n' + declaration),
+        (rpc / "JSONServiceDescription.cpp", registration,
+         '  { "PVR.GetIsoldeGroupMembership",             CPVROperations::IsoldeGroupMembership },\n'
+         '  { "PVR.SetIsoldeGroupMembership",             CPVROperations::IsoldeGroupMembership },\n' + registration),
+        (methods, schema_anchor, schema_fragment + ',\n' + schema_anchor),
+    )
+    for path, before, after in edits:
+        text = path.read_text()
+        if after not in text:
+            if text.count(before) != 1:
+                raise RuntimeError("Kodi membership extension source layout changed: " + path.name)
+            text = text.replace(before, after)
+            if path == methods:
+                json.loads(text)
+            path.write_text(text)
+
+
+def overlay_addon_startup(source):
+    """Keep optional first-run Kodi add-on questions off the managed playback surface."""
+    path = source / 'xbmc/application/Application.cpp'
+    before = '''    bool isConfigureAddonsAtStartupEnabled =
+        m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled();'''
+    after = '''    const char* managedAddonStartup = std::getenv("ISOLDE_MANAGED_KODI");
+    const bool isManagedAddonStartup = managedAddonStartup && managedAddonStartup[0] == '1' &&
+                                       managedAddonStartup[1] == '\\0';
+    const bool isConfigureAddonsAtStartupEnabled =
+        !isManagedAddonStartup && m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled();'''
+    text = path.read_text()
+    if after in text:
+        return
+    if text.count(before) != 1:
+        raise RuntimeError('Kodi optional add-on startup layout changed')
+    text = text.replace(before, after)
+    if '#include <cstdlib>' not in text:
+        text = '#include <cstdlib>\n' + text
+    path.write_text(text)
+
+
 def overlay(source,repository,version):
     """Apply the managed-only changes to the authenticated Kodi source tree."""
+    overlay_chapters(source)
+    overlay_pvr_membership(source)
+    overlay_addon_startup(source)
     native=repository/'native/kodi';target=source/'xbmc/interfaces/builtins'
     for name in ('IsoldeSources.cpp','IsoldeSources.h'):shutil.copyfile(native/name,target/name)
     edits=[(target/'CMakeLists.txt','            LibraryBuiltins.cpp','            IsoldeSources.cpp\n            LibraryBuiltins.cpp'),
@@ -246,7 +449,7 @@ def main():
     package=work/'package';prefix=package/'opt/isolde-managed-kodi';(prefix/'bin').mkdir(parents=True,exist_ok=True)
     shutil.copyfile(binary,prefix/'kodi.bin');(prefix/'kodi.bin').chmod(0o755)
     (prefix/'bin/kodi').write_text('#!/bin/sh\nexport KODI_HOME=/usr/share/kodi\nexec /opt/isolde-managed-kodi/kodi.bin "$@"\n');(prefix/'bin/kodi').chmod(0o755)
-    metadata=dict(feature=pin['feature'],sourceApiBaseline=pin['release'],upstreamCommit=pin['commit'],distributionSource=record,binarySha256=binary_hash,extensionSha256=extension_hash,managedVideoOsdSuppressed=True)
+    metadata=dict(feature=pin['feature'],sourceApiBaseline=pin['release'],upstreamCommit=pin['commit'],distributionSource=record,binarySha256=binary_hash,extensionSha256=extension_hash,managedVideoOsdSuppressed=True,managedAddonStartupPromptsSuppressed=True)
     atomic(prefix/'manifest.json',metadata);(prefix/'manifest.json').chmod(0o644)
     control=package/'DEBIAN';control.mkdir(exist_ok=True)
     architecture=subprocess.check_output(['dpkg','--print-architecture'],text=True).strip()

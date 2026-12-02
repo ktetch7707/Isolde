@@ -92,8 +92,7 @@ class ActionDispatcher final : public QObject
     bool
     dispatchSingleAction(const QVariantMap& value, const QString& originId);
     bool
-    validateAndPreflightSingleAction(const QVariantMap& input, const QString& originId, QString& error,
-                                     QVariantMap& value);
+    validateAndPreflightSingleAction(const QVariantMap& input, QString& error, QVariantMap& value);
     bool
     checkDestinationRestriction(const QVariantMap& value, QString& error);
     bool
@@ -111,7 +110,7 @@ class ActionDispatcher final : public QObject
     bool
     handleOpenCollection(const QVariantMap& value, const QString& originId);
     bool
-    handleMediaLibraryAction(const QVariantMap& value, const QString& originId);
+    handleMediaLibraryAction(const QVariantMap& value, const QString& generation);
     bool
     handleTuneChannel(const QVariantMap& value, const QString& originId);
     void

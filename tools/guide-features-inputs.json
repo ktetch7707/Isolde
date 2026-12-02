@@ -22,13 +22,7 @@
       "Down",
       "Return"
     ],
-    "guidestartup": [
-      "Left",
-      "Return",
-      "Escape",
-      "Escape",
-      "F9"
-    ],
+    "guidestartup": [],
     "guideorigin": [
       "Escape"
     ],
@@ -56,7 +50,8 @@
       "Return"
     ],
     "guidelocalosd": [
-      "Escape"
+      "Down", "Down", "Down", "Down", "Down", "Down",
+      "Down", "Down", "Down", "Down", "Down", "Down", "Return"
     ],
     "guideduplicatedraft": [
       "Down",
@@ -186,6 +181,7 @@
       "Right",
       "Down"
     ],
+    "guidefeedbuffering": [],
     "guidefeednolistings": [
       "Escape"
     ],
@@ -193,7 +189,8 @@
       "Down",
       "Return"
     ],
-    "guidefeedauth": [
+    "guidefeedauth": [],
+    "guidefeedreconnect": [
       "Escape"
     ],
     "guidefeedoff": [],

@@ -1356,6 +1356,8 @@ GuideController::previewFeed(const QString& instance,
         playlist = "#EXTM3U\n#EXTINF:-1," + directName.toUtf8() + "\n" + directUrl.toUtf8() + "\n";
     if (!xmltvPath.isEmpty() && !readFeedFile(xmltvPath, 16 * 1024 * 1024, xml))
         return fail(tr("Cannot read a bounded local XMLTV file. Cached listings were preserved."));
+    if (!xmltvPath.isEmpty() && xml.isEmpty())
+        return fail(tr("The XMLTV file is empty. Cached listings were preserved."));
     return submit(
         [this, instance, playlistPath, xmltvPath, directUrl, directName, refreshed, playlist, xml](GuideStore& store)
         {

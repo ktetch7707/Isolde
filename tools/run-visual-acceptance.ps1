@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','pastel','lounge','studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')][string]$Case = 'pages',
+    [ValidateSet('movieart','audio-display','episode-return','music-transport','kodi-import','playlist-playback','playlist-shelf','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','pastel','lounge','studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')][string]$Case = 'pages',
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [Parameter(Mandatory=$true)][string]$SourceRoot,
     [string]$Executable = '/home/isolde-dev/.local/share/isolde-appliance/current/bin/isolde',
@@ -52,11 +52,11 @@ if ($GuestRunner) {
         $command += " --feature-helper-digest $FeatureHelperDigest"
     }
     if ($StudioHelperDigest) {
-        if ($Case -notin @('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog') -or $StudioHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid Studio helper identity.' }
+        if ($Case -notin @('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog') -or $StudioHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid Studio helper identity.' }
         $command += " --studio-helper-digest $StudioHelperDigest"
     }
     if ($HistoryHelperDigest) {
-        if ($Case -notin @('local-search','history','pages','playlists','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators') -or $HistoryHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid library helper identity.' }
+        if ($Case -notin @('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle','guide-features') -or $HistoryHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid library helper identity.' }
         $command += " --history-helper-digest $HistoryHelperDigest"
     }
     if ($StoreHelperDigest) {
@@ -71,8 +71,8 @@ if ($GuestRunner) {
         if ($Case -notin @('lounge','pastel') -or $ReferenceHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid reference helper identity.' }
         $command += " --reference-helper-digest $ReferenceHelperDigest"
     }
-} elseif ($Case -in @('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog')) {
-    $desktopFlag = if ($Case -eq 'desktop') { ' --desktop' } elseif ($Case -eq 'collections') { ' --collections' } elseif ($Case -eq 'catalog') { ' --catalog' } elseif ($Case -eq 'themecontrols') { ' --themes-controls-only' } else { '' }
+} elseif ($Case -in @('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog')) {
+    $desktopFlag = if ($Case -eq 'desktop') { ' --desktop' } elseif ($Case -eq 'collections') { ' --collections' } elseif ($Case -eq 'catalog') { ' --catalog' } elseif ($Case -eq 'themecontrols') { ' --themes-controls-only' } elseif ($Case -eq 'theme-hierarchy') { ' --themes-hierarchy-only' } else { '' }
     $command = "python3 $SourceRoot/tools/home-components-acceptance.py $Executable --studio --inspect$desktopFlag"
 } elseif ($Case -eq 'store-discovery') {
     $command = "python3 $SourceRoot/tools/store-acceptance.py $Executable --discovery-only"
@@ -125,7 +125,11 @@ $captureLine = {
             -Arguments @('controlvm',$VmName,'screenshotpng',$capture) -TimeoutSeconds 20 `
             -Log (Join-Path $outputPath 'capture.log')
         if (!(Test-Path -LiteralPath $capture) -or (Get-Item -LiteralPath $capture).Length -eq 0) { throw "Screenshot missing: $phase" }
-        if ($Case -in @('lounge','pastel')) {
+        $playlistWindowReview = $Case -eq 'playlists' -and $phase -in @(
+            'playlistreadonly','playlistnestedpicker','playlistnestedpreview','playlistmembers',
+            'playlistpointerdraft','playliststalefailed','playlistdelete','playlistaddmember','playlistshelf',
+            'librarynodecatalog','librarynoderesults','librarynodereturned','librarynodedraft','librarynodepreview','librarynodesaved')
+        if ($Case -in @('lounge','pastel') -or $playlistWindowReview) {
             $scpArgs = Get-OracleScpArguments $IdentityFile
             $windowCapture = Join-Path $outputPath "$Case-$phase-window.png"
             if (Test-Path -LiteralPath $windowCapture) { throw 'Refusing to overwrite owned-window evidence.' }
@@ -136,7 +140,7 @@ $captureLine = {
         $shellInput = $Case -eq 'shell' -and $phase -in @('shellnavigation','shellgallery','shellstore','shellreturn','shellambient','shellwake')
         $androidInput = $Case -eq 'androidapps' -and $phase -in @('androidnavigation','androidgallery','androidlaunch','androidpermission','androidopen','androidremote','androidreturn')
         $gamesInput = ($Case -eq 'games' -and $phase -in @('gamespermission','gamesmenu')) -or ($Case -eq 'emulators' -and $phase -in @('emulatorspermission','emulatorsmenu','emulatorsplay'))
-        $guideInput = $Case -in @('guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen') -and $phase -in @('guidestartup','guideorigin','guidehome','guideempty','guidesource','guidepvr','guidevideo','guidereturn','guidelocaldraft','guidelocalpreview','guidelocalreview','guidelocalcreated','guidelocalvideo','guidelocalosd','guidelocalreturn','guideduplicatedraft','guidelineup','guidewidgetentry','guidecompact','guideoverlay','guideexpanded','guideoverlayreturn','guidecompactreturn','guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired','guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed','guidesoakhome','guidesoakguide','guidesoakvideo','guidesoakreturn','guidesoaksearch','guidesoakresults','guidesoakrecovery')
+        $guideInput = $Case -in @('guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen') -and $phase -in @('guidestartup','guideorigin','guidehome','guideempty','guidesource','guidepvr','guidevideo','guidereturn','guidelocaldraft','guidelocalpreview','guidelocalreview','guidelocalcreated','guidelocalvideo','guidelocalosd','guidelocalreturn','guideduplicatedraft','guidelineup','guidewidgetentry','guidecompact','guideoverlay','guideexpanded','guideoverlayreturn','guidecompactreturn','guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired','guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeedbuffering','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedreconnect','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed','guidesoakhome','guidesoakguide','guidesoakvideo','guidesoakreturn','guidesoaksearch','guidesoakresults','guidesoakrecovery')
         $nativePermission = $gamesInput -or $androidInput -or ($Case -in @('apps','clients') -and $phase -in @('steampermission','freetubepermission','streamingpermission')) -or $vpnInput -or $shellInput -or $guideInput
         $storeReturn = ($Case -in @('store','store-web') -and $phase -in @('storeandroidopen','storechromiumopen')) -or ($Case -eq 'store-offline' -and $phase -eq 'offlinewebopen')
         $storeContent = $Case -eq 'store' -and $phase -eq 'storeandroidmenu'
@@ -250,3 +254,24 @@ try {
 if (!$phases.Count) { throw 'No real framebuffer captures were produced; this is not visual acceptance.' }
 @{ case=$Case; captured=@($phases | Sort-Object); visualReview='pending'; source=$SourceRoot; executable=$captureMeta.executable } |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $outputPath 'captures.json')
+
+# Make the guest's exact installed result available for review as soon as the
+# case finishes. The final VM report continues to carry all logs and failures.
+if ($Installed) {
+    $caseDirectory = Split-Path -Parent $outputPath
+    $visualDirectory = Split-Path -Parent $caseDirectory
+    $runDirectory = Split-Path -Parent $visualDirectory
+    if ((Split-Path -Leaf $caseDirectory) -eq $Case -and (Split-Path -Leaf $visualDirectory) -eq 'visual' `
+        -and (Split-Path -Leaf $runDirectory) -eq $RunId -and $SourceRoot.EndsWith("/runs/$RunId/source")) {
+        $receiptName = "backlog2-visual-$Case.json"
+        $guestRunDirectory = $SourceRoot.Substring(0, $SourceRoot.Length - '/source'.Length)
+        $receipt = Join-Path $outputPath $receiptName
+        $scpArgs = Get-OracleScpArguments $IdentityFile
+        $fetch = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @("isolde-dev@127.0.0.1:$guestRunDirectory/$receiptName",$receipt)) `
+            -TimeoutSeconds 20 -Log (Join-Path $outputPath 'receipt.log') -AllowFailure
+        if ($fetch.ExitCode -eq 0 -and (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            $reportDirectory = New-Item -ItemType Directory -Force -Path (Join-Path $runDirectory 'report')
+            Copy-Item -LiteralPath $receipt -Destination (Join-Path $reportDirectory.FullName $receiptName)
+        }
+    }
+}

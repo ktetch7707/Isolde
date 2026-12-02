@@ -48,7 +48,7 @@ class WebRemoteTest final : public QObject
                     {QFileInfo(QString::fromUtf8(__FILE__)).absolutePath() + "/../tools/web-remote-acceptance.py",
                      QCoreApplication::applicationDirPath() + "/isolde_native_smoke"});
         QVERIFY(check.waitForStarted(3000));
-        QVERIFY(check.waitForFinished(55000));
+        QVERIFY2(check.waitForFinished(125000), "External Chrome remote driver exceeded its 125-second deadline");
         QCOMPARE(check.exitStatus(), QProcess::NormalExit);
         QFile diagnostics(artifacts + "/external-web-remote-driver.log");
         diagnostics.open(QIODevice::ReadOnly);

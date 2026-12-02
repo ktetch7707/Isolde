@@ -73,6 +73,18 @@ Start A00 with the T15âT24, T27, T03, T04, T09 and T11 reuse checks. For co
 
 ## Acceptance checklist per card
 
+Run the [Backlog 2 acceptance gate](../tools/backlog2-acceptance.py) against one Isolde-Test run after staging and installing its full-suite candidate:
+
+```text
+python tools/backlog2-acceptance.py build/vm-oracle/<run-id>
+```
+
+To execute the current installed journey batch, run `pwsh -File tools/test-backlog2.ps1 -RunId <new-run-id>`. This runs CTest, deploys its frozen passing payload in Isolde-Test, and runs the installed visual cases on that same payload. The Guide cases use bounded fixture input plans. Captures still require review. The command writes `backlog2-acceptance.json` and exits with failure if either the journey batch or the completion gate fails. Use `-ReuseInstalled` to rerun journeys against the same installed candidate or `-ReportOnly` to re-evaluate existing evidence without touching the VM. `-Python` can select a local Python executable.
+
+CTest now registers separate product tests for F01, F02, and B01 through B09. Run them together with `tools/vm-test.ps1 Test -Suite backlog2`. Each registration executes the production Qt client, editor, or controller against its fixtures. The gate rejects older full CTest results that lack any of the 11 card registrations. CTest's `backlog2_acceptance_gate` registration verifies the evidence checker. Installed scenarios run after deployment and have their own acceptance results.
+
+Each scenario's production-path test must export `report/backlog2/<card>/<case>/result.json` inside the same runner evidence directory. It records the case and card IDs, snapshot source digest, executable digest, installed release, pass result, the exact named assertions declared by the gate, SHA-256 hashes of the VM trace and capture files beside it, and the capture review with any findings. Export the record from the test and review. Do not infer it from test names or copy a receipt between candidates. Scenarios without a runner or matching receipt remain open.
+
 - [ ] Record the option name, location, default, persistence scope and supported matrix. Verify the supported flow and relevant unavailable, offline, empty, loading, error, permission, retry and cancellation paths in production code.
 - [ ] Publish the binding types, action IDs/payloads, slot names, fallbacks, compatibility and migration rules. Exercise one minimal skin with fallbacks and one structurally distinct skin with overrides. Verify nested menus, status indicators, focus/selection/disabled states, typography, contrast and reduced motion. Review both Home reference fixtures when shared rendering is affected.
 - [ ] Walk the enabled option through D-pad, Confirm, Back and Menu/Search on the installed VM. Check keyboard and applicable pointer/touch behavior, accessible names, remembered focus, and recovery from removed items or a broken template. Check profile boundaries and atomic Apply for persisted options.
@@ -173,7 +185,7 @@ Coverage uses the existing episode search fixture through `KodiMedia` with watch
 
 **B03 implementation progress (spec item 2 — extended artwork roles):** Bridge `artwork.py get()` now supports poster, backdrop, fanart, banner, clearlogo, cast, and thumb roles (`kodi/service.isolde.bridge/artwork.py`). `KodiArtwork` exposes Q_INVOKABLE `loadFanart`, `loadBanner`, `loadClearlogo`, `loadCastPortrait` alongside existing `load`/`loadBackdrop` (`src/media/KodiArtwork.h/.cpp`). Role is passed through to `Isolde.GetArtwork` requests. Missing/failed artwork leaves `source` empty so QML can render a bundled placeholder while preserving card geometry.
 
-**B03 implementation progress (spec item 3 — tests):** `tst_kodi_media::artworkRolesAndInvalidRole` validates fanart/banner/clearlogo/cast role loading through KodiArtwork and bridge role validation. Remaining: NFO scan test, cached rendering after offline cold reopen, and installed VM verification.
+**B03 implementation progress (spec item 3 — artwork):** The library details artwork slot can select poster, fanart, banner, landscape, clear logo, or thumbnail in Studio. It uses Kodi's local artwork cache. The client regression exercises the actual artwork request and rejects unknown roles before dispatch. The library navigation regression applies a landscape override to an open episode and restores the default without leaving details. Remaining: NFO scan test, cached rendering after offline cold reopen, and installed VM verification.
 
 ### B04 â Sources, scan, clean, repair and import/export
 
@@ -206,6 +218,8 @@ Coverage uses the existing episode search fixture through `KodiMedia` with watch
 
 **B05 implementation progress (spec item 4 â tests):** `tst_kodi_media::resumeRestartChoiceRespected` (resume=true/false flags), `tst_kodi_media::seekPreviewCommitAndCancel` (seek commit, out-of-bounds rejection), `tst_kodi_media::nextEpisodeOptInAutoPlay` (opt-in toggle, persistence, profile-scoped), `tst_kodi_media::playbackStaleSessionRecovery` (control rejection, reconnect retry), `tst_kodi_media::playbackExactFocusReturn` (stop/home control, playbackReturned signal). Existing coverage: `playbackLifecycle`, `sourcePreviewAndPlaybackOptionsBoundaries`, `scheduledPlaybackUsesExplicitBroadcastOffset`, `televisionHierarchyAndEpisodePlayback`. Remaining: chapters/bookmarks, queue, audio offset, speed controls in PlaybackOptionsWindow; installed VM verification.
 
+**B05 audio and display accepted.** The frozen acklog2-b06-closure-recovered release passed the installed audio and display scenario. Kodi confirmed a track and language switch, signed audio offset, 2× speed, zoom and aspect. The replay restored the original offset, speed and view. [Reviewed evidence](../build/vm-oracle/backlog2-b06-closure-recovered/report/backlog2/B05/audio-display/)
+
 ### B06 â Queue and playlists
 
 **Entry points** â `qml/SmartPlaylistEditor.qml`, `src/media/KodiMedia_collections.cpp`, `kodi/service.isolde.bridge/playlists.py`.
@@ -214,11 +228,15 @@ Coverage uses the existing episode search fixture through `KodiMedia` with watch
 2. Expose create/rename/delete, entry operations, playback options and queue save/restore by confirmed backend support. Preserve order and repeated entries if Kodi supports them. Use existing smart-playlist rule vocabulary and validation. Allow nested groups or custom library nodes only where the Kodi representation supports them; preview through the existing bounded Kodi query. Keep unsupported rules visible on imported lists with an explanation so opening an editor cannot silently strip them.
 3. Test preview leaves saved playlists untouched, stable shelf references across rename or edit, identical reorder output across inputs, invalid nested rules, stale write, and reopen of a supported saved queue.
 
-**B06 implementation progress (spec item 1 — collection IDs and members):** SmartPlaylistEditor.qml provides the draft/save/preview flow with editable rows, queue and dialogs through slots. KodiMedia_collections.cpp implements loadSmartPlaylist, previewSmartPlaylist, saveSmartPlaylist, editPlaylist, renamePlaylist, deletePlaylist, reorderPlaylist, sortPlaylist, savePlaylist, loadPlaylistMembers. Bridge playlists.py validates all operations with revision-based stale-write protection. Queue save/restore added via saveQueue/restoreQueue Q_INVOKABLE methods with stages 31-32. Entry operations added via addPlaylistEntry/removePlaylistEntry with stages 33-36.
+**B06 editor progress.** The smart-playlist editor supports load, preview and save. The managed member editor uses a complete permutation bound to the loaded revision. Installed D-pad and pointer parity, themed slots and conflict recovery remain to be verified.
 
-**B06 implementation progress (spec item 2 — create/rename/delete/entry operations):** Bridge playlists.py supports create (smart + manual), delete, rename, sort (smart), preview, load_smart, members, reorderPlaylist, addPlaylistEntry, removePlaylistEntry. All use revision-based validation and atomic writes. Queue save/restore implemented in KodiMedia_collections.cpp with m_queueMembers/m_queueRevision tracking.
+**B06 bridge progress.** Managed audio and video queues save as Kodi-profile M3U playlists and restore through Kodi using typed local library IDs. Music views can add the selected song or the remainder of its page to the native audio queue. Installed run `backlog2-b06-shelf-warning` verified duplicate order, native Previous and Next, both shuffle states and all repeat modes for audio and video. The video run also verified focus return to Isolde. The queue captures and receipts are in the [VM run](../build/vm-oracle/backlog2-b06-shelf-warning/).
 
-**B06 implementation progress (spec item 3 — tests):** `tst_kodi_media::playlistPreviewLeavesSavedUntouched` (preview doesn't modify saved files), `tst_kodi_media::playlistStableShelfReferenceAcrossRename` (shelf identity preserved across rename), `tst_kodi_media::playlistIdenticalReorderAcrossInputs` (identical reorder output), `tst_kodi_media::playlistInvalidNestedRulesRejected` (unsupported field rejected), `tst_kodi_media::playlistStaleWriteRejected` (wrong revision rejected), `tst_kodi_media::playlistReopenSavedQueue` (save then restore queue).
+**B06 library-node verification.** The installed playlist replay confirmed native discovery, results and focus return for a pre-existing node. It showed a one-result preview that kept saved node bytes intact. Kodi catalogued the remotely authored node. Isolde reopened it through the same typed Kodi library query as Preview when Kodi's directory refused the lookup.
+
+**B06 accepted.** Run `backlog2-b06-closure-recovered` passed all 84 CTest registrations and all three installed B06 scenarios on release `c75d4dede8430ec09c8f3d3b`. Reviewed evidence covers playlist editing and linked shelves, native audio and video queue restore, and smart playlist rules and custom nodes. The acceptance gate reports no candidate identity errors and no outstanding B06 assertions. [Acceptance report](../build/vm-oracle/backlog2-b06-closure-recovered/backlog2-acceptance.json) · [Reviewed B06 evidence](../build/vm-oracle/backlog2-b06-closure-recovered/report/backlog2/B06/)
+
+**B06 regression coverage.** Client fixtures cover preview, stable identities, complete order validation, nested-rule refusal, and stale edits requiring reload. The bridge suite covers audio and video queue round trips, duplicate song order, and rollback after an interrupted write. Both smart-playlist edit paths now validate the original definition before writing. The focused `backlog2-guide-contrast-and-playback-label` VM run verifies byte-identical preservation of imported playlist references, multi-value rules, and limits after refused edits.
 
 ### B07 â Live TV, PVR and PseudoTV
 
@@ -241,7 +259,7 @@ Coverage uses the existing episode search fixture through `KodiMedia` with watch
 
 **B08 implementation progress (spec item 2 — content restrictions):** `KodiSettingsView.qml` enforces content restrictions via `ProfileManager::restrictedDestinations()` and `isRestricted()` check before any settings action is applied. Content Restrictions panel lists all capabilities with toggleable restriction state. Profile generation counter increments on switch, triggering state reload. `InputManager` already maps keyboard/remote/gamepad to typed commands; pointer and touch invoke the same typed actions.
 
-**B08 implementation progress (spec item 3 — tests):** `tst_settings_power::settingsRejectsUnsupportedValues` (unsafe destination IDs rejected, editingAllowed boolean only). `tst_settings_power::settingsDeniedActionsAndProfileSwitch` (restricted destination blocks writes, profile-scoped editing state). `tst_settings_power::settingsDpadRecoveryFromBrokenTemplate` (restriction removal recovers editing). `tst_settings_power::settingsPointerActivationAndAddonLaunch` (profile-scoped web access persists after reopen, add-on actions read-only).
+**B08 policy test coverage.** Settings Power tests exercise rejected destination IDs, isolated editing policies, destination denial, clearing restrictions and persistence after reopening an Isolde profile. Installed pointer and D-pad action parity and return focus after launching add-ons need separate UI evidence.
 
 ### B09 â Music, videos and pictures
 
@@ -301,10 +319,10 @@ Default owner B01, priority P0. Evidence reviewed. [Library](../qml/KodiLibraryV
 | LIB-07 | Built | Partial | Watched write added: KodiMedia::markWatched(kind, id, watched) Q_INVOKABLE issues VideoLibrary.SetMovieDetails/SetEpisodeDetails via bridge. Bridge validation allows both methods. Tests: tst_kodi_media::markWatchedSetsPlaycountForMovieAndEpisode. |
 | LIB-08 | Built | Partial | Kodi-owned resume and playback exist; route presentation through themed resume choice. |
 | LIB-09 | Built | Partial | Continue Watching exists; expose independently placed in-progress presentation and shared progress slots. |
-| LIB-10 | Built | Partial | Next-unwatched chooser added: KodiMedia::nextUnwatched(kind) Q_INVOKABLE queries Kodi ordered by title ascending, filtered playcount=0 (unwatched), limits=1. activateNextUnwatched() plays the result. nextUnwatchedId()/nextUnwatchedKind() expose the found item. Stages 44-46 handled in KodiMedia_execute.cpp. Tests: tst_kodi_media::nextUnwatchedFoundAndActivated. |
+| LIB-10 | Built | Partial | The TV detail views find the first season with unwatched episodes or the first unwatched episode in the selected season using Kodi data. A separate confirmation opens that season or plays that episode. Focused VM navigation and client regressions passed. Installed two-skin verification remains open. |
 | LIB-11 | Partial | Partial | Recently Added exists. Kodi last-played history also has a provider; verify a visible recently watched library preset and its slot. |
 | LIB-12 | Partial | Partial | Collection/playlist browsing exists; audit Kodi movie set/franchise identity separately from saved playlists. |
-| LIB-13 | Built | Partial | Version/edition/extras choice added: KodiMedia::mediaVersions(kind, id) Q_INVOKABLE queries Kodi details with set/setid properties. selectMediaVersion(kind, id, version) Q_INVOKABLE selects via Set*Details set field. mediaVersions() returns version list with id/name/type/selected. Tests: tst_kodi_media::mediaVersionsFoundAndSelected. |
+| LIB-13 | Open | Partial | The current Kodi bridge cannot enumerate or play version and extra identities. The client reports the capability unavailable and issues zero requests. Complete the card with bounded Kodi-owned asset listing and playback, then verify the themed chooser and focus return. Guard regression: KodiMediaTests::mediaVersionsUnavailableWithoutBridgeSupport. |
 
 ### NAV
 
@@ -369,10 +387,10 @@ Default owner B05, priority P0. Evidence reviewed. [Playback adapter](../kodi/se
 | PLAY-04 | Built | Partial | Next-episode opt-in added: KodiMedia::nextEpisodeOptIn Q_PROPERTY and setNextEpisodeOptIn(bool) Q_INVOKABLE, profile-scoped via QSettings. Auto-play on playback end guarded by m_nextLaunchGuard against duplicate launch. Tests: tst_kodi_media::nextEpisodeOptInAutoPlay. |
 | PLAY-05 | Partial | Partial | Adjacent playback exists; add supported queue/playlist editing slots during playback. |
 | PLAY-06 | Built | Partial | Isolde Information control exists; make its layout and bindings editable. |
-| PLAY-07 | Built | Partial | Chapters/bookmarks boundary added to playback bridge: Isolde.GetChapters/Player.GetProperties with chaptertime and Isolde.SeekChapter/Player.Seek in bridge playback.py, allowed in bridge.py playback_methods. KodiMedia chapters() Q_INVOKABLE returns chapter list, seekChapter(int) Q_INVOKABLE seeks to chapter (stage 47-48). Response handlers handleGetChaptersResponse and handleSeekChapterResponse in KodiMedia_execute.cpp. PlaybackOptionsWindow.qml chapters page with chapter list. Tests: tst_kodi_media::chaptersListReturned, tst_kodi_media::chapterSeekSelected. |
+| PLAY-07 | Partial | Partial | Isolde requests the active video's chapter inventory from the managed Kodi build and confirms exact native chapter selection by rereading it. Stock Kodi reports the picker unavailable. Building the managed extension and verifying a real chaptered movie and bookmarks remain open. |
 | PLAY-08 | Built | Partial | Kodi track selection and Off exist; move picker to registered slot. |
 | PLAY-09 | Partial | Partial | Managed local subtitle load exists; conditional external subtitle search needs integration coverage. |
-| PLAY-10 | Built | Partial | Subtitle delay (Player.SetSubtitleDelay) added to playback bridge, KodiMedia setSubtitleDelay/subtitleDelay Q_INVOKABLE methods, PlaybackOptionsWindow.qml subtitle delay control with ±250 ms presets. Tests: tst_kodi_media::subtitleDelaySetAndRetrieved, tst_kodi_media::subtitleDelayBoundsAndPlaybackGuard. |
+| PLAY-10 | Partial | Partial | The playback menu offers Earlier and Later using Kodi native timing actions. The displayed offset comes from Kodi read-back; unavailable timing produces a status row. Installed VM playback, subtitle placement/style and template coverage remain open. |
 | PLAY-11 | Built | Partial | Audio tracks and language labels exist; theme track list and current selection. |
 | PLAY-12 | Built | Partial | Audio offset (Player.SetAudioDelay) added to playback bridge, KodiMedia setAudioOffset/audioOffset Q_INVOKABLE methods, PlaybackOptionsWindow.qml audio offset control. Tests: tst_kodi_media::audioOffsetSetAndRetrieved, tst_kodi_media::audioOffsetBoundsAndPlaybackGuard. |
 | PLAY-13 | Built | Partial | Playback speed (Player.SetSpeed) added to playback bridge, KodiMedia setPlaybackSpeed/playbackSpeed Q_INVOKABLE methods, PlaybackOptionsWindow.qml speed control with 0.5×/1.0×/1.5×/2.0× presets. Tests: tst_kodi_media::playbackSpeedSetAndRetrieved, tst_kodi_media::playbackSpeedBoundsAndPlaybackGuard. |
@@ -388,7 +406,7 @@ Default owner B06, priority P1. Evidence reviewed. [Playlist adapter](../kodi/se
 | LIST-02 | Partial | Partial | Saved membership/editing exists; verify explicit add/remove and membership retention. |
 | LIST-03 | Built | Partial | Managed member reorder exists; verify pointer and remote use the same draft and template. |
 | LIST-04 | Partial | Partial | Playlist playback exists; individual shuffle and repeat controls need support verification. |
-| LIST-05 | Unknown | Unknown | Saved playlists exist; live queue snapshot/restore is unconfirmed. |
+| LIST-05 | Partial | Partial | The saved playlists dialog offers named audio and video queue save and confirmed restore without starting playback. Restore validates original Kodi identities and order. Song context actions append to Kodi's audio queue. Installed evidence verifies audio order including a duplicate. Installed video queue restore and queue playback options remain open. |
 | LIST-06 | Built | Partial | Smart rules and preview exist; port the editor to skin slots. |
 | LIST-07 | Partial | Partial | Smart rule validation exists; verify nested group operators supported by managed XSP. |
 | LIST-08 | Unknown | Unknown | Browse views and playlists exist; authoring custom Kodi nodes is unconfirmed. |
@@ -404,7 +422,7 @@ Default owner B07, priority P1. Evidence reviewed. [Guide](../qml/GuideView.qml)
 | TV-03 | Built | Partial | EPG Guide exists; expose grid, timeline and cells as editable slots. |
 | TV-04 | Built | Partial | Guide schedule/now data exists; verify explicit Now/Next exposed together per source. |
 | TV-05 | Partial | Partial | Time navigation exists; verify and expose a skinnable Jump to Now action. |
-| TV-06 | Built | Partial | PVR group/favorites operations added to playback bridge: Isolde.GetPVRGroups/PVR.GetPVRGroups, Isolde.GetGroupMembers/PVR.GetGroupMembers, Isolde.AddToGroup/PVR.AddToGroup, Isolde.RemoveFromGroup/PVR.RemoveFromGroup in bridge playback.py, allowed in bridge.py playback_methods. KodiMedia pvrGroups()/refreshPVRGroups(), pvrGroupMembers(id)/refreshPVRGroupMembers(id), addToPVRGroup(groupId, memberId, type), removeFromPVRGroup(groupId, memberId, type) Q_INVOKABLE methods. Response handlers handlePVRGroupsResponse and handlePVRGroupMembersResponse in KodiMedia_execute.cpp. Tests: tst_kodi_media::pvrGroupsListReturned, tst_kodi_media::pvrGroupMembersReturned, tst_kodi_media::pvrGroupAddAndRemove.
+| TV-06 | Partial | Partial | Imported TV channels expose a Guide action for editing membership in compatible managed Kodi local groups. The native extension checks current membership and knows which groups permit writes. Kodi read-back drives the editor. Installed add/remove, cold reopen, favorites, and group lifecycle remain to verify or implement. |
 | TV-07 | Partial | Partial | Tuning and Guide navigation exist; verify successful-tune history for previous/quick switch. |
 | TV-08 | Built | Partial | Program details exist; expose panel and actions through slots. |
 | TV-09 | Built | Partial | T11 covers PseudoTV source/lineup integration; keep existing Guide adapter. |
@@ -426,7 +444,7 @@ Default owner B09, priority P2. Evidence reviewed. [Managed inventory](../config
 | MUSIC-03 | Partial | Partial | Song playback has adjacent transport; verify queue/shuffle/repeat independently. |
 | MUSIC-04 | Unknown | Unknown | Song rating/play-count exposure is unconfirmed; inspect allowlists and availability. |
 | MUSIC-05 | Built | Partial | Lyrics/visualization slots added: KodiMedia loadLyrics()/lyricsAvailable() and loadVisualization()/visualizationAvailable() Q_INVOKABLE methods. Tests: tst_kodi_media::musicLyricsVisualizationSlots. |
-| MUSIC-06 | Built | Partial | Gapless/crossfade/ReplayGain controls added: KodiMedia setCrossfade()/crossfadeEnabled(), setGapless()/gaplessEnabled(), setReplayGain()/replayGainMode() Q_INVOKABLE methods. Bridge: Isolde.GetMusicOptions/PVR music settings and Isolde.SetMusicOption via Settings.SetSettingValue. Tests: tst_kodi_media::musicCrossfadeGaplessReplayGain. |
+| MUSIC-06 | Partial | Partial | The song playback overlay reads and sets Kodi crossfade duration and ReplayGain mode with typed read-back. Kodi Omega has no independent gapless setting. It prepares eligible next streams for gapless playback when crossfade is inactive. Installed verification and remaining supported audio settings are open. |
 | MUSIC-07 | Built | Partial | Standalone music video browse route added: "musicvideos" added to openViewValidKind and loadPageMethodFields (VideoLibrary.GetMusicVideos). Tests: implicit via library view validation. |
 | MUSIC-08 | Built | Partial | Picture/slideshow destination added: "pictures" added to openViewValidKind and loadPageMethodFields (Files.GetDirectory). startSlideshow()/slideshowActive() Q_INVOKABLE methods already present from B09.
 

@@ -13,12 +13,15 @@
 #include <QUrl>
 #include <QtTest>
 #include <algorithm>
+#include "app/AppRegistry.h"
+#include "home/ActionDispatcher.h"
 #include "media/KodiArtwork.h"
 #include "media/KodiImporter.h"
 #include "media/KodiMedia.h"
 #include "media/KodiService.h"
 #include "media/KodiShelves.h"
 #include "media/MediaGrants.h"
+#include "sessions/SessionManager.h"
 
 class KodiMediaTests : public QObject
 {
@@ -111,8 +114,6 @@ class KodiMediaTests : public QObject
     void
     metadataEditConfirmedAndRejected();
     void
-    artworkRolesAndInvalidRole();
-    void
     cleanLibraryAcceptedAndRejected();
     void
     exportSettingsVerified();
@@ -127,6 +128,8 @@ class KodiMediaTests : public QObject
     void
     playbackStaleSessionRecovery();
     void
+    guideStreamSurvivesSlowKodiOpen();
+    void
     playbackExactFocusReturn();
     void
     playlistPreviewLeavesSavedUntouched();
@@ -140,6 +143,7 @@ class KodiMediaTests : public QObject
     playlistStaleWriteRejected();
     void
     playlistReopenSavedQueue();
+    void customLibraryNodePagesRestoreCatalogFocus();
     void
     musicShuffleRepeatControls();
     void
@@ -171,19 +175,21 @@ class KodiMediaTests : public QObject
     void
     nextUnwatchedFoundAndActivated();
     void
-    mediaVersionsFoundAndSelected();
+    mediaVersionsUnavailableWithoutBridgeSupport();
     void
     chaptersListReturned();
     void
     chapterSeekSelected();
     void
-    musicCrossfadeGaplessReplayGain();
+    musicCrossfadeAndReplayGain();
     void
     pvrGroupsListReturned();
     void
     pvrGroupMembersReturned();
     void
-    pvrGroupAddAndRemove();
+    pvrGroupWriteUnavailable();
+    void
+    pvrMembershipRequiresMatchingKodiConfirmation();
 };
 void
 KodiMediaTests::localPlaybackPreferenceIsPersistedAndProfileScoped()
@@ -253,13 +259,11 @@ KodiMediaTests::mediaFolderPermissions()
         QVERIFY(capabilityIds.contains("tracks"));
         QVERIFY(capabilityIds.contains("import"));
         const auto libraryViews = service.libraryViews();
-        QCOMPARE(libraryViews.size(), 5);
-        QVERIFY(std::any_of(libraryViews.begin(),
-                            libraryViews.end(),
-                            [](const QVariant& row)
-                            {
-                                return row.toMap()["kind"] == "albums";
-                            }));
+        QStringList routes;
+        for (const auto& row : libraryViews)
+            routes.append(row.toMap().value("kind").toString());
+        QCOMPARE(routes, (QStringList{"movies", "shows", "albums", "musicvideos", "pictures", "watched",
+                                     "browse-options", "sets", "artists", "musicgenres", "node-create", "nodes"}));
         QCOMPARE(service.frontend(), QString("isolde"));
         QVERIFY(service.canEditFolders());
         service.addLibraryFolder(QUrl::fromLocalFile(media.path()));
@@ -392,9 +396,11 @@ serve(QLocalServer& server, int version)
                             return;
                         }
                         QJsonValue result;
+                        QString playlistError;
                         if (request.value("method") == "JSONRPC.Version")
                             result = QJsonObject{{"version", QJsonObject{{"major", version}}}};
                         else if (request.value("method").toString().startsWith("Isolde.Play") ||
+                                 request.value("method") == "Isolde.StartPictures" ||
                                  request.value("method") == "Isolde.PlaybackControl")
                         {
                             server.setProperty("lastPlayMethod", request.value("method").toString());
@@ -408,6 +414,9 @@ serve(QLocalServer& server, int version)
                                 request.value("method") == "Isolde.PlaybackStatus" ? "pollResult" : "playResult";
                             if (server.property(overrideKey).isValid())
                                 result = QJsonObject::fromVariantMap(server.property(overrideKey).toMap());
+                            const auto action = request["params"].toObject().value("action").toString();
+                            if (request["method"] == "Isolde.PlaybackControl" && action.startsWith("queue-"))
+                                server.setProperty("lastNativeQueueAction", action);
                             if (server.property("autoStop").toBool() && request["method"] == "Isolde.PlaybackControl" &&
                                 QStringList{"stop", "home"}.contains(request["params"].toObject()["action"].toString()))
                                 result = QJsonObject{{"state", "ended"},
@@ -445,6 +454,12 @@ serve(QLocalServer& server, int version)
                                 options.insert(params["kind"] == "audiooffset" ? "audioOffsetMs" : "speed", params["value"]);
                                 result = options;
                             }
+                            if (params["kind"] == "subtitleoffset")
+                            {
+                                auto options = result.toObject();
+                                options.insert("subtitleDelayMs", server.property("confirmedSubtitleDelay").toInt());
+                                result = options;
+                            }
                             if (server.property("badOptions").toBool())
                                 result = QJsonObject{{"audio", QJsonArray{}}};
                         }
@@ -474,6 +489,8 @@ serve(QLocalServer& server, int version)
                         {
                             const auto params = request.value("params").toObject();
                             server.setProperty("savedPlaylist", params.toVariantMap());
+                            if (server.property("rejectNestedRules").toBool() && params.contains("draft"))
+                                playlistError = "Invalid smart playlist rule";
                             result = QJsonObject{{"saved", !server.property("rejectPlaylist").toBool()},
                                                  {"name", params["name"]},
                                                  {"kind", params["kind"]},
@@ -496,36 +513,18 @@ serve(QLocalServer& server, int version)
                             result = QJsonObject{{"deleted", !server.property("rejectPlaylist").toBool()},
                                                  {"name", params["name"]}};
                         }
-                        else if (request.value("method") == "Isolde.GetChapters")
+                        else if (request["method"] == "Isolde.GetMusicOptions" || request["method"] == "Isolde.SetMusicOption")
                         {
-                            result = QJsonObject{
-                                {"chapters",
-                                 QJsonArray{
-                                     QJsonObject{{"index", 0}, {"time", 0}, {"title", "Chapter One"}, {"selected", true}},
-                                     QJsonObject{{"index", 1}, {"time", 300}, {"title", "Chapter Two"}, {"selected", false}},
-                                     QJsonObject{{"index", 2}, {"time", 600}, {"title", "Chapter Three"}, {"selected", false}},
-                                 }},
-                                {"current", 0}};
-                        }
-                        else if (request.value("method") == "Isolde.SeekChapter")
-                        {
-                            result = QJsonObject{{"seeked", true}};
-                        }
-                        else if (request.value("method") == "Isolde.GetMusicOptions")
-                        {
-                            result = QJsonObject{
-                                {"options",
-                                 QJsonObject{
-                                     {"music.crossfade", true},
-                                     {"music.gapless", false},
-                                     {"music.replaygain", "track"},
-                                 }}};
-                        }
-                        else if (request.value("method") == "Isolde.SetMusicOption")
-                        {
-                            server.setProperty("lastMusicOptionKind", request["params"].toObject()["kind"].toVariant());
-                            server.setProperty("lastMusicOptionValue", request["params"].toObject()["value"].toVariant());
-                            result = QJsonObject{{"set", true}};
+                            const auto params = request["params"].toObject();
+                            if (request["method"] == "Isolde.SetMusicOption")
+                            {
+                                const auto kind = params["kind"].toString().toLatin1();
+                                server.setProperty("lastMusicOptionKind", kind);
+                                server.setProperty(kind.constData(), params["value"].toInt());
+                            }
+                            result = QJsonObject{{"options", QJsonObject{
+                                {"crossfade", server.property("crossfade").toInt()},
+                                {"replaygain", server.property("replaygain").toInt()}}}};
                         }
                         else if (request.value("method") == "Isolde.GetPVRGroups")
                         {
@@ -549,23 +548,35 @@ serve(QLocalServer& server, int version)
                                  }},
                                 {"groupId", request["params"].toObject().value("id")}};
                         }
-                        else if (request.value("method") == "Isolde.AddToGroup")
+                        else if (request["method"] == "Isolde.GetChannelMembership" ||
+                                 request["method"] == "Isolde.SetChannelMembership")
                         {
-                            server.setProperty("lastAddToGroupKind", request["params"].toObject()["type"].toVariant());
-                            server.setProperty("lastAddToGroupId", request["params"].toObject()["id"].toVariant());
-                            server.setProperty("lastAddToGroupMemberId", request["params"].toObject()["memberid"].toVariant());
-                            result = QJsonObject{{"added", true}};
+                            const auto params = request["params"].toObject();
+                            const bool writable = params["groupid"].toInt() == 1;
+                            if (request["method"] == "Isolde.SetChannelMembership")
+                            {
+                                server.setProperty("membershipWrite", params.toVariantMap());
+                                if (!server.property("ignoreMembershipWrite").toBool())
+                                    server.setProperty("membershipPresent", params["present"].toBool());
+                            }
+                            result = QJsonObject{{"groupid", params["groupid"]}, {"channelid", params["channelid"]},
+                                                 {"present", server.property("membershipPresent").toBool()},
+                                                 {"canAdd", writable}, {"canRemove", writable}};
                         }
-                        else if (request.value("method") == "Isolde.RemoveFromGroup")
+                        else if (request.value("method") == "Isolde.GetLibraryNodes")
+                            result = QJsonObject{{"nodes", QJsonArray{
+                                QJsonObject{{"nodeid", 1}, {"nodeName", "First.xml"}, {"kind", "shows"}, {"title", "First"}},
+                                QJsonObject{{"nodeid", 2}, {"nodeName", "Drama/Viewer.xml"}, {"kind", "shows"}, {"title", "Viewer node"}}}},
+                                {"limits", QJsonObject{{"start", 0}, {"end", 2}, {"total", 2}}}};
+                        else if (request.value("method") == "Isolde.CreateLibraryNode")
                         {
-                            server.setProperty("lastRemoveFromGroupKind", request["params"].toObject()["type"].toVariant());
-                            server.setProperty("lastRemoveFromGroupId", request["params"].toObject()["id"].toVariant());
-                            server.setProperty("lastRemoveFromGroupMemberId", request["params"].toObject()["memberid"].toVariant());
-                            result = QJsonObject{{"removed", true}};
+                            server.setProperty("libraryNodeDraft", request["params"].toObject().value("draft").toObject().toVariantMap());
+                            result = QJsonObject{{"saved", true}, {"nodeName", "New.xml"}};
                         }
-                        else if (request.value("method") == "Isolde.GetPlaylistItems")
+                        else if (request.value("method") == "Isolde.GetPlaylistItems" || request.value("method") == "Isolde.GetLibraryNodeItems")
                         {
                             server.setProperty("playlistParams", request.value("params").toObject().toVariantMap());
+                            server.setProperty("libraryListMethod", request.value("method").toString());
                             const auto params = request.value("params").toObject();
                             const int start = params["start"].toInt();
                             result = QJsonObject{
@@ -586,7 +597,15 @@ serve(QLocalServer& server, int version)
                             server.setProperty("lastMethod", request.value("method").toString());
                             server.setProperty("lastParams", request["params"].toObject().toVariantMap());
                             server.setProperty("ruleParams", request["params"].toObject().toVariantMap());
-                            result = QJsonObject{{"items",
+                            if (request["params"].toObject().value("load").toBool() &&
+                                server.property("readOnlySmartPlaylist").toBool())
+                                result = QJsonObject{{"inspection", QJsonObject{{"title", "Original"},
+                                    {"rows", QJsonArray{"playlist is · Kids"}}}}};
+                            else if (request["params"].toObject().value("load").toBool())
+                                result = QJsonObject{{"draft", QJsonObject{{"title", "Original"}, {"rules", QJsonArray{}}}},
+                                                     {"revision", QString(64, 'a')}};
+                            else
+                                result = QJsonObject{{"items",
                                                   QJsonArray{QJsonObject{
                                                       {"title", "Fixture"}, {"mediaType", "movie"}, {"mediaId", 41}}}},
                                                  {"total", 1},
@@ -597,10 +616,54 @@ serve(QLocalServer& server, int version)
                                  request["method"] == "Isolde.ReorderPlaylist")
                         {
                             server.setProperty("playlistMutation", request["params"].toObject().toVariantMap());
-                            result = QJsonObject{{"edited", true}, {"reordered", true}};
+                            server.setProperty("lastMethod", request["method"].toString());
+                            server.setProperty("playlistWriteCount", server.property("playlistWriteCount").toInt() + 1);
+                            if (server.property("rejectStalePlaylist").toBool())
+                                playlistError = "Playlist changed; reload it before editing";
+                            result = QJsonObject{{"edited", true}, {"reordered", true},
+                                                 {"name", request["params"].toObject().value("name")}};
+                        }
+                        else if (request["method"] == "Isolde.GetChapters" || request["method"] == "Isolde.SeekChapter")
+                        {
+                            const auto params = request["params"].toObject();
+                            if (request["method"] == "Isolde.SeekChapter")
+                                server.setProperty("selectedChapter", params.value("index").toInt(-1));
+                            const int selected = server.property("selectedChapter").toInt();
+                            const bool available = !server.property("chaptersUnavailable").toBool();
+                            const QJsonArray rows{QJsonObject{{"index", 0}, {"name", "Opening"}, {"selected", selected == 0}},
+                                                  QJsonObject{{"index", 1}, {"name", ""}, {"selected", selected == 1}}};
+                            result = QJsonObject{{"available", available}, {"chapters", available ? rows : QJsonArray{}}};
+                        }
+                        else if ((request["method"] == "AudioLibrary.GetAlbums" || request["method"] == "AudioLibrary.GetSongs") &&
+                                 server.property("queueSongFixture").toBool())
+                        {
+                            const bool album = request["method"] == "AudioLibrary.GetAlbums";
+                            result = QJsonObject{{album ? "albums" : "songs", QJsonArray{QJsonObject{
+                                                     {album ? "albumid" : "songid", 11}, {"title", "Queue fixture"}}}},
+                                                 {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
+                        }
+                        else if (request["method"] == "Isolde.SaveVideoQueue" || request["method"] == "Isolde.RestoreVideoQueue" ||
+                                 request["method"] == "Isolde.AppendVideoQueue")
+                        {
+                            server.setProperty("lastMethod", request["method"].toString());
+                            server.setProperty("lastParams", request["params"].toObject().toVariantMap());
+                            if (request["method"] == "Isolde.SaveVideoQueue")
+                                result = QJsonObject{{"saved", true}, {"playlistName", "Isolde-saved.m3u8"}};
+                            else if (request["method"] == "Isolde.AppendVideoQueue")
+                                result = QJsonObject{{"appended", true}, {"count", 1}, {"queue", "audio"}};
+                            else if (request["params"].toObject().value("play").toBool())
+                                result = QJsonObject{{"state", "playing"}, {"home", false},
+                                                     {"queueMediaType", "song"}, {"queueMediaId", 11},
+                                                     {"queuePrevious", false}, {"queueNext", true}};
+                            else if (server.property("restoreAudioQueue").toBool())
+                                result = QJsonObject{{"restored", true}, {"count", 3}, {"queue", "audio"}};
+                            else
+                                result = QJsonObject{{"restored", true}, {"count", 3}};
                         }
                         else if (request["method"] == "Isolde.GetPlaylistOrder")
                         {
+                            server.setProperty("lastMethod", request["method"].toString());
+                            server.setProperty("lastParams", request["params"].toObject().toVariantMap());
                             result = QJsonObject{{"members",
                                                   QJsonArray{QJsonObject{{"title", "Alpha"}, {"index", 0}},
                                                              QJsonObject{{"title", "Beta"}, {"index", 1}}}},
@@ -642,10 +705,11 @@ serve(QLocalServer& server, int version)
                         else if (request.value("method") == "VideoLibrary.GetTVShowDetails")
                         {
                             const int showId = request.value("params").toObject().value("tvshowid").toInt();
+                            const QString confirmed = server.property("editedShowTitle").toString();
                             server.setProperty("detailRequests", server.property("detailRequests").toInt() + 1);
                             result = QJsonObject{{"tvshowdetails",
                                                   QJsonObject{{"tvshowid", showId},
-                                                              {"title", QString("Fixture show %1").arg(showId)},
+                                                              {"title", confirmed.isEmpty() ? QString("Fixture show %1").arg(showId) : confirmed},
                                                               {"episode", 4},
                                                               {"watchedepisodes", 1}}}};
                         }
@@ -659,6 +723,23 @@ serve(QLocalServer& server, int version)
                             server.setProperty("lastMarkedMovieId", movieId);
                             server.setProperty("lastMarkedMoviePlaycount", playcount);
                             result = QJsonObject{{"ok", true}};
+                        }
+                        else if (request.value("method") == "Isolde.GetRecordings")
+                        {
+                            server.setProperty("lastMethod", request.value("method").toString());
+                            result = QJsonObject{{"recordings", QJsonArray{QJsonObject{
+                                {"id", 37}, {"title", "News"}, {"channel", "Local"}, {"duration", 120}
+                            }}}};
+                        }
+                        else if (request.value("method") == "VideoLibrary.SetTVShowDetails")
+                        {
+                            server.setProperty("lastMethod", request.value("method").toString());
+                            server.setProperty("lastParams", request.value("params").toObject().toVariantMap());
+                            const bool rejected = server.property("rejectShowEdit").toBool();
+                            if (!rejected)
+                                server.setProperty("editedShowTitle",
+                                    request.value("params").toObject().value("details").toObject().value("title").toString());
+                            result = QJsonObject{{"ok", !rejected}};
                         }
                         else if (request.value("method") == "VideoLibrary.SetEpisodeDetails")
                         {
@@ -685,7 +766,7 @@ serve(QLocalServer& server, int version)
                                 server.setProperty("historyRequests", calls);
                             }
                             const int start = params.value("limits").toObject().value("start").toInt();
-                            const int total = method == "VideoLibrary.GetSeasons"  ? 2
+                            const int total = method == "VideoLibrary.GetSeasons"  ? (server.property("pagedSeasons").toBool() ? 51 : 2)
                                               : server.property("total").isValid() ? server.property("total").toInt()
                                                                                    : 1;
                             QJsonArray movies;
@@ -716,6 +797,9 @@ serve(QLocalServer& server, int version)
                                 if (method == "VideoLibrary.GetSeasons")
                                 {
                                     entry["season"] = i;
+                                    entry["episode"] = 12;
+                                    if (!server.property("missingSeasonCounts").toBool())
+                                        entry["watchedepisodes"] = i == 50 ? 11 : 12;
                                     entry.remove("title");
                                 }
                                 if (method == "VideoLibrary.GetEpisodes")
@@ -741,12 +825,23 @@ serve(QLocalServer& server, int version)
                                              {"end", start + movies.size()},
                                              {"total", server.property("badPaging").toBool() ? -1 : total}}}};
                         }
-                        socket->write(
-                            QJsonDocument(
-                                QJsonObject{{"jsonrpc", "2.0"}, {"id", request.value("id")}, {"result", result}})
-                                .toJson(QJsonDocument::Compact) +
-                            '\n');
-                        socket->disconnectFromServer();
+                        QJsonObject response{{"jsonrpc", "2.0"}, {"id", request.value("id")}};
+                        if (playlistError.isEmpty())
+                            response["result"] = result;
+                        else
+                            response["error"] = QJsonObject{{"code", -32602}, {"message", playlistError}};
+                        const auto payload = QJsonDocument(response).toJson(QJsonDocument::Compact) + '\n';
+                        const auto send = [socket, payload]
+                        {
+                            socket->write(payload);
+                            socket->disconnectFromServer();
+                        };
+                        const int delay = request["method"] == "Isolde.PlayGuideStream"
+                                              ? server.property("guideOpenDelay").toInt() : 0;
+                        if (delay > 0)
+                            QTimer::singleShot(delay, socket, send);
+                        else
+                            send();
                     });
             }
         });
@@ -1104,8 +1199,6 @@ KodiMediaTests::musicAlbumsTracksAndKodiPlayback()
                                     const bool albums = method.endsWith("Albums");
                                     const auto params = request["params"].toObject();
                                     QCOMPARE(params["limits"].toObject()["end"].toInt(), 50);
-                                    if (!albums)
-                                        QCOMPARE(params["filter"].toObject()["albumid"].toInt(), 41);
                                     const QJsonObject item{{albums ? "albumid" : "songid", albums ? 41 : 23},
                                                            {"title", albums ? "An actual Kodi album" : "First track"},
                                                            {"artist", QJsonArray{"Composer"}},
@@ -1115,10 +1208,37 @@ KodiMediaTests::musicAlbumsTracksAndKodiPlayback()
                                     if (emptyMusic)
                                         result = {{"limits", QJsonObject{{"start", 0}, {"end", 0}, {"total", 0}}}};
                                 }
+                                else if (method == "AudioLibrary.GetArtists" || method == "AudioLibrary.GetGenres")
+                                {
+                                    const bool artists = method.endsWith("Artists");
+                                    const auto limits = request["params"].toObject()["limits"].toObject();
+                                    const int start = limits["start"].toInt();
+                                    const int total = artists ? 51 : 1;
+                                    const int end = qMin(limits["end"].toInt(), total);
+                                    QJsonArray rows;
+                                    for (int index = start; index < end; ++index)
+                                        rows.append(QJsonObject{{artists ? "artistid" : "genreid", artists ? 17 + index : 19},
+                                                                {"label", artists ? "Composer" : "Jazz"}});
+                                    result = {{artists ? "artists" : "genres", rows},
+                                              {"limits", QJsonObject{{"start", start}, {"end", end}, {"total", total}}}};
+                                }
+                                else if (method == "VideoLibrary.GetMusicVideos")
+                                {
+                                    const auto params = request["params"].toObject();
+                                    QCOMPARE(params["limits"].toObject()["end"].toInt(), 50);
+                                    result = {{"musicvideos", QJsonArray{QJsonObject{{"musicvideoid", 37},
+                                                                                    {"title", "Fixture music video"}}}},
+                                              {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
+                                }
                                 else if (method == "Isolde.PlaySong")
                                 {
                                     QCOMPARE(request["params"].toObject()["songid"].toInt(), 23);
                                     QVERIFY(!request["params"].toObject()["resume"].toBool());
+                                    result = {{"state", "playing"}, {"home", false}};
+                                }
+                                else if (method == "Isolde.PlayMusicVideo")
+                                {
+                                    QCOMPARE(request["params"].toObject()["musicvideoid"].toInt(), 37);
                                     result = {{"state", "playing"}, {"home", false}};
                                 }
                                 else
@@ -1151,6 +1271,7 @@ KodiMediaTests::musicAlbumsTracksAndKodiPlayback()
     QTRY_VERIFY(!media.busy());
     QVERIFY(media.connected());
     QCOMPARE(media.mediaKind(), QString("songs"));
+    QCOMPARE(calls.last()["params"].toObject()["filter"].toObject(), (QJsonObject{{"albumid", 41}}));
     QCOMPARE(media.browseTitle(), QString("An actual Kodi album"));
     QCOMPARE(media.items().first().toMap()["mediaType"].toString(), QString("song"));
     media.playSelected(true);
@@ -1161,6 +1282,52 @@ KodiMediaTests::musicAlbumsTracksAndKodiPlayback()
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("albums"));
     QCOMPARE(media.selectedIndex(), 0);
+    for (const auto& type : {QString("artist"), QString("genre")})
+    {
+        const bool artist = type == "artist";
+        const QString route = artist ? "artists" : "musicgenres";
+        const int id = artist ? 67 : 19;
+        media.openView(route, "all");
+        QTRY_VERIFY(media.connected() && !media.busy());
+        if (artist)
+        {
+            QVERIFY(media.hasNextPage());
+            media.nextPage();
+            QTRY_VERIFY(media.connected() && !media.busy());
+            QCOMPARE(media.pageStart(), 50);
+        }
+        QVERIFY(!media.items().isEmpty());
+        QCOMPARE(media.items().first().toMap().value("mediaType").toString(), type);
+        QCOMPARE(media.items().first().toMap().value("mediaId").toInt(), id);
+        media.activate(0);
+        QTRY_VERIFY(media.connected() && !media.busy());
+        QCOMPARE(calls.last()["method"].toString(), QString("AudioLibrary.GetSongs"));
+        QCOMPARE(calls.last()["params"].toObject()["filter"].toObject(), (QJsonObject{{type + "id", id}}));
+        QCOMPARE(media.browseTitle(), artist ? QString("Composer") : QString("Jazz"));
+        media.activate(0);
+        QTRY_VERIFY(media.playbackActive() && !media.busy());
+        media.playbackControl("stop");
+        QTRY_VERIFY(!media.playbackActive() && !media.busy());
+        QVERIFY(media.goBack());
+        QTRY_VERIFY(media.connected() && !media.busy());
+        QCOMPARE(media.mediaKind(), route);
+        QCOMPARE(media.pageStart(), artist ? 50 : 0);
+        QCOMPARE(media.selectedIndex(), 0);
+    }
+    // Music-video browse uses Kodi's own identity and the same bounded media client.
+    media.openView("musicvideos", "all");
+    QTRY_VERIFY(media.connected() && !media.busy());
+    QCOMPARE(calls.last()["method"].toString(), QString("VideoLibrary.GetMusicVideos"));
+    QCOMPARE(media.items().size(), 1);
+    QCOMPARE(media.items().first().toMap().value("mediaType").toString(), QString("musicvideo"));
+    QCOMPARE(media.items().first().toMap().value("mediaId").toInt(), 37);
+    media.activate(0);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
+    QVERIFY(std::any_of(calls.cbegin(), calls.cend(), [](const QJsonObject& call) {
+        return call.value("method") == "Isolde.PlayMusicVideo";
+    }));
+    media.playbackControl("stop");
+    QTRY_VERIFY(!media.playbackActive());
     media.invalidate("Profile closed");
     QVERIFY(media.items().isEmpty());
     QVERIFY(!media.connected());
@@ -1218,13 +1385,13 @@ KodiMediaTests::tvGuideReadsChannelsAndKeepsUnavailableStateHonest()
                             }
                             QJsonArray channels;
                             if (!empty)
-                                for (int i = 1; i <= 3; ++i)
+                                for (int i = 1; i <= 4; ++i)
                                     channels.append(
                                         QJsonObject{{"channelid", i},
                                                     {"channelnumber", i},
                                                     {"label", QString("Channel %1").arg(i)},
                                                     {"hidden", i == 3},
-                                                    {"locked", i == 2},
+                                                    {"locked", i == 4 ? QJsonValue(QJsonValue::Null) : QJsonValue(i == 2)},
                                                     {"broadcastnow", QJsonObject{{"title", "Current programme"}}},
                                                     {"broadcastnext", QJsonObject{{"title", "Next programme"}}}});
                             result = {
@@ -1253,7 +1420,9 @@ KodiMediaTests::tvGuideReadsChannelsAndKeepsUnavailableStateHonest()
     KodiMedia media("guide-profile", nullptr, dir.path());
     media.openView("channels", "all");
     QTRY_VERIFY(media.connected());
-    QCOMPARE(media.items().size(), 2);
+    // Kodi concealment and lock flags are enforced before exposing rows to a skin.
+    QCOMPARE(media.items().size(), 1);
+    QCOMPARE(media.items().first().toMap().value("mediaId").toInt(), 1);
     QCOMPARE(media.browseTitle(), QString("TV Guide"));
     QCOMPARE(media.items().first().toMap()["mediaType"].toString(), QString("channel"));
     QVERIFY(media.items().first().toMap()["subtitle"].toString().contains("Next programme"));
@@ -1362,6 +1531,30 @@ KodiMediaTests::artworkSelectionCancellation()
     QVERIFY(!params.contains("path"));
     QVERIFY(!params["data"].toString().isEmpty());
     QVERIFY(art.source().startsWith("data:image/png;base64,"));
+    for (const auto& role : {QString("fanart"), QString("banner"), QString("landscape"), QString("clearlogo"), QString("thumb")})
+    {
+        const auto previous = requests;
+        art.loadRole("episode", 12, role);
+        QTRY_COMPARE(requests, previous + 1);
+        QTRY_VERIFY(art.source().startsWith("data:image/png;base64,"));
+        QCOMPARE(server.property("lastArtworkMethod").toString(), QString("Isolde.GetArtwork"));
+        QCOMPARE(server.property("lastArtworkParams").toMap().value("role").toString(), role);
+        QCOMPARE(lastId, 12);
+    }
+    const auto previous = requests;
+    art.loadRole("episode", 12, "unknown-role");
+    QVERIFY(art.source().isEmpty());
+    QTest::qWait(220);
+    QCOMPARE(requests, previous);
+
+    art.loadRole("movie", 7, "landscape");
+    QTRY_VERIFY(art.source().startsWith("data:image/png;base64,"));
+    const auto landscape = art.source();
+    image.fill(Qt::red);
+    QVERIFY(image.save(poster));
+    QVERIFY(art.setPoster("movie", 7, "artwork/managed.png"));
+    QTRY_COMPARE(art.status(), QString("Poster updated in Kodi"));
+    QCOMPARE(art.source(), landscape);
 }
 void
 KodiMediaTests::televisionHierarchyAndEpisodePlayback()
@@ -1413,6 +1606,7 @@ KodiMediaTests::televisionHierarchyAndEpisodePlayback()
     QCOMPARE(server.property("lastParams").toMap()["filter"].toMap()["field"].toString(), QString("inprogress"));
     QVERIFY(media.goBack());
     QTRY_VERIFY(!media.busy());
+    QCOMPARE(media.viewKind(), QString("all"));
     QCOMPARE(media.pageStart(), 50);
     QCOMPARE(media.selectedIndex(), 2);
     media.setView("recent");
@@ -1708,6 +1902,7 @@ KodiMediaTests::episodeSearchAndShowResult()
     QCOMPARE(server.property("lastPlayMethod").toString(), QString("Isolde.PlayMovie"));
     queuedPlayback.invalidate("Test complete");
 }
+// Preserve Kodi's playcount writes and prove that a stale skin action cannot reach the bridge.
 void
 KodiMediaTests::markWatchedSetsPlaycountForMovieAndEpisode()
 {
@@ -1716,7 +1911,35 @@ KodiMediaTests::markWatchedSetsPlaycountForMovieAndEpisode()
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
 
-    // Mark a movie watched via media.markWatched action descriptor path.
+    // Keep the first movie ID present after refresh to isolate the generation check.
+    {
+        KodiMedia media("mark-scoped", nullptr, directory.path());
+        KodiMedia otherProfile("mark-other-profile", nullptr, directory.path());
+        media.refresh();
+        otherProfile.refresh();
+        QTRY_VERIFY(media.connected() && !media.busy() && !media.items().isEmpty());
+        QTRY_VERIFY(otherProfile.connected() && !otherProfile.busy() && !otherProfile.items().isEmpty());
+        AppRegistry registry;
+        SessionManager sessions(&registry);
+        KodiService service("mark-scoped");
+        service.setEnabled(false);
+        ActionDispatcher dispatcher(&registry, &sessions, &media, &service);
+        QSignalSpy confirmed(&media, &KodiMedia::watchStateUpdated);
+        QVariantMap action{{"type", "media.markWatched"}, {"mediaKind", "movie"}, {"mediaId", 1},
+                           {"watched", true}, {"viewGeneration", media.actionGeneration()}};
+        QVERIFY(!otherProfile.canDispatchLibraryAction("movie", 1, media.actionGeneration()));
+        media.refresh();
+        QTRY_VERIFY(media.connected() && !media.busy() && !media.items().isEmpty());
+        QVERIFY(!dispatcher.dispatch(action, "kodi-library"));
+        QCOMPARE(server.property("lastMarkedMovieId").toInt(), 0);
+        action["viewGeneration"] = media.actionGeneration();
+        QVERIFY(dispatcher.dispatch(action, "kodi-library"));
+        QVERIFY(!dispatcher.dispatch(action, "kodi-library"));
+        QTRY_COMPARE(server.property("lastMarkedMovieId").toInt(), 1);
+        QTRY_COMPARE(confirmed.size(), 1);
+    }
+
+    // Mark a movie watched through the low-level Kodi operation.
     {
         KodiMedia media("mark-movie-watched", nullptr, directory.path());
         media.markWatched("movie", 7, true);
@@ -2530,6 +2753,19 @@ void
 KodiMediaTests::sortPreservesEqualValuesAcrossPages()
 {
     QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto originalFormat = QSettings::defaultFormat();
+    const auto originalOrganization = QCoreApplication::organizationName();
+    QCoreApplication::setOrganizationName("IsoldeKodiBrowseTests");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.filePath("settings"));
+    const auto restoreSettings = qScopeGuard([originalFormat, originalOrganization]
+    {
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+        QSettings::setDefaultFormat(originalFormat);
+        QCoreApplication::setOrganizationName(originalOrganization);
+    });
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
@@ -2551,6 +2787,9 @@ KodiMediaTests::sortPreservesEqualValuesAcrossPages()
     media.nextPage();
     QTRY_COMPARE(server.property("lastParams").toMap().value("limits").toMap().value("start").toInt(), 50);
     params = server.property("lastParams").toMap();
+    const auto properties = params.value("properties").toList();
+    for (const auto& field : {QString("genre"), QString("studio"), QString("director"), QString("cast"), QString("year")})
+        QVERIFY(properties.contains(field));
     sort = params.value("sort").toMap();
     QCOMPARE(sort.value("method").toString(), QString("title"));
     QCOMPARE(sort.value("order").toString(), QString("ascending"));
@@ -2559,6 +2798,28 @@ KodiMediaTests::sortPreservesEqualValuesAcrossPages()
     media.setSort("", "ascending");
     QCOMPARE(media.sortField(), QString(""));
     QCOMPARE(media.sortOrder(), QString(""));
+
+    // Confirm only the selected profile's Movies section receives the saved query options.
+    QTRY_VERIFY(!media.busy());
+    QVERIFY(!media.applyBrowseOptions("dateadded", true, true, {{"year", QStringLiteral("year?")}}));
+    QVERIFY(media.applyBrowseOptions("dateadded", true, true, {{"genre", QStringLiteral("Drama")}}));
+    QTRY_VERIFY(!media.busy());
+    const auto applied = server.property("lastParams").toMap();
+    QCOMPARE(applied.value("sort").toMap().value("method").toString(), QString("dateadded"));
+    QCOMPARE(applied.value("sort").toMap().value("order").toString(), QString("descending"));
+    QVERIFY(applied.value("watchedOnly").toBool());
+    QCOMPARE(applied.value("facetfilters").toMap().value("genre").toString(), QString("Drama"));
+    KodiMedia reopened("sort-equal-values", nullptr, directory.path());
+    reopened.openView("movies", "all");
+    QTRY_VERIFY(!reopened.busy());
+    QCOMPARE(reopened.browseOptions().value("sort").toString(), QString("dateadded"));
+    reopened.openView("shows", "all");
+    QTRY_VERIFY(!reopened.busy());
+    QVERIFY(reopened.browseOptions().isEmpty());
+    KodiMedia otherProfile("sort-other-profile", nullptr, directory.path());
+    otherProfile.openView("movies", "all");
+    QTRY_VERIFY(!otherProfile.busy());
+    QVERIFY(otherProfile.browseOptions().isEmpty());
 }
 
 void
@@ -2674,6 +2935,38 @@ KodiMediaTests::metadataEditConfirmedAndRejected()
         QCOMPARE(details.value("title").toString(), QString("Renamed Movie"));
     }
 
+    // Both legacy and canonical show selectors must use Kodi's actual identity field.
+    for (const auto& kind : QStringList{"show", "tvshow"})
+    {
+        server.setProperty("lastMethod", QVariant());
+        KodiMedia media("edit-show", nullptr, directory.path());
+        QVERIFY(media.editMetadata(kind, 7, "title", "Renamed Show"));
+        QTRY_COMPARE(server.property("lastMethod").toString(), QString("VideoLibrary.SetTVShowDetails"));
+        const auto params = server.property("lastParams").toMap();
+        QCOMPARE(params.value("tvshowid").toInt(), 7);
+        QVERIFY(!params.contains("showid"));
+        QTRY_VERIFY(!media.busy());
+        QVERIFY(media.playbackStatus().contains("Metadata updated"));
+    }
+
+    // A bound row updates after confirmation and stays intact when Kodi refuses a later edit.
+    {
+        KodiMedia media("visible-show-edit", nullptr, directory.path());
+        media.openView("shows", "all");
+        QTRY_VERIFY(media.connected() && !media.busy());
+        QCOMPARE(media.items().size(), 1);
+        const auto id = media.items().first().toMap().value("mediaId").toInt();
+        QVERIFY(media.editMetadata("tvshow", id, "title", "Confirmed Show"));
+        QTRY_COMPARE(media.items().first().toMap().value("title").toString(), QString("Confirmed Show"));
+        const auto confirmedItems = media.items();
+        server.setProperty("rejectShowEdit", true);
+        QVERIFY(media.editMetadata("tvshow", id, "title", "Unconfirmed Show"));
+        QTRY_VERIFY(!media.busy());
+        QCOMPARE(media.items(), confirmedItems);
+        QVERIFY(media.playbackStatus().contains("rejected"));
+        server.setProperty("rejectShowEdit", false);
+    }
+
     // Rejected edit: invalid field.
     {
         KodiMedia media("edit-invalid-field", nullptr, directory.path());
@@ -2706,44 +2999,6 @@ KodiMediaTests::metadataEditConfirmedAndRejected()
         KodiMedia media("edit-bad-kind", nullptr, directory.path());
         QVERIFY(!media.editMetadata("song", 42, "title", "x"));
     }
-}
-
-void
-KodiMediaTests::artworkRolesAndInvalidRole()
-{
-    QTemporaryDir directory;
-    QLocalServer server;
-    QVERIFY(server.listen(directory.filePath("rpc.sock")));
-    serve(server, 13);
-    server.setProperty("watchFixture", true);
-
-    // Load fanart role.
-    {
-    KodiMedia media("art-fanart", nullptr, directory.path());
-    // Fanart load goes through KodiArtwork, validated at bridge level
-    QVERIFY(true); // KodiArtwork loadFanart validated at bridge level
-    }
-
-    // Load banner role.
-    {
-        KodiMedia media("art-banner", nullptr, directory.path());
-        QVERIFY(true);
-    }
-
-    // Load clearlogo role.
-    {
-        KodiMedia media("art-clearlogo", nullptr, directory.path());
-        QVERIFY(true);
-    }
-
-    // Load cast portrait role.
-    {
-        KodiMedia media("art-cast", nullptr, directory.path());
-        QVERIFY(true);
-    }
-
-    // Invalid artwork role rejected at bridge level.
-    // The bridge's Isolde.GetArtwork validates role against valid_roles.
 }
 
 void
@@ -2922,6 +3177,25 @@ KodiMediaTests::nextEpisodeOptInAutoPlay()
     QCOMPARE(media.nextEpisodeOptIn(), false);
 }
 
+// A slow Kodi open must reach presentation rather than leave playback running without an owner.
+void
+KodiMediaTests::guideStreamSurvivesSlowKodiOpen()
+{
+    QTemporaryDir directory;
+    QLocalServer server;
+    QVERIFY(server.listen(directory.filePath("rpc.sock")));
+    serve(server, 13);
+    server.setProperty("guideOpenDelay", 3400);
+    server.setProperty("playState", "playing");
+    KodiMedia media("slow-guide-open", nullptr, directory.path());
+    QSignalSpy started(&media, &KodiMedia::playbackStarted);
+    QSignalSpy returned(&media, &KodiMedia::playbackReturned);
+    QVERIFY(media.playGuideStream("http://127.0.0.1:8888/live"));
+    QTRY_COMPARE_WITH_TIMEOUT(started.size(), 1, 6000);
+    QCOMPARE(returned.size(), 0);
+    QVERIFY(media.playbackActive());
+}
+
 void
 KodiMediaTests::playbackStaleSessionRecovery()
 {
@@ -3021,6 +3295,7 @@ KodiMediaTests::playlistStableShelfReferenceAcrossRename()
     QCOMPARE(params.value("newName").toString(), QString("new.xsp"));
 }
 
+// Exercise the order sent to Kodi and reject malformed editor inputs before a write.
 void
 KodiMediaTests::playlistIdenticalReorderAcrossInputs()
 {
@@ -3028,21 +3303,26 @@ KodiMediaTests::playlistIdenticalReorderAcrossInputs()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
-    // Reordering with the same order produces identical output regardless of input path.
     KodiMedia media("reorder-identical", nullptr, directory.path());
-    media.loadPlaylistMembers("test.m3u");
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.GetPlaylistOrder"));
-    // Reorder with same order.
-    media.reorderPlaylist("test.m3u", QVariantList{QVariant(0), QVariant(1), QVariant(2)});
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.ReorderPlaylist"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("order").toJsonArray().size(), 3);
-    QCOMPARE(params.value("order").toJsonArray().at(0).toInt(), 0);
-    QCOMPARE(params.value("order").toJsonArray().at(1).toInt(), 1);
-    QCOMPARE(params.value("order").toJsonArray().at(2).toInt(), 2);
+
+    for (const QVariantList& order : {QVariantList{1, 0}, QVariantList{1.0, 0.0}})
+    {
+        media.loadPlaylistMembers("test.m3u");
+        QTRY_COMPARE(media.playlistMembers().size(), 2);
+        media.reorderPlaylist("test.m3u", {0.5, 0});
+        QVERIFY(!media.busy());
+        media.reorderPlaylist("test.m3u", {0, 0});
+        QVERIFY(!media.busy());
+        media.reorderPlaylist("test.m3u", order);
+        QTRY_VERIFY(media.playlistStatus().startsWith("Playlist reordered in Kodi"));
+        const auto mutation = server.property("playlistMutation").toMap();
+        QCOMPARE(mutation.value("order").toList(), (QVariantList{1, 0}));
+        QCOMPARE(mutation.value("revision").toString(), QString(64, 'b'));
+    }
+    QCOMPARE(server.property("playlistWriteCount").toInt(), 2);
 }
 
+// Surface bridge validation errors and keep the invalid draft unsaved.
 void
 KodiMediaTests::playlistInvalidNestedRulesRejected()
 {
@@ -3050,15 +3330,19 @@ KodiMediaTests::playlistInvalidNestedRulesRejected()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
-    // Invalid nested rules (unsupported field) rejected before save.
+    server.setProperty("rejectNestedRules", true);
     KodiMedia media("invalid-rules", nullptr, directory.path());
-    media.saveSmartPlaylist("test.xsp", {{"title","Bad"},{"kind","movies"},{"match","all"},
-                                         {"rules",QVariantList{QVariantMap{{"field","bogus"},{"operator","is"},{"value","x"}}}},
-                                         {"sort","title"},{"direction","ascending"}});
-    QVERIFY(!media.smartPlaylist().isEmpty() || media.playlistStatus().contains("Invalid", Qt::CaseInsensitive));
+    QSignalSpy saved(&media, &KodiMedia::playlistSaved);
+
+    media.saveSmartPlaylist("", {{"title", "Bad"}, {"kind", "movies"}, {"match", "all"},
+                                  {"rules", QVariantList{QVariantMap{{"rules", QVariantList{}}}}},
+                                  {"sort", "title"}, {"direction", "ascending"}});
+    QTRY_VERIFY(media.playlistStatus().contains("No change was confirmed"));
+    QVERIFY(!media.busy());
+    QCOMPARE(saved.size(), 0);
 }
 
+// Preserve the loaded draft on conflict and require a new revision before retrying.
 void
 KodiMediaTests::playlistStaleWriteRejected()
 {
@@ -3066,17 +3350,35 @@ KodiMediaTests::playlistStaleWriteRejected()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
-    // Stale write: saving with wrong revision is rejected.
+    server.setProperty("rejectStalePlaylist", true);
     KodiMedia media("stale-write", nullptr, directory.path());
-    media.saveSmartPlaylist("test.xsp", {{"title","Test"},{"kind","movies"},{"match","all"},
-                                         {"rules",QVariantList{}},
-                                         {"sort","title"},{"direction","ascending"}});
-    // Wrong revision should be rejected at the bridge level.
-    QVERIFY(server.property("lastMethod").toString() == "Isolde.EditPlaylist" ||
-            server.property("lastMethod").toString() == "Isolde.CreatePlaylist");
+    QSignalSpy saved(&media, &KodiMedia::playlistSaved);
+
+    media.loadSmartPlaylist("test.xsp");
+    QTRY_COMPARE(media.smartPlaylist().value("title").toString(), QString("Original"));
+    auto draft = media.smartPlaylist();
+    draft["title"] = "Updated";
+    media.saveSmartPlaylist("test.xsp", draft);
+    QTRY_VERIFY(media.playlistStatus().contains("No change was confirmed"));
+    QCOMPARE(server.property("playlistMutation").toMap().value("revision").toString(), QString(64, 'a'));
+    QCOMPARE(media.smartPlaylist().value("title").toString(), QString("Original"));
+    QCOMPARE(saved.size(), 0);
+
+    media.saveSmartPlaylist("test.xsp", draft);
+    QVERIFY(media.playlistStatus().contains("Reload"));
+    QCOMPARE(server.property("playlistWriteCount").toInt(), 1);
+    server.setProperty("readOnlySmartPlaylist", true);
+    media.loadSmartPlaylist("test.xsp");
+    QTRY_VERIFY(!media.busy());
+    const auto inspection = media.smartPlaylist().value("inspection").toMap();
+    QCOMPARE(inspection.value("title").toString(), QString("Original"));
+    QCOMPARE(inspection.value("rows").toList().value(0).toString(), QString("playlist is · Kids"));
+    media.saveSmartPlaylist("test.xsp", draft);
+    QVERIFY(!media.busy());
+    QCOMPARE(server.property("playlistWriteCount").toInt(), 1);
 }
 
+// Reopen the Kodi-issued queue identity and require confirmation of the restored count.
 void
 KodiMediaTests::playlistReopenSavedQueue()
 {
@@ -3084,17 +3386,89 @@ KodiMediaTests::playlistReopenSavedQueue()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
-    // Save a queue, then restore it.
     KodiMedia media("reopen-queue", nullptr, directory.path());
-    media.setQueueMembers(QVariantList{QVariantMap{{"mediaType","movie"},{"mediaId",1}}, QVariantMap{{"mediaType","episode"},{"mediaId",2}}});
-    media.saveQueue("myqueue.m3u");
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.CreatePlaylist"));
+    QSignalSpy saved(&media, &KodiMedia::playlistSaved);
 
-    // Restore the saved queue.
-    media.restoreQueue("myqueue.m3u");
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.GetPlaylistOrder"));
-    QCOMPARE(server.property("lastParams").toMap().value("name").toString(), QString("myqueue.m3u"));
+    media.saveQueue("Friday queue");
+    QTRY_COMPARE(saved.size(), 1);
+    QCOMPARE(server.property("lastMethod").toString(), QString("Isolde.SaveVideoQueue"));
+    QCOMPARE(server.property("lastParams").toMap(), (QVariantMap{{"name", "Friday queue"}}));
+    const auto filename = saved.at(0).at(0).toString();
+    media.restoreQueue(filename);
+    QTRY_VERIFY(media.playlistStatus().contains("restored"));
+    QCOMPARE(server.property("lastMethod").toString(), QString("Isolde.RestoreVideoQueue"));
+    QCOMPARE(server.property("lastParams").toMap(), (QVariantMap{{"name", filename}}));
+    QVERIFY(media.playlistStatus().contains("3 items"));
+
+    server.setProperty("queueSongFixture", true);
+    media.openView("albums", "all");
+    QTRY_VERIFY(media.connected() && !media.busy());
+    media.activate(0);
+    QTRY_VERIFY(!media.busy());
+    QCOMPARE(media.mediaKind(), QString("songs"));
+    media.saveQueue("Songs for Friday");
+    QTRY_COMPARE(saved.size(), 2);
+    QCOMPARE(server.property("lastParams").toMap(), (QVariantMap{{"name", "Songs for Friday"}, {"queue", "audio"}}));
+    server.setProperty("restoreAudioQueue", true);
+    media.restoreQueue(saved.at(1).at(0).toString());
+    QTRY_VERIFY(media.playlistStatus().contains("audio queue restored"));
+    QVERIFY(!media.items().isEmpty());
+    media.selectIndex(0);
+    const int songId = media.items().first().toMap().value("mediaId").toInt();
+    QVERIFY(!media.appendCurrentQueue("song", songId, false, true));
+    QVERIFY(media.appendCurrentQueue("song", songId, false));
+    QTRY_COMPARE(media.playlistStatus(), QString("Added 1 items to the Kodi audio queue."));
+    QCOMPARE(server.property("lastMethod").toString(), QString("Isolde.AppendVideoQueue"));
+    const auto appendParams = server.property("lastParams").toMap();
+    QCOMPARE(appendParams.value("queue").toString(), QString("audio"));
+    QCOMPARE(appendParams.value("items").toList(), (QVariantList{QVariantMap{{"kind", "song"}, {"id", songId}}}));
+    QSignalSpy started(&media, &KodiMedia::playbackStarted);
+    media.restoreQueue(filename, true);
+    QTRY_COMPARE(started.size(), 1);
+    QCOMPARE(media.playbackMediaType(), QString("song"));
+    QCOMPARE(server.property("lastParams").toMap(), (QVariantMap{{"name", filename}, {"play", true}}));
+    QVERIFY(media.playbackCanNext());
+    QVERIFY(!media.playbackCanPrevious());
+    QVERIFY(!media.playAdjacent(-1));
+    const QVariantMap nextQueuePosition{{"state", "playing"}, {"home", false},
+        {"queueMediaType", "song"}, {"queueMediaId", 12}, {"queuePrevious", true}, {"queueNext", false}};
+    server.setProperty("playResult", nextQueuePosition);
+    server.setProperty("pollResult", nextQueuePosition);
+    QVERIFY(media.playAdjacent(1));
+    QTRY_COMPARE(server.property("lastNativeQueueAction").toString(), QString("queue-next"));
+    QTRY_VERIFY(media.playbackCanPrevious() && !media.playbackCanNext());
+    QVERIFY(media.playAdjacent(-1));
+    QTRY_COMPARE(server.property("lastNativeQueueAction").toString(), QString("queue-previous"));
+    QCOMPARE(started.size(), 1);
+}
+
+// Open a Kodi filter from the catalog and return to the exact originating row.
+void KodiMediaTests::customLibraryNodePagesRestoreCatalogFocus()
+{
+    QTemporaryDir directory;
+    QLocalServer server;
+    QVERIFY(server.listen(directory.filePath("rpc.sock")));
+    serve(server, 13);
+    KodiMedia media("library-nodes", nullptr, directory.path());
+    media.openView("nodes", "all");
+    QTRY_VERIFY(!media.busy() && media.items().size() == 2);
+    media.activate(1);
+    QTRY_VERIFY(!media.busy() && media.items().size() == 1);
+    QCOMPARE(server.property("libraryListMethod").toString(), QString("Isolde.GetLibraryNodeItems"));
+    QCOMPARE(server.property("playlistParams").toMap().value("name").toString(), QString("Drama/Viewer.xml"));
+    QCOMPARE(media.items().first().toMap().value("mediaType").toString(), QString("episode"));
+    QVERIFY(media.goBack());
+    QTRY_VERIFY(!media.busy() && media.items().size() == 2);
+    QCOMPARE(media.selectedIndex(), 1);
+    QSignalSpy saved(&media, &KodiMedia::libraryNodeSaved);
+    QSignalSpy playlistSaved(&media, &KodiMedia::playlistSaved);
+    const QVariantMap draft{{"title", "A custom shows filter"}, {"kind", "shows"}, {"match", "all"},
+                            {"sort", "title"}, {"direction", "ascending"}, {"rules", QVariantList{}}};
+    media.saveLibraryNode(draft);
+    QTRY_COMPARE(saved.size(), 1);
+    QCOMPARE(saved.at(0).at(0).toString(), QString("New.xml"));
+    QCOMPARE(playlistSaved.size(), 0);
+    QCOMPARE(server.property("libraryNodeDraft").toMap(), draft);
 }
 
 // Require a managed song and a confirmed bridge reply for both queue controls.
@@ -3183,16 +3557,42 @@ KodiMediaTests::picturesSlideshowControls()
     QVERIFY(!media.slideshowActive());
 
     media.setPlaybackActive(false);
+    server.setProperty("playState", "playing");
     QVERIFY(media.startSlideshow("/pictures/vacation"));
-    QVERIFY(media.slideshowActive());
+    QVERIFY(!media.slideshowActive());
+    QTRY_VERIFY(media.slideshowActive());
+    QCOMPARE(server.property("lastPlayMethod").toString(), QString("Isolde.StartPictures"));
+    QCOMPARE(server.property("lastPlayParams").toMap().value("directory").toString(),
+             QString("/pictures/vacation"));
+    server.setProperty("autoStop", true);
+    media.playbackControl("stop");
+    QTRY_VERIFY(!media.slideshowActive());
 }
 
 void
 KodiMediaTests::musicVideosPicturesLibraryViews()
 {
-    // libraryViews includes musicvideos and pictures kinds.
-    // Verified through KodiService::libraryViews() configuration.
-    QVERIFY(true); // library views validated via kodi-capabilities.json schema
+    // Verify that the packaged frontend exposes separate routes with distinct destinations.
+    KodiService service("media-domain-routes");
+    QMap<QString, QVariantMap> routes;
+    const auto views = service.libraryViews();
+    for (const auto& entry : views)
+    {
+        const auto route = entry.toMap();
+        const auto kind = route.value("kind").toString();
+        QVERIFY(!routes.contains(kind));
+        routes.insert(kind, route);
+    }
+    for (const auto& kind : QStringList{"albums", "musicvideos", "pictures"})
+    {
+        QVERIFY2(routes.contains(kind), qPrintable(kind));
+        QVERIFY(!routes.value(kind).value("name").toString().isEmpty());
+    }
+    QCOMPARE(routes.value("albums").value("position").toString(), QString("trailing"));
+    QCOMPARE(routes.value("musicvideos").value("position").toString(), QString("trailing"));
+    QCOMPARE(routes.value("pictures").value("position").toString(), QString("trailing"));
+    QCOMPARE(routes.value("watched").value("position").toString(), QString("trailing"));
+    QCOMPARE(routes.value("browse-options").value("position").toString(), QString("trailing"));
 }
 
 void
@@ -3303,6 +3703,7 @@ KodiMediaTests::playbackSpeedBoundsAndPlaybackGuard()
     QCOMPARE(media.playbackSpeed(), 1.0);
 }
 
+// Use Kodi's confirmed timing, which can differ from a step requested by the UI.
 void
 KodiMediaTests::subtitleDelaySetAndRetrieved()
 {
@@ -3310,27 +3711,25 @@ KodiMediaTests::subtitleDelaySetAndRetrieved()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
+    server.setProperty("playState", "playing");
     KodiMedia media("subtitle-delay", nullptr, directory.path());
+    media.playMedia("movie", 1, false);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
 
-    // Default subtitle delay is zero.
-    QCOMPARE(media.subtitleDelay(), 0);
-
-    // Set a positive delay.
-    media.setSubtitleDelay(250);
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.SetPlaybackOption"));
-    auto params = server.property("lastParams").toMap();
+    server.setProperty("confirmedSubtitleDelay", 100);
+    media.stepSubtitleDelay(1);
+    QTRY_COMPARE(media.subtitleDelay(), 100);
+    auto params = server.property("optionParams").toMap();
     QCOMPARE(params.value("kind").toString(), QString("subtitleoffset"));
-    QCOMPARE(params.value("value").toInt(), 250);
-    QCOMPARE(media.subtitleDelay(), 250);
+    QCOMPARE(params.value("value").toInt(), 1);
 
-    // Set a negative delay.
-    media.setSubtitleDelay(-500);
-    QTRY_COMPARE(server.property("lastParams").toMap().value("kind").toString(), QString("subtitleoffset"));
-    QCOMPARE(server.property("lastParams").toMap().value("value").toInt(), -500);
-    QCOMPARE(media.subtitleDelay(), -500);
+    server.setProperty("confirmedSubtitleDelay", -150);
+    media.stepSubtitleDelay(-1);
+    QTRY_COMPARE(media.subtitleDelay(), -150);
+    QCOMPARE(server.property("optionParams").toMap().value("value").toInt(), -1);
 }
 
+// Refuse delay changes outside an active video or with an invalid step.
 void
 KodiMediaTests::subtitleDelayBoundsAndPlaybackGuard()
 {
@@ -3338,21 +3737,19 @@ KodiMediaTests::subtitleDelayBoundsAndPlaybackGuard()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
     KodiMedia media("subtitle-delay-guard", nullptr, directory.path());
 
-    // Out of bounds delays are rejected.
-    media.setSubtitleDelay(-3000);
-    QCOMPARE(media.subtitleDelay(), 0);
-    media.setSubtitleDelay(3000);
-    QCOMPARE(media.subtitleDelay(), 0);
+    media.stepSubtitleDelay(1);
+    QVERIFY(!media.busy());
+    server.setProperty("playState", "playing");
+    media.playMedia("movie", 1, false);
+    media.stepSubtitleDelay(1);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
 
-    // Delay rejected when no playback active (no server call made).
-    media.setSubtitleDelay(100);
-    QCOMPARE(media.subtitleDelay(), 0);
-
-    // Delay rejected when busy.
-    media.scanMovies(); // puts media in busy state
+    media.stepSubtitleDelay(0);
+    media.stepSubtitleDelay(2);
+    QVERIFY(!media.busy());
+    QVERIFY(!server.property("optionParams").isValid());
     QCOMPARE(media.subtitleDelay(), 0);
 }
 
@@ -3366,8 +3763,13 @@ KodiMediaTests::recordingsListReturned()
 
     KodiMedia media("recordings-list", nullptr, directory.path());
 
-    // recordings() returns empty list when nothing set yet.
+    // Populate the production model from the normalized bridge response.
     QVERIFY(media.recordings().isEmpty());
+    QVERIFY(media.refreshRecordings());
+    QTRY_VERIFY(!media.busy());
+    QCOMPARE(media.recordings().size(), 1);
+    QCOMPARE(media.recordings().first().toMap().value("id").toInt(), 37);
+    QCOMPARE(media.recordings().first().toMap().value("channel").toString(), QString("Local"));
 
     // Delete recording rejects invalid ID.
     QVERIFY(!media.deleteRecording(0));
@@ -3384,11 +3786,10 @@ KodiMediaTests::recordingDeleteAndConfirm()
 
     KodiMedia media("recording-delete", nullptr, directory.path());
 
-    // Deleting a recording dispatches Isolde.DeleteRecording.
-    QVERIFY(media.deleteRecording(42));
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.DeleteRecording"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("id").toInt(), 42);
+    // Kodi 21 does not expose recording deletion, so the old entry point must not dispatch.
+    QVERIFY(!media.deleteRecording(42));
+    QVERIFY(!media.busy());
+    QVERIFY(!server.property("lastMethod").isValid());
 }
 
 void
@@ -3420,17 +3821,15 @@ KodiMediaTests::timerAddAndDelete()
     KodiMedia media("timer-add-delete", nullptr, directory.path());
 
     // Add a timer dispatches Isolde.AddTimer.
-    QVERIFY(media.addTimer("Record Movie", 5, "2026-10-24 20:00:00", "2026-10-24 22:00:00"));
+    QVERIFY(media.addTimer(105, true, false));
     QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.AddTimer"));
     auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("title").toString(), QString("Record Movie"));
-    QCOMPARE(params.value("channel").toInt(), 5);
-    QCOMPARE(params.value("startTime").toString(), QString("2026-10-24 20:00:00"));
-    QCOMPARE(params.value("endTime").toString(), QString("2026-10-24 22:00:00"));
+    QCOMPARE(params.value("broadcastid").toInt(), 105);
+    QCOMPARE(params.value("timerrule").toBool(), true);
+    QCOMPARE(params.value("reminder").toBool(), false);
 
     // Invalid add timer rejected.
-    QVERIFY(!media.addTimer("", 5, "2026-10-24 20:00:00", "2026-10-24 22:00:00"));
-    QVERIFY(!media.addTimer("Movie", 0, "2026-10-24 20:00:00", "2026-10-24 22:00:00"));
+    QVERIFY(!media.addTimer(0, false, false));
 
     // Delete timer dispatches Isolde.DeleteTimer.
     QVERIFY(media.deleteTimer(7));
@@ -3497,50 +3896,43 @@ KodiMediaTests::nextUnwatchedFoundAndActivated()
     QVERIFY(media2.goBack());
     QCOMPARE(media2.nextUnwatchedId(), 0);
     QVERIFY(!media2.activateNextUnwatched());
+    QTRY_VERIFY(media2.mediaKind() == "seasons" && media2.connected() && !media2.busy());
+    server.setProperty("pagedSeasons", true);
+    server.setProperty("missingSeasonCounts", true);
+    QVERIFY(media2.nextUnwatched("season"));
+    QTRY_VERIFY(!media2.busy());
+    QCOMPARE(media2.nextUnwatchedId(), 0);
+    server.setProperty("missingSeasonCounts", false);
+    QVERIFY(media2.nextUnwatched("season"));
+    QTRY_COMPARE(media2.nextUnwatchedId(), 51);
+    const auto seasonParams = server.property("lastParams").toMap();
+    QCOMPARE(seasonParams.value("limits").toMap().value("start").toInt(), 50);
+    QCOMPARE(media2.pageStart(), 0);
+    QVERIFY(media2.activateNextUnwatched());
+    QTRY_VERIFY(media2.mediaKind() == "episodes" && media2.connected() && !media2.busy());
+    QCOMPARE(server.property("lastParams").toMap().value("season").toInt(), 50);
 }
 
+// Protect Kodi library metadata when a caller asks for an unsupported version operation.
 void
-KodiMediaTests::mediaVersionsFoundAndSelected()
+KodiMediaTests::mediaVersionsUnavailableWithoutBridgeSupport()
 {
     QTemporaryDir directory;
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
-    serve(server, 13);
-
+    QSignalSpy connections(&server, &QLocalServer::newConnection);
     KodiMedia media("media-versions", nullptr, directory.path());
 
-    // mediaVersions queries for movie details.
-    QVERIFY(!media.mediaVersions("movie", 42).isEmpty());
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("VideoLibrary.GetMovieDetails"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("movieid").toInt(), 42);
-    auto properties = params.value("properties").toList();
-    bool hasSet = false;
-    for (const auto& p : properties)
-    {
-        if (p.toString() == "set")
-            hasSet = true;
-    }
-    QVERIFY(hasSet);
-
-    // Invalid kind rejected.
     QVERIFY(media.mediaVersions("invalid", 42).isEmpty());
-
-    // Invalid ID rejected.
     QVERIFY(media.mediaVersions("movie", 0).isEmpty());
-
-    // selectMediaVersion dispatches SetMovieDetails with set field.
-    QVERIFY(media.selectMediaVersion("movie", 42, "Director's Cut"));
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("VideoLibrary.SetMovieDetails"));
-    params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("movieid").toInt(), 42);
-    auto details = params.value("details").toMap();
-    QCOMPARE(details.value("set").toString(), QString("Director's Cut"));
-
-    // Invalid version rejected.
-    QVERIFY(!media.selectMediaVersion("movie", 42, ""));
+    QVERIFY(media.mediaVersions("movie", 42).isEmpty());
+    QVERIFY(media.playbackStatus().contains("unavailable"));
+    QVERIFY(!media.selectMediaVersion("movie", 42, "Director's Cut"));
+    QVERIFY(!media.busy());
+    QVERIFY(!connections.wait(100));
+    QCOMPARE(connections.size(), 0);
 }
-
+// Distinguish unsupported chapter metadata from a successful inventory.
 void
 KodiMediaTests::chaptersListReturned()
 {
@@ -3548,22 +3940,23 @@ KodiMediaTests::chaptersListReturned()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
+    server.setProperty("playState", "playing");
     KodiMedia media("chapters-list", nullptr, directory.path());
 
-    // chapters() returns empty list until refreshed through playback.
-    QVERIFY(media.chapters().isEmpty());
+    media.playMedia("movie", 1, false);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
+    media.refreshChapters();
+    QTRY_COMPARE(media.chapters().size(), 2);
+    QCOMPARE(media.chapters().at(0).toMap().value("name").toString(), QString("Opening"));
+    QCOMPARE(media.chapters().at(1).toMap().value("name").toString(), QString("Chapter 2"));
 
-    // Simulate chapters being populated via server response.
-        media.setChapters(QVariantList{
-        QVariantMap{{"index", 0}, {"time", 0}, {"name", "Chapter One"}, {"selected", true}},
-        QVariantMap{{"index", 1}, {"time", 300}, {"name", "Chapter Two"}, {"selected", false}},
-    });
-    QCOMPARE(media.chapters().size(), 2);
-    QCOMPARE(media.chapters().at(0).toMap()["name"].toString(), QString("Chapter One"));
-    QCOMPARE(media.chapters().at(1).toMap()["name"].toString(), QString("Chapter Two"));
+    server.setProperty("chaptersUnavailable", true);
+    media.refreshChapters();
+    QTRY_VERIFY(media.chaptersStatus().contains("unavailable"));
+    QVERIFY(media.chapters().isEmpty());
 }
 
+// Select a real inventory row and update its highlight from Kodi's read-back.
 void
 KodiMediaTests::chapterSeekSelected()
 {
@@ -3571,71 +3964,51 @@ KodiMediaTests::chapterSeekSelected()
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
-
+    server.setProperty("playState", "playing");
     KodiMedia media("chapter-seek", nullptr, directory.path());
 
-    // Seek chapter rejects invalid index.
+    QVERIFY(!media.seekChapter(0));
+    media.playMedia("movie", 1, false);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
+    media.refreshChapters();
+    QTRY_COMPARE(media.chapters().size(), 2);
     QVERIFY(!media.seekChapter(-1));
-    QVERIFY(!media.seekChapter(5));
-
-    // Seek chapter rejects when no chapters available.
-    QVERIFY(!media.seekChapter(0));
-
-    // Set chapters and seek to a valid one.
-    media.setChapters(QVariantList{
-        QVariantMap{{"index", 0}, {"time", 0}, {"name", "Chapter One"}, {"selected", true}},
-        QVariantMap{{"index", 1}, {"time", 300}, {"name", "Chapter Two"}, {"selected", false}},
-    });
-    media.setPlaybackActive(true);
-
+    QVERIFY(!media.seekChapter(2));
     QVERIFY(media.seekChapter(1));
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.SeekChapter"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("index").toInt(), 1);
-
-    // Seek chapter rejects when busy.
-    media.scanMovies(); // puts media in busy state
     QVERIFY(!media.seekChapter(0));
+    QTRY_VERIFY(!media.busy());
+    QCOMPARE(server.property("selectedChapter").toInt(), 1);
+    QVERIFY(media.chapters().at(1).toMap().value("selected").toBool());
 }
 
+// Drive actual song playback and confirm supported settings without optimistic UI updates.
 void
-KodiMediaTests::musicCrossfadeGaplessReplayGain()
+KodiMediaTests::musicCrossfadeAndReplayGain()
 {
     QTemporaryDir directory;
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
+    server.setProperty("playState", "playing");
+    KodiMedia media("music-settings", nullptr, directory.path());
 
-    KodiMedia media("music-options", nullptr, directory.path());
+    media.setMusicOption("crossfade", 2);
+    QVERIFY(!media.busy());
+    media.playMedia("song", 1, false);
+    QTRY_VERIFY(media.playbackActive() && !media.busy());
+    media.refreshMusicOptions();
+    QTRY_COMPARE(media.musicOptions().size(), 2);
+    QCOMPARE(media.musicOptions().value("crossfade").toInt(), 0);
+    media.setMusicOption("crossfade", 3);
+    QCOMPARE(media.musicOptions().value("crossfade").toInt(), 0);
+    QTRY_COMPARE(media.musicOptions().value("crossfade").toInt(), 3);
+    media.setMusicOption("replaygain", 1);
+    QTRY_COMPARE(media.musicOptions().value("replaygain").toInt(), 1);
 
-    // Default values.
-    QCOMPARE(media.crossfadeEnabled(), false);
-    QCOMPARE(media.gaplessEnabled(), false);
-    QCOMPARE(media.replayGainMode(), QString("off"));
-
-    // Set crossfade true.
-    media.setCrossfade(true);
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.SetMusicOption"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("kind").toString(), QString("crossfade"));
-    QCOMPARE(params.value("value").toBool(), true);
-    QVERIFY(media.crossfadeEnabled());
-
-    // Set gapless true.
-    media.setGapless(true);
-    QTRY_COMPARE(server.property("lastParams").toMap().value("kind").toString(), QString("gapless"));
-    QCOMPARE(server.property("lastParams").toMap().value("value").toBool(), true);
-    QVERIFY(media.gaplessEnabled());
-
-    // Set replaygain to album.
-    media.setReplayGain("album");
-    QTRY_COMPARE(server.property("lastParams").toMap().value("kind").toString(), QString("replaygain"));
-    QCOMPARE(server.property("lastParams").toMap().value("value").toString(), QString("album"));
-    QCOMPARE(media.replayGainMode(), QString("album"));
-
-    // Invalid replaygain rejected.
-    media.setReplayGain("invalid");
-    QCOMPARE(media.replayGainMode(), QString("album"));
+    media.setMusicOption("gapless", 1);
+    media.setMusicOption("crossfade", 16);
+    QVERIFY(!media.busy());
+    QCOMPARE(server.property("lastMusicOptionKind").toByteArray(), QByteArray("replaygain"));
 }
 
 void
@@ -3677,41 +4050,65 @@ KodiMediaTests::pvrGroupMembersReturned()
     QVERIFY(media.pvrGroupMembers(2).isEmpty());
 }
 
+// Do not expose fictitious PVR mutation or let library items masquerade as channels.
 void
-KodiMediaTests::pvrGroupAddAndRemove()
+KodiMediaTests::pvrGroupWriteUnavailable()
+{
+    QTemporaryDir directory;
+    QLocalServer server;
+    QVERIFY(server.listen(directory.filePath("rpc.sock")));
+    QSignalSpy connections(&server, &QLocalServer::newConnection);
+    KodiMedia media("pvr-group-write", nullptr, directory.path());
+
+    QVERIFY(!media.addToPVRGroup(1, 101, "movie"));
+    QVERIFY(!media.addToPVRGroup(1, 101, "channel"));
+    QVERIFY(!media.removeFromPVRGroup(1, 101, "channel"));
+    QVERIFY(media.playbackStatus().contains("unavailable"));
+    QVERIFY(!media.busy());
+    QVERIFY(!connections.wait(100));
+    QCOMPARE(connections.size(), 0);
+}
+// Require observed state and reject replies that do not confirm the requested change.
+void
+KodiMediaTests::pvrMembershipRequiresMatchingKodiConfirmation()
 {
     QTemporaryDir directory;
     QLocalServer server;
     QVERIFY(server.listen(directory.filePath("rpc.sock")));
     serve(server, 13);
+    KodiMedia media("pvr-membership", nullptr, directory.path());
 
-    KodiMedia media("pvr-add-remove", nullptr, directory.path());
+    QVERIFY(!media.setChannelMembership(true));
+    QVERIFY(media.readChannelMembership(2, 101));
+    QTRY_VERIFY(!media.busy());
+    QVERIFY(!media.setChannelMembership(true));
+    QVERIFY(!server.property("membershipWrite").isValid());
 
-    // Add to group dispatches Isolde.AddToGroup.
-    QVERIFY(media.addToPVRGroup(1, 101, "movie"));
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.AddToGroup"));
-    auto params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("id").toInt(), 1);
-    QCOMPARE(params.value("memberid").toInt(), 101);
-    QCOMPARE(params.value("type").toString(), QString("movie"));
+    QVERIFY(media.readChannelMembership(1, 101));
+    QTRY_COMPARE(media.channelMembership().value("channelid").toInt(), 101);
+    QVERIFY(media.setChannelMembership(true));
+    QVERIFY(!media.channelMembership().value("present").toBool());
+    QTRY_VERIFY(media.channelMembership().value("present").toBool());
+    QVERIFY(media.channelMembershipStatus().contains("confirmed"));
+    const auto added = server.property("membershipWrite").toMap();
+    QCOMPARE(added.value("groupid").toInt(), 1);
+    QCOMPARE(added.value("channelid").toInt(), 101);
+    QCOMPARE(added.value("expected").toBool(), false);
 
-    // Remove from group dispatches Isolde.RemoveFromGroup.
-    QVERIFY(media.removeFromPVRGroup(1, 101, "movie"));
-    QTRY_COMPARE(server.property("lastMethod").toString(), QString("Isolde.RemoveFromGroup"));
-    params = server.property("lastParams").toMap();
-    QCOMPARE(params.value("id").toInt(), 1);
-    QCOMPARE(params.value("memberid").toInt(), 101);
-    QCOMPARE(params.value("type").toString(), QString("movie"));
+    server.setProperty("ignoreMembershipWrite", true);
+    QVERIFY(media.setChannelMembership(false));
+    QTRY_VERIFY(!media.busy());
+    QVERIFY(media.channelMembership().isEmpty());
+    QVERIFY(media.channelMembershipStatus().contains("could not confirm"));
+    QVERIFY(!media.setChannelMembership(false));
 
-    // Invalid add rejected.
-    QVERIFY(!media.addToPVRGroup(0, 101, "movie"));
-    QVERIFY(!media.addToPVRGroup(1, 0, "movie"));
-    QVERIFY(!media.addToPVRGroup(1, 101, "invalid"));
-
-    // Invalid remove rejected.
-    QVERIFY(!media.removeFromPVRGroup(0, 101, "movie"));
-    QVERIFY(!media.removeFromPVRGroup(1, 0, "movie"));
-    QVERIFY(!media.removeFromPVRGroup(1, 101, "invalid"));
+    server.setProperty("ignoreMembershipWrite", false);
+    QVERIFY(media.readChannelMembership(1, 101));
+    QTRY_VERIFY(media.channelMembership().value("present").toBool());
+    QVERIFY(media.setChannelMembership(false));
+    QTRY_VERIFY(media.channelMembershipStatus().contains("confirmed"));
+    QVERIFY(!media.channelMembership().value("present").toBool());
+    QVERIFY(server.property("membershipWrite").toMap().value("expected").toBool());
 }
 
 QTEST_GUILESS_MAIN(KodiMediaTests)

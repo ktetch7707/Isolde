@@ -86,10 +86,11 @@ class Artwork:
 
     def get(self, params):
         """Read a Kodi artwork image for a named role selected from its art metadata."""
-        kinds = {"movie": "Movie", "tvshow": "TVShow", "season": "Season", "episode": "Episode", "album": "Album", "song": "Song", "channel":"Channel"}
+        kinds = {"movie": "Movie", "tvshow": "TVShow", "season": "Season", "episode": "Episode",
+                 "musicvideo": "MusicVideo", "album": "Album", "song": "Song", "channel": "Channel"}
         kind, ident = params.get("kind"), params.get("id")
         role = params.get("role", "poster")
-        valid_roles = {"poster", "backdrop", "fanart", "banner", "clearlogo", "cast", "thumb"}
+        valid_roles = {"poster", "backdrop", "fanart", "banner", "landscape", "clearlogo", "cast", "thumb"}
         if set(params) - {"kind", "id", "role"} or role not in valid_roles or kind not in kinds or type(ident) is not int or ident < 1:
             raise ValueError("A library identity and valid artwork role are required")
         namespace = "AudioLibrary." if kind in {"album", "song"} else "PVR." if kind == "channel" else "VideoLibrary."
@@ -101,6 +102,7 @@ class Artwork:
             "backdrop": ("fanart", "tvshow.fanart", "landscape"),
             "fanart": ("fanart", "tvshow.fanart", "landscape"),
             "banner": ("banner", "tvshow.banner"),
+            "landscape": ("landscape", "tvshow.landscape"),
             "clearlogo": ("clearlogo", "tvshow.clearlogo"),
             "cast": ("cast", "thumb"),
             "thumb": ("thumb", "poster"),

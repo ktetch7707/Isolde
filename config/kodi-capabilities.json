@@ -5,7 +5,14 @@
     {"kind":"shows","name":"TV Shows","position":"primary"},
     {"kind":"albums","name":"Music","position":"trailing"},
     {"kind":"musicvideos","name":"Music Videos","position":"trailing"},
-    {"kind":"pictures","name":"Pictures","position":"trailing"}
+    {"kind":"pictures","name":"Pictures","position":"trailing"},
+    {"kind":"watched","name":"Recently Watched","position":"trailing"},
+    {"kind":"browse-options","name":"Browse options","position":"trailing"},
+    {"kind":"sets","name":"Movie sets","position":"trailing"},
+    {"kind":"artists","name":"Artists","position":"trailing"},
+    {"kind":"musicgenres","name":"Music genres","position":"trailing"},
+    {"kind":"node-create","name":"New library node","position":"trailing"},
+    {"kind":"nodes","name":"Library nodes","position":"trailing"}
   ],
   "items": [
     {"id":"sources","type":"nav","name":"Library sources and metadata","description":"Allow local folders, choose Movies, TV shows, Music videos or Music, select an installed metadata provider and preview scanner changes. Existing remote and multipath sources are preserved as read-only.","scope":"profile","route":"sources","choices":[],"value":"","allowedAction":"open","disabledReason":""},

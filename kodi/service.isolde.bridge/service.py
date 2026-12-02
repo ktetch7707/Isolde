@@ -29,7 +29,8 @@ playback = Playback(xbmc.executeJSONRPC, xbmc.executebuiltin, os.environ.get("IS
                     subtitle_loader=lambda path: xbmc.Player().setSubtitles(path))
 bridge = LocalBridge(xbmcvfs.translatePath("special://profile/isolde"), xbmc.executeJSONRPC, playback,
                      Artwork(xbmc.executeJSONRPC, xbmcvfs.translatePath("special://profile/Thumbnails"), xbmcvfs.File),
-                     Playlists(xbmcvfs.translatePath("special://profile/"),playback.managed),
+                     Playlists(xbmcvfs.translatePath("special://profile/"), playback.managed,
+                               xbmcvfs.translatePath("special://xbmc/system/library/video/")),
                      Sources(xbmcvfs.translatePath("special://profile/"),xbmc.executeJSONRPC,xbmc.executebuiltin,playback.managed,
                              json.loads(os.environ.get("ISOLDE_LIBRARY_ROOTS","[]"))))
 try:

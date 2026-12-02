@@ -21,14 +21,18 @@ Item {
             property string playlistStatus:""
             property var savedDraft:null
             property string savedFilename:""
+            property var savedNodeDraft:null
             signal changed()
             signal playlistSaved(string name)
+            signal libraryNodeSaved(string name)
             // Stub Kodi's response while exercising the editor's D-pad and draft paths.
             function previewSmartPlaylist(draft){playlistPreview=[{title:"A decade film"}];changed()}
             // Loaded rules keep the filename used by an existing media shelf.
             function loadSmartPlaylist(name){smartPlaylist=savedDraft;changed()}
             // Capture the draft passed to persistence without writing shared test data.
             function saveSmartPlaylist(name,draft){savedFilename=name;savedDraft=draft;playlistSaved(name || "example.xsp");changed()}
+            // A node acknowledgement must never overwrite the playlist fixture identity.
+            function saveLibraryNode(draft){savedNodeDraft=draft;libraryNodeSaved("filter.xml");changed()}
         }
         Component {
             id: arcticHome
@@ -142,6 +146,52 @@ Item {
             component.handleCommand(inputManager.confirm)
             compare(playlistFixture.savedFilename,"example.xsp")
             compare(playlistFixture.savedDraft.title,"Eighties movies")
+        }
+        // Use the same remote editor to preview and save a native filter through its own command.
+        function test_library_node_preview_and_save_use_the_separate_route() {
+            const component=createTemporaryObject(smartPlaylistComponent,tests.parent,{client:playlistFixture})
+            verify(!!component)
+            playlistFixture.savedNodeDraft=null
+            const initialPlaylist=playlistFixture.savedFilename
+            component.begin("","shows",true)
+            verify(!component.fields.some(field=>field.id==="playlist"))
+            for(let index=0;index<6;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            compare(component.screen,"preview")
+            compare(playlistFixture.savedNodeDraft,null)
+            component.handleCommand(inputManager.back)
+            for(let index=0;index<7;++index)component.handleCommand(inputManager.navigateDown)
+            compare(component.rows()[component.selected],"Save library node")
+            component.handleCommand(inputManager.confirm)
+            compare(playlistFixture.savedNodeDraft.kind,"shows")
+            compare(playlistFixture.savedFilename,initialPlaylist)
+        }
+        // Review duplicate titles and keep the exact filename across a live catalog reorder.
+        function test_nested_playlist_picker_keeps_reviewed_kodi_identity() {
+            const savedChoices=[{title:"Local films",playlistName:"Original.xsp"},
+                                {title:"Local films",playlistName:"Other.xsp"}]
+            const component=createTemporaryObject(smartPlaylistComponent,tests.parent,
+                {client:playlistFixture,playlistChoices:savedChoices})
+            verify(!!component)
+            component.begin("","movies")
+            for(let index=0;index<3;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            component.handleCommand(inputManager.confirm)
+            for(let index=1;index<component.fields.length;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            compare(component.screen,"playlist-reference")
+            component.handleCommand(inputManager.navigateDown)
+            verify(component.rows()[component.selected].includes("Original.xsp"))
+            component.playlistChoices=[savedChoices[1],savedChoices[0]]
+            component.handleCommand(inputManager.confirm)
+            compare(component.rule.field,"playlist")
+            compare(component.rule.value,"Original.xsp")
+            verify(component.rows()[2].includes("Local films"))
+            component.playlistChoices=[savedChoices[1]]
+            verify(component.rows()[2].includes("Unavailable"))
         }
         // Reach Add new skin from the bottom of the list and activate the result independently.
         function test_skin_picker_add_and_activate() {

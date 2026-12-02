@@ -328,6 +328,12 @@ ActionDispatcher::setGuide(GuideController* guide)
 bool
 ActionDispatcher::dispatch(const QVariantMap& input, const QString& originId)
 {
+    // Both entry points must preserve a restorable, validated focus identity.
+    if (!originId.isEmpty() && !ComponentSchema::safeId(originId))
+    {
+        emit rejected("Invalid origin.");
+        return false;
+    }
     // Action sequence: execute an ordered list of actions, stopping on the
     // first rejection. Backward compatible with a single "action" map.
     if (input.contains("actions"))
@@ -343,14 +349,11 @@ ActionDispatcher::dispatch(const QVariantMap& input, const QString& originId)
         for (const auto& entry : list)
         {
             const auto map = entry.toMap();
-            const auto type = map.value("type").toString();
-            const auto destination =
-                type == "open-page" ? map.value("pageId").toString() : map.value("appId").toString();
-            if ((type == "open-page" && m_layout && !m_layout->pageAllowed(destination)) ||
-                (type != "open-page" && !destination.isEmpty() && !ProfileManager::allows("destination", destination)))
+            // Recheck live availability before each action so a saved sequence cannot bypass the single-action guards.
+            error = ComponentSchema::unavailable(map, m_apps, m_media->collections());
+            if (!error.isEmpty() || !checkDestinationRestriction(map, error) || !checkServiceRestriction(map, error))
             {
-                emit rejected(
-                    tr("This destination is restricted in this profile. Settings > Profiles provides recovery."));
+                emit rejected(error);
                 return anyAccepted;
             }
             const auto previous = m_origin;
@@ -368,12 +371,18 @@ ActionDispatcher::dispatch(const QVariantMap& input, const QString& originId)
 
     QString error;
     QVariantMap value;
-    if (!validateAndPreflightSingleAction(input, originId, error, value))
+    if (!validateAndPreflightSingleAction(input, error, value))
         return false;
+    // An ephemeral generation binds a media command to the Kodi view that offered it.
+    if (value.value("type").toString().startsWith("media."))
+        value.insert("viewGeneration", input.value("viewGeneration").toString());
     const auto previous = m_origin;
     m_origin = originId;
     QScopedValueRollback<bool> dispatching(m_dispatching, true);
-    return dispatchSingleAction(value, originId);
+    if (dispatchSingleAction(value, originId))
+        return true;
+    m_origin = previous;
+    return false;
 }
 
 bool
@@ -581,7 +590,7 @@ ActionDispatcher::handleMediaAction(const QVariantMap& value, const QString& ori
     if (type == "open-collection" || type == "play-movie" || type == "open-show")
         return handleOpenCollection(value, originId);
     if (type == "media.play" || type == "media.resume" || type == "media.markWatched")
-        return handleMediaLibraryAction(value, originId);
+        return handleMediaLibraryAction(value, value.value("viewGeneration").toString());
     return false;
 }
 
@@ -615,13 +624,19 @@ ActionDispatcher::handleOpenCollection(const QVariantMap& value, const QString& 
     return true;
 }
 
+// Refuse delayed and out-of-view commands before touching Kodi, even for direct dispatch.
 bool
-ActionDispatcher::handleMediaLibraryAction(const QVariantMap& value, const QString& originId)
+ActionDispatcher::handleMediaLibraryAction(const QVariantMap& value, const QString& generation)
 {
-    Q_UNUSED(originId);
     const auto type = value.value("type").toString();
     const auto kind = value.value("mediaKind").toString();
     const int id = value.value("mediaId").toInt();
+    if (m_service->switching() || m_sessions->hasActiveSession() ||
+        !m_media->canDispatchLibraryAction(kind, id, generation))
+    {
+        emit rejected(tr("This Kodi selection changed. Reopen its actions and try again."));
+        return false;
+    }
     if (type == "media.markWatched")
     {
         const bool watched = value.value("watched", true).toBool();
@@ -638,8 +653,7 @@ ActionDispatcher::handleMediaLibraryAction(const QVariantMap& value, const QStri
 }
 
 bool
-ActionDispatcher::validateAndPreflightSingleAction(const QVariantMap& input, const QString& originId,
-                                                    QString& error, QVariantMap& value)
+ActionDispatcher::validateAndPreflightSingleAction(const QVariantMap& input, QString& error, QVariantMap& value)
 {
     value = ComponentSchema::action(input, &error);
     if (value.isEmpty())
@@ -656,11 +670,6 @@ ActionDispatcher::validateAndPreflightSingleAction(const QVariantMap& input, con
     if (m_sessions->hasActiveSession() || m_media->playbackActive())
     {
         emit rejected("Return to Home before starting another action.");
-        return false;
-    }
-    if (!originId.isEmpty() && !ComponentSchema::safeId(originId))
-    {
-        emit rejected("Invalid origin.");
         return false;
     }
     if (!checkDestinationRestriction(value, error))

@@ -170,11 +170,11 @@ Item {
     Rectangle {
         anchors.fill:parent;visible:root.showingContentRestrictions;color:shell.surface
         Column {
-            anchors.fill:parent;spacing:24*shell.gapScale
-            Text {width:parent.width;text:"CONTENT RESTRICTIONS";color:shell.text;font.family:shell.fontFamily;font.pixelSize:30*shell.textScale;wrapMode:Text.Wrap}
-            Text {width:parent.width;wrapMode:Text.WordWrap;text:"Restricted destinations are hidden from optional search and navigation. Choose a capability to toggle its restriction state for this profile.";color:shell.muted;font.family:shell.fontFamily;font.pixelSize:18*shell.textScale}
+            id:restrictionColumn;anchors.fill:parent;spacing:24*shell.gapScale
+            Text {id:restrictionHeading;width:parent.width;text:"CONTENT RESTRICTIONS";color:shell.text;font.family:shell.fontFamily;font.pixelSize:30*shell.textScale;wrapMode:Text.Wrap}
+            Text {id:restrictionHint;width:parent.width;wrapMode:Text.WordWrap;text:"Restricted destinations are hidden from optional search and navigation. Choose a capability to toggle its restriction state for this profile.";color:shell.muted;font.family:shell.fontFamily;font.pixelSize:18*shell.textScale}
             ListView {
-                id:restrictions;anchors.fill:parent;clip:true;model:kodiService.capabilityInventory;spacing:12*shell.gapScale
+                id:restrictions;width:parent.width;height:Math.max(0, parent.height-restrictionHeading.height-restrictionHint.height-2*restrictionColumn.spacing);clip:true;model:kodiService.capabilityInventory;spacing:12*shell.gapScale
                 currentIndex:root.restrictionIndex
                 onCurrentIndexChanged:positionViewAtIndex(currentIndex,ListView.Contain)
                 header:Text {width:restrictions.width;text:"CONTENT RESTRICTIONS\nUp/Down chooses · OK toggles restriction · Back returns";wrapMode:Text.WordWrap;color:shell.text;font.family:shell.fontFamily;font.pixelSize:25*shell.textScale;bottomPadding:20}
@@ -184,11 +184,12 @@ Item {
                     color:index===root.restrictionIndex?shell.selected:shell.surface
                     border.width:index===root.restrictionIndex?2:0
                     border.color:index===root.restrictionIndex?shell.selectedFocus:shell.focus
-                    Row {
-                        anchors.fill:parent;anchors.margins:16;spacing:12
-                        Text {id:restrictionText;textFormat:Text.PlainText;text:modelData.name+"\n"+modelData.description;wrapMode:Text.WordWrap;color:index===root.restrictionIndex?shell.selectedText:shell.text;font.family:shell.fontFamily;font.pixelSize:21*shell.textScale}
+                    Item {
+                        anchors.fill:parent;anchors.margins:16
+                        Text {id:restrictionText;width:Math.max(0,restrictionStatus.x-12);textFormat:Text.PlainText;text:modelData.name+"\n"+modelData.description;wrapMode:Text.WordWrap;color:index===root.restrictionIndex?shell.selectedText:shell.text;font.family:shell.fontFamily;font.pixelSize:21*shell.textScale}
                         Text {
                             anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+                            id: restrictionStatus
                             text: root.isRestricted(modelData.id) ? qsTr("Restricted") : qsTr("Allowed")
                             color: root.isRestricted(modelData.id) ? "#D32F2F" : "#4CAF50"
                             font.family:shell.fontFamily;font.pixelSize:18*shell.textScale;font.bold:true

@@ -1,10 +1,17 @@
 """Managed playback only: library IDs, local readable files, owned video player."""
 import json
 import os
+import re
 import time
 from urllib.parse import urlsplit, parse_qsl
 from urllib.request import build_opener, ProxyHandler, HTTPRedirectHandler, Request
 from urllib.error import HTTPError, URLError
+
+
+MUSIC_SETTINGS = {
+    "crossfade": ("musicplayer.crossfade", range(16)),
+    "replaygain": ("musicplayer.replaygaintype", range(3)),
+}
 
 
 class Playback:
@@ -31,6 +38,10 @@ class Playback:
         self.channel_delta = 0
         self.channel_request = 0
         self.options_request = 0
+        self.ordered_video_queue = None
+        self.ordered_video_position = 0
+        self.queue_navigation = None
+        self.picture_files = frozenset()
 
     def owned_item(self, item):
         if self.stream_url is not None:
@@ -86,6 +97,8 @@ class Playback:
             return self.set_playback_option(params["kind"], params["value"])
         if not self.managed:
             raise ValueError("Playback requires Isolde frontend mode")
+        if method == "Isolde.PlayVideoPage" and set(params) == {"items"}:
+            return self.play_video_page(params["items"])
         if method == "Isolde.LoadSubtitle":
             path = params.get("path")
             if (set(params) != {"path"} or not isinstance(path, str) or
@@ -132,6 +145,8 @@ class Playback:
             if self.rpc("Player.Open", {"item": {"file": url}}) != "OK":
                 raise ValueError("Kodi did not accept the live stream")
             self.stream_url, self.movie, self.media_type = url, 1, "stream"
+            self.ordered_video_queue = None
+            self.queue_navigation = None
             self.channel_delta = 0
             self.state, self.seen, self.home = "starting", False, False
             self.generation += 1
@@ -152,7 +167,7 @@ class Playback:
             offset = params["offsetSeconds"]
             method = {"movie":"Isolde.PlayMovie", "episode":"Isolde.PlayEpisode", "musicvideo":"Isolde.PlayMusicVideo", "song":"Isolde.PlaySong"}[media_type]
             params = {media_type+"id":params["mediaId"], "resume":False}
-        if method in ("Isolde.PlayMovie", "Isolde.PlayEpisode", "Isolde.PlaySong", "Isolde.PlayChannel") or scheduled:
+        if method in ("Isolde.PlayMovie", "Isolde.PlayEpisode", "Isolde.PlayMusicVideo", "Isolde.PlaySong", "Isolde.PlayChannel") or scheduled:
             media_type = "movie" if method == "Isolde.PlayMovie" else "musicvideo" if method == "Isolde.PlayMusicVideo" else "song" if method == "Isolde.PlaySong" else "channel" if method == "Isolde.PlayChannel" else "episode"
             key = media_type + "id"
             checked_pvr = media_type == "channel" and set(params) == {key,"resume","clientid","uniqueid"}
@@ -166,7 +181,7 @@ class Playback:
                 raise ValueError("Another playback session is active")
             if media_type == "channel":
                 details = self.rpc("PVR.GetChannelDetails", {key:params[key],"properties":["channeltype","locked","hidden"]+(["clientid","uniqueid"] if checked_pvr else [])}).get("channeldetails",{})
-                if details.get("channeltype") != "tv" or details.get("locked",False) or details.get("hidden",False):
+                if details.get("channeltype") != "tv" or details.get("locked") is not False or details.get("hidden") is not False:
                     raise ValueError("Choose an available unlocked Kodi TV channel")
                 if checked_pvr and any(type(details.get(field)) is not int or details[field]!=params[field] for field in ("clientid","uniqueid")):
                     raise ValueError("PVR channel identity changed. Refresh and review its source mapping before tuning")
@@ -191,6 +206,8 @@ class Playback:
                 raise ValueError("Kodi did not accept playback")
             self.movie, self.state, self.seen, self.home = params[key], "starting", False, False
             self.stream_url = None
+            self.ordered_video_queue = None
+            self.queue_navigation = None
             self.channel_delta = 0
             self.generation += 1
             self.options_request = 0
@@ -233,10 +250,8 @@ class Playback:
             return self.get_pvr_groups(params)
         if method == "Isolde.GetGroupMembers":
             return self.get_group_members(params)
-        if method == "Isolde.AddToGroup":
-            return self.add_to_group(params)
-        if method == "Isolde.RemoveFromGroup":
-            return self.remove_from_group(params)
+        if method in ("Isolde.GetChannelMembership", "Isolde.SetChannelMembership"):
+            return self.channel_membership(params, method == "Isolde.SetChannelMembership")
         raise ValueError("Unsupported playback request")
 
     def owned_player(self):
@@ -252,19 +267,32 @@ class Playback:
         if self.media_type=="song":raise ValueError("An Isolde-managed video is required")
         return self.owned_player()
 
+    def queue_playback_options(self, player):
+        """Expose supported queue controls only for music or the owned native video list."""
+        audio = self.media_type == "song"
+        if not audio and self.ordered_video_queue is None:
+            return {}
+        fields = ["shuffled", "repeat"] if audio else ["playlistid", "shuffled", "repeat"]
+        props = self.rpc("Player.GetProperties", {"playerid": player, "properties": fields})
+        if not audio and props.get("playlistid") != 1:
+            return {}
+        options = {}
+        if type(props.get("shuffled")) is bool:
+            options["shuffled"] = props["shuffled"]
+        if props.get("repeat") in ("off", "one", "all"):
+            options["repeat"] = props["repeat"]
+        return options
+
     def playback_options(self):
         """Read the current owned player's controls so the UI displays confirmed state."""
         player=self.owned_player()
         if self.media_type=="song":
             result = {"audio": [], "subtitles": [], "views": [], "view": "normal", "subtitleEnabled": False}
-            props = self.rpc("Player.GetProperties", {"playerid": player, "properties": ["shuffled", "repeat"]})
-            if type(props.get("shuffled")) is bool:
-                result["shuffled"] = props["shuffled"]
-            if props.get("repeat") in ("off", "one", "all"):
-                result["repeat"] = props["repeat"]
+            result.update(self.queue_playback_options(player))
             return result
-        props=self.rpc("Player.GetProperties",{"playerid":player,"properties":["audiostreams","currentaudiostream","subtitles","currentsubtitle","subtitleenabled"]})
+        props=self.rpc("Player.GetProperties",{"playerid":player,"properties":["audiostreams","currentaudiostream","subtitles","currentsubtitle","subtitleenabled","speed"]})
         result={"audio":[],"subtitles":[],"views":["normal","zoom","stretch4:3","widezoom","stretch16:9","original"],"subtitleEnabled":props.get("subtitleenabled") is True}
+        result.update(self.queue_playback_options(player))
         for key,current in (("audiostreams","currentaudiostream"),("subtitles","currentsubtitle")):
             rows=props.get(key)
             if not isinstance(rows,list) or len(rows)>64:raise ValueError("Invalid track inventory")
@@ -274,36 +302,91 @@ class Playback:
             for row in rows:
                 if not isinstance(row,dict) or type(row.get("index")) is not int or row["index"]<0 or row["index"] in seen:raise ValueError("Invalid track identity")
                 seen.add(row["index"])
-                track={"id":row["index"],"name":str(row.get("name", ""))[:160],"language":str(row.get("language",""))[:32],"selected":row["index"]==selected.get("index") and (key=="audiostreams" or result["subtitleEnabled"])}
+                language = row.get("language", "")
+                language = language.partition("\x00")[0].strip()[:32] if isinstance(language, str) else ""
+                track={"id":row["index"],"name":str(row.get("name", ""))[:160],"language":language,"selected":row["index"]==selected.get("index") and (key=="audiostreams" or result["subtitleEnabled"])}
                 if key=="audiostreams" and type(row.get("channels")) is int and 1 <= row["channels"] <= 32:
                     track["channels"]=row["channels"]
                 if key=="subtitles" and row.get("isforced") is True:
                     track["forced"]=True
                 result["audio" if key=="audiostreams" else "subtitles"].append(track)
         view=self.rpc("Player.GetViewMode")
-        result["view"]=view.get("viewmode", "normal")
+        native_view = view.get("viewmode", "normal")
+        result["view"] = {"stretch4x3": "stretch4:3", "stretch16x9": "stretch16:9"}.get(native_view, native_view)
+        speed = props.get("speed")
+        if type(speed) is int:
+            result["speed"] = speed
+        try:
+            delay = self.rpc("Player.GetAudioDelay")
+            offset = delay.get("offset") if isinstance(delay, dict) else None
+            if type(offset) in (int, float) and -10 <= offset <= 10:
+                self.owned_video_player()
+                result["audioOffsetMs"] = round(offset * 1000)
+        except ValueError:
+            pass
+        try:
+            result["subtitleDelayMs"] = self.subtitle_delay()
+        except ValueError:
+            pass
         return result
+
+    def subtitle_delay(self):
+        """Read Kodi's fixed-format seconds label so the overlay can show its real delay."""
+        label = "Player.SubtitleDelay"
+        labels = self.rpc("XBMC.GetInfoLabels", {"labels": [label]})
+        value = labels.get(label) if isinstance(labels, dict) else None
+        match = re.fullmatch(r"(-?)([0-9]{1,3})\.([0-9]{3}) s", value) if isinstance(value, str) else None
+        if match is None:
+            raise ValueError("Kodi did not supply a subtitle delay")
+        milliseconds = int(match[2]) * 1000 + int(match[3])
+        return -milliseconds if match[1] else milliseconds
+
+    def step_subtitle_delay(self, direction, before, player):
+        """Send a fixed Kodi action and wait briefly for the owned player's confirmed change."""
+        if self.owned_video_player() != player:
+            raise ValueError("The managed video player changed")
+        action = "subtitledelayplus" if direction > 0 else "subtitledelayminus"
+        if self.rpc("Input.ExecuteAction", {"action": action}) != "OK":
+            raise ValueError("Kodi refused the subtitle delay action")
+        for attempt in range(5):
+            if attempt:
+                time.sleep(0.025)
+            if self.owned_video_player() != player:
+                raise ValueError("The managed video player changed")
+            delay = self.subtitle_delay()
+            if (delay - before) * direction > 0:
+                self.owned_video_player()
+                return {**self.playback_options(), "subtitleDelayMs": delay}
+        raise ValueError("Kodi did not confirm a subtitle delay change")
 
     def set_playback_option(self,kind,value):
         """Apply only a supported option to the currently owned player, then read it back."""
-        if self.media_type == "song":
-            available = self.playback_options()
+        if kind in ("shuffle", "repeat"):
+            player = self.owned_player()
+            available = self.queue_playback_options(player)
             if kind == "shuffle" and type(value) is bool and "shuffled" in available:
-                method = "Player.SetShuffle"
+                method, field = "Player.SetShuffle", "shuffled"
             elif kind == "repeat" and value in ("off", "one", "all") and "repeat" in available:
-                method = "Player.SetRepeat"
+                method, field = "Player.SetRepeat", "repeat"
             else:
-                raise ValueError("Choose an available music playback option")
-            if self.rpc(method, {"playerid": self.owned_player(), kind: value}) != "OK":
-                raise ValueError("Kodi did not acknowledge the music playback option")
-            return self.playback_options()
+                raise ValueError("Choose an available Kodi queue option")
+            if self.media_type != "song" and sorted(self.video_queue()) != sorted(self.ordered_video_queue):
+                raise ValueError("The native video queue no longer matches the reviewed items")
+            if self.rpc(method, {"playerid": player, kind: value}) != "OK":
+                raise ValueError("Kodi did not acknowledge the queue option")
+            options = self.playback_options()
+            if options.get(field) != value:
+                raise ValueError("Kodi did not retain the queue option")
+            return options
         before=self.playback_options();player=self.owned_video_player()
         if kind=="audio" and type(value) is int and any(row["id"]==value for row in before["audio"]):
             method="Player.SetAudioStream";params={"playerid":player,"stream":value}
         elif kind=="subtitle" and (value=="off" or type(value) is int and any(row["id"]==value for row in before["subtitles"])):
             method="Player.SetSubtitle";params={"playerid":player,"subtitle":value,"enable":value!="off"}
         elif kind=="view" and type(value) is str and value in before["views"]:
-            method="Player.SetViewMode";params={"viewmode":value}
+            # Preserve the existing Isolde option IDs while using Kodi's native enum spelling.
+            method="Player.SetViewMode"
+            params={"viewmode": {"stretch4:3": "stretch4x3", "stretch16:9": "stretch16x9"}.get(value, value)}
         elif kind=="audiooffset" and type(value) is int and -2000 <= value <= 2000:
             result = self.rpc("Player.SetAudioDelay", {"playerid": player, "offset": value / 1000})
             offset = result.get("offset") if isinstance(result, dict) else None
@@ -316,8 +399,8 @@ class Playback:
             if type(speed) is not int or speed not in (1, 2, 4, 8):
                 raise ValueError("Kodi did not confirm the playback speed")
             return {**self.playback_options(), "speed": speed}
-        elif kind=="subtitleoffset" and type(value) is int and -2000 <= value <= 2000:
-            method="Player.SetSubtitleDelay";params={"playerid":player,"delay":value}
+        elif kind=="subtitleoffset" and type(value) is int and value in (-1, 1) and "subtitleDelayMs" in before:
+            return self.step_subtitle_delay(value, before["subtitleDelayMs"], player)
         else:raise ValueError("Choose an available playback option")
         if self.rpc(method,params)!="OK":raise ValueError("Kodi did not acknowledge the option")
         return self.playback_options()
@@ -423,6 +506,10 @@ class Playback:
         return self.status()
 
     def status(self):
+        if self.queue_navigation is not None and self.clock() >= self.queue_navigation[1]:
+            self.queue_navigation = None
+        if self.movie is not None and self.media_type == "picture":
+            return self.picture_status()
         timeline = {}
         if self.movie is not None:
             players = self.rpc("Player.GetActivePlayers")
@@ -431,9 +518,48 @@ class Playback:
                 self.missing_since = None
                 player = videos[0]["playerid"]
                 item = self.player_item(player)
-                if not self.owned_item(item):
+                owned = self.owned_item(item)
+                if self.ordered_video_queue is not None:
+                    # Follow only an item Kodi reports at the matching position in the reviewed queue.
+                    props = self.rpc("Player.GetProperties", {"playerid": player, "properties": ["playlistid", "position", "shuffled"]})
+                    position = props.get("position")
+                    owned = False
+                    audio = self.media_type == "song"
+                    rows = self.ordered_video_queue
+                    if props.get("playlistid") == (0 if audio else 1) and type(position) is int and 0 <= position < len(rows):
+                        if (position != self.ordered_video_position or
+                                (item.get("type"), item.get("id")) != rows[position][:2]):
+                            # Kodi may shuffle positions while retaining the reviewed duplicate membership.
+                            current = self.library_queue(True) if audio else self.video_queue()
+                            valid_order = sorted(current) == sorted(rows) if props.get("shuffled") is True else current == rows
+                            rows = current if valid_order else []
+                    else:
+                        rows = []
+                    if rows:
+                        kind, ident, _ = rows[position]
+                        owned = item.get("type") == kind and item.get("id") == ident
+                        pending = self.queue_navigation
+                        if (not owned and pending is not None and position == pending[0]
+                                and (self.owned_item(item) or item.get("id") in (None, -1, 0))):
+                            # Kodi can publish the new slot before it updates Player.GetItem.
+                            return {"state": self.state, "home": self.home, "canPause": False, "canSeek": False}
+                        if owned and (position != self.ordered_video_position or ident != self.movie or kind != self.media_type):
+                            self.media_type, self.movie = kind, ident
+                            self.ordered_video_position = position
+                            self.natural_end = False
+                            self.generation += 1
+                        if owned:
+                            if self.queue_navigation is not None and position == self.queue_navigation[0]:
+                                self.queue_navigation = None
+                            if self.queue_navigation is not None:
+                                return {"state": self.state, "home": self.home, "canPause": False, "canSeek": False}
+                            timeline.update(queuePrevious=position > 0, queueNext=position + 1 < len(rows))
+                if not owned:
                     if not self.seen and self.clock() < self.deadline:
-                        return {"state": "starting", "home": self.home}
+                        starting = {"state": "starting", "home": self.home}
+                        if self.ordered_video_queue is not None:
+                            starting.update(queueMediaType=self.media_type, queueMediaId=self.movie)
+                        return starting
                     # Never stop a different player/item that we do not own.
                     self.movie, self.state = None, "replaced"
                 else:
@@ -478,6 +604,15 @@ class Playback:
                         self.pending_stop = None
                         self.rpc("Player.Stop", {"playerid": player})
             elif self.seen or self.clock() >= self.deadline:
+                if (self.ordered_video_queue is not None and self.queue_navigation is not None
+                        and self.clock() < self.queue_navigation[1]):
+                    return {"state": self.state, "home": self.home, "canPause": False, "canSeek": False}
+                if (self.seen and not self.stop_requested and self.ordered_video_queue is not None
+                        and self.ordered_video_position + 1 < len(self.ordered_video_queue)):
+                    if self.missing_since is None:
+                        self.missing_since = self.clock()
+                    if self.clock() - self.missing_since < 2:
+                        return {"state": self.state, "home": self.home, "canPause": False, "canSeek": False}
                 # Give the callback pump one bounded interval to deliver Kodi's
                 # identity-bearing end event. Unknown disappearance is a stop,
                 # never implicit permission to continue a scheduled channel.
@@ -488,6 +623,8 @@ class Playback:
                 if not self.seen and self.stream_url is not None:
                     self.failure_reason = "The live stream could not start. Check its connection, sign-in requirements and supported format, then retry. Cached listings are unchanged."
                 self.movie, self.state = None, "ended" if self.seen else "failed"
+                self.ordered_video_queue = None
+                self.queue_navigation = None
                 self.builtin("Minimize")
         result = {"state": self.state, "home": self.home}
         if self.options_request:result["optionsRequest"]=self.options_request
@@ -497,16 +634,22 @@ class Playback:
         result["canSeek"] = self.movie is not None and self.can_seek
         if self.movie is not None:
             result.update(timeline)
+            if self.ordered_video_queue is not None:
+                result.update(queueMediaType=self.media_type, queueMediaId=self.movie)
         if self.state == "ended": result["naturalEnd"] = self.natural_end and not self.stop_requested
         if self.control_error: result["controlError"] = self.control_error
         if self.failure_reason: result["reason"] = self.failure_reason
         return result
 
     def control(self, action):
+        if self.movie is not None and self.media_type == "picture":
+            return self.picture_control(action)
         if action=="options":
             self.owned_player()
             self.options_request=self.options_request%2147483647+1
             return self.status()
+        if action in ("queue-next", "queue-previous"):
+            return self.move_native_queue(1 if action == "queue-next" else -1)
         if action in ("channel-next", "channel-previous"):
             self.status()
             if self.movie is not None and self.seen:
@@ -519,7 +662,12 @@ class Playback:
             self.stop_requested = True
             self.natural_end = False
             self.home = action == "home"
-        self.status()
+            if self.queue_navigation is not None:
+                self.pending_stop = action
+                return self.status()
+        state = self.status()
+        if self.queue_navigation is not None:
+            return state
         self.control_error = ""
         if self.movie is None:
             return self.status()
@@ -552,45 +700,147 @@ class Playback:
                 self.rpc("Player.Seek", {"playerid": pid, "value": {"step": "smallforward" if action == "forward" else "smallbackward"}})
         return self.status()
 
+    def move_native_queue(self, direction):
+        """Navigate a reviewed Kodi queue by its native position without replacing the player."""
+        state = self.status()
+        capability = "queueNext" if direction > 0 else "queuePrevious"
+        if state.get(capability) is not True or self.ordered_video_queue is None or self.queue_navigation is not None:
+            raise ValueError("There is no adjacent item in the managed Kodi queue")
+        player = self.owned_player()
+        audio = self.media_type == "song"
+        props = self.rpc("Player.GetProperties", {"playerid": player, "properties": ["playlistid", "position", "shuffled"]})
+        position = props.get("position")
+        rows = self.library_queue(True) if audio else self.video_queue()
+        reviewed = self.ordered_video_queue
+        valid_order = sorted(rows) == sorted(reviewed) if props.get("shuffled") is True else rows == reviewed
+        if (not valid_order or props.get("playlistid") != (0 if audio else 1) or type(position) is not int
+                or position != self.ordered_video_position or not 0 <= position + direction < len(rows)
+                or rows[position][:2] != (self.media_type, self.movie)):
+            raise ValueError("The native Kodi queue changed. Reopen playback controls and retry.")
+        if self.rpc("Player.GoTo", {"playerid": player, "to": position + direction}) != "OK":
+            raise ValueError("Kodi did not confirm navigation in the queue")
+        self.queue_navigation = (position + direction, self.clock() + 3)
+        return self.status()
+
+    def start_pictures(self, directory, roots):
+        """Play a bounded, granted local folder through Kodi's native slideshow."""
+        if (not self.managed or self.movie is not None or self.rpc("Player.GetActivePlayers")
+                or not isinstance(directory, str) or len(directory) > 4096
+                or not directory.isprintable() or not os.path.isabs(directory)):
+            raise ValueError("An idle managed picture player and a local folder are required")
+        directory = os.path.realpath(directory)
+        if directory == "/" or not any(
+                os.path.commonpath((directory, os.path.realpath(root))) == os.path.realpath(root)
+                and os.path.realpath(root) != "/" for root in roots):
+            raise ValueError("The picture folder is outside this profile's grants")
+        files = set()
+        extensions = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
+        with os.scandir(directory) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 1024 or len(files) > 256:
+                    raise ValueError("Choose a smaller picture folder")
+                if entry.is_symlink():
+                    raise ValueError("Picture aliases are not allowed")
+                if os.path.splitext(entry.name)[1].lower() not in extensions:
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                files.add(os.path.normcase(os.path.normpath(entry.path)))
+        if not 1 <= len(files) <= 256:
+            raise ValueError("Choose a folder with supported local pictures")
+        if self.rpc("Player.GetActivePlayers") or self.rpc(
+                "Player.Open", {"item": {"path": directory, "recursive": False, "random": False}}) != "OK":
+            raise ValueError("Kodi refused the slideshow")
+        self.picture_files = frozenset(files)
+        self.media_type, self.movie, self.stream_url = "picture", 1, None
+        self.state, self.seen, self.home = "starting", False, False
+        self.pending_stop = None
+        self.options_request = self.channel_delta = 0
+        self.generation += 1
+        self.deadline = self.clock() + 15
+        return {"state": "starting", "home": False}
+
+    def picture_player(self):
+        """Confirm the active slide belongs to the reviewed folder before accepting input."""
+        players = self.rpc("Player.GetActivePlayers")
+        if len(players) != 1 or players[0].get("playerid") != 2 or players[0].get("type") != "picture":
+            return False
+        try:
+            item = self.rpc("Player.GetItem", {"playerid": 2, "properties": ["file"]}).get("item", {})
+        except ValueError:
+            return False
+        path = item.get("file")
+        return isinstance(path, str) and os.path.normcase(os.path.normpath(path)) in self.picture_files
+
+    def picture_status(self):
+        """Report playback only after Kodi shows an owned picture and return when it closes."""
+        if self.picture_player():
+            self.seen, self.state = True, "playing"
+            if self.pending_stop is not None:
+                self.pending_stop = None
+                self.rpc("Player.Stop", {"playerid": 2})
+        elif self.seen or self.clock() >= self.deadline:
+            active = self.rpc("Player.GetActivePlayers")
+            self.movie, self.state = None, "replaced" if active else "ended" if self.seen else "failed"
+            self.picture_files = frozenset()
+            if not active:
+                self.builtin("Minimize")
+        return {"state": self.state, "home": self.home, "canSeek": False, "canPause": False}
+
+    def picture_control(self, action):
+        """Send only supported slideshow navigation to the verified Kodi picture player."""
+        if action not in ("stop", "home", "forward", "backward"):
+            raise ValueError("Unsupported slideshow control")
+        if action in ("stop", "home"):
+            self.pending_stop, self.home = action, action == "home"
+        elif self.picture_player():
+            self.rpc("Player.GoTo", {"playerid": 2, "to": "next" if action == "forward" else "previous"})
+        return self.picture_status()
+
     def get_recordings(self, params):
-        if set(params) != {}:
+        """Read bounded Kodi recordings using the identity and fields in its PVR schema."""
+        if params:
             raise ValueError("Recordings listing takes no parameters")
-        result = self.rpc("PVR.GetRecordings", {})
-        recordings = result.get("recordings", [])
-        if not isinstance(recordings, list) or len(recordings) > 512:
+        result = self.rpc("PVR.GetRecordings", {
+            "properties": ["title", "channel", "starttime", "endtime", "runtime", "plot", "isdeleted"],
+            "limits": {"start": 0, "end": 50},
+        })
+        recordings = result.get("recordings")
+        if not isinstance(recordings, list) or len(recordings) > 50:
             raise ValueError("Invalid recordings list from Kodi")
         items = []
         for rec in recordings:
             if not isinstance(rec, dict):
                 continue
-            rec_id = rec.get("recordedid")
-            if type(rec_id) is not int or rec_id < 1:
+            rec_id = rec.get("recordingid")
+            if type(rec_id) is not int or rec_id < 1 or rec.get("isdeleted") is True:
                 continue
             items.append({
                 "id": rec_id,
                 "title": str(rec.get("title", ""))[:160],
-                "channel": str(rec.get("channelname", ""))[:80],
+                "channel": str(rec.get("channel", ""))[:80],
                 "startTime": str(rec.get("starttime", ""))[:32],
                 "endTime": str(rec.get("endtime", ""))[:32],
-                "duration": rec.get("duration", 0),
+                "duration": rec.get("runtime", 0),
                 "plot": str(rec.get("plot", ""))[:512],
             })
         return {"recordings": items}
 
     def delete_recording(self, params):
-        if set(params) != {"id"} or type(params.get("id")) is not int or params["id"] < 1:
-            raise ValueError("A valid recording ID is required")
-        result = self.rpc("PVR.DeleteRecorded", {"recordedid": params["id"]})
-        if result != "OK":
-            raise ValueError("Kodi did not confirm the recording deletion")
-        return {"deleted": True}
+        """Keep the old bridge entry point safe on Kodi 21, which has no recording delete RPC."""
+        raise ValueError("Recording deletion is unavailable through Kodi's API")
 
     def get_timers(self, params):
-        if set(params) != {}:
+        """Read timer identities, status, and capability fields from Kodi's bounded list."""
+        if params:
             raise ValueError("Timer listing takes no parameters")
-        result = self.rpc("PVR.GetTimers", {})
-        timers = result.get("timers", [])
-        if not isinstance(timers, list) or len(timers) > 512:
+        result = self.rpc("PVR.GetTimers", {
+            "properties": ["title", "summary", "channelid", "starttime", "endtime", "state",
+                           "istimerrule", "isreminder", "isreadonly"],
+            "limits": {"start": 0, "end": 50},
+        })
+        timers = result.get("timers")
+        if not isinstance(timers, list) or len(timers) > 50:
             raise ValueError("Invalid timers list from Kodi")
         items = []
         for timer in timers:
@@ -603,28 +853,25 @@ class Playback:
                 "id": timer_id,
                 "title": str(timer.get("title", ""))[:160],
                 "channel": str(timer.get("channelname", ""))[:80],
+                "channelId": timer.get("channelid"),
                 "startTime": str(timer.get("starttime", ""))[:32],
                 "endTime": str(timer.get("endtime", ""))[:32],
                 "type": str(timer.get("type", ""))[:40],
                 "state": str(timer.get("state", ""))[:40],
-                "plot": str(timer.get("plot", ""))[:512],
+                "plot": str(timer.get("summary", ""))[:512],
+                "seriesRule": timer.get("istimerrule") is True,
+                "reminder": timer.get("isreminder") is True,
+                "readOnly": timer.get("isreadonly") is not False,
             })
         return {"timers": items}
 
     def add_timer(self, params):
-        if set(params) != {"title", "channel", "startTime", "endTime"}:
-            raise ValueError("Timer requires title, channel, startTime, and endTime")
-        if type(params.get("channel")) is not int or params["channel"] < 1:
-            raise ValueError("A valid channel ID is required")
-        for field in ("startTime", "endTime"):
-            if not isinstance(params.get(field), str) or not params[field]:
-                raise ValueError(f"{field} must be a non-empty string")
-        result = self.rpc("PVR.AddTimer", {
-            "title": params["title"],
-            "channelid": params["channel"],
-            "starttime": params["startTime"],
-            "endtime": params["endTime"],
-        })
+        """Use Kodi's broadcast identity and independently typed timer choices."""
+        if (set(params) != {"broadcastid", "timerrule", "reminder"}
+                or type(params["broadcastid"]) is not int or not 1 <= params["broadcastid"] <= 2147483647
+                or type(params["timerrule"]) is not bool or type(params["reminder"]) is not bool):
+            raise ValueError("A Kodi broadcast and explicit timer choices are required")
+        result = self.rpc("PVR.AddTimer", params)
         if result != "OK":
             raise ValueError("Kodi did not confirm the timer creation")
         return {"added": True}
@@ -638,86 +885,266 @@ class Playback:
         return {"deleted": True}
 
     def get_chapters(self, params):
-        if set(params) != {}:
+        """List the Kodi demuxer's chapters for only the owned video."""
+        if params:
             raise ValueError("Chapter listing takes no parameters")
-        player = self.owned_player()
-        props = self.rpc("Player.GetProperties", {
-            "playerid": player,
-            "properties": ["chapter", "chaptertime"],
-        })
-        chapters = props.get("chaptertime")
-        if not isinstance(chapters, list) or len(chapters) > 256:
-            raise ValueError("Invalid chapters list from Kodi")
-        current = props.get("chapter")
-        current_index = current.get("chapter") if isinstance(current, dict) else -1
-        items = []
-        for idx, ch in enumerate(chapters):
-            if not isinstance(ch, dict):
-                continue
-            time_ms = ch.get("time")
-            if type(time_ms) is not int or time_ms < 0:
-                continue
-            items.append({
-                "index": idx,
-                "time": time_ms,
-                "name": str(ch.get("title", f"Chapter {idx + 1}"))[:160],
-                "selected": idx == current_index,
+        player = self.owned_video_player()
+        try:
+            props = self.rpc("Player.GetProperties", {
+                "playerid": player, "properties": ["isoldechapters"],
             })
-        return {"chapters": items, "current": current_index}
+        except ValueError:
+            return {"available": False, "chapters": []}
+        chapters = props.get("isoldechapters") if isinstance(props, dict) else None
+        if not isinstance(chapters, list) or len(chapters) > 256:
+            raise ValueError("Invalid chapter list from Kodi")
+        items = []
+        for index, row in enumerate(chapters):
+            if (not isinstance(row, dict) or type(row.get("index")) is not int or row["index"] != index or
+                    not isinstance(row.get("name"), str) or type(row.get("selected")) is not bool):
+                raise ValueError("Invalid chapter identity from Kodi")
+            items.append({"index": index, "name": row["name"][:160], "selected": row["selected"]})
+        if sum(item["selected"] for item in items) > 1 or self.owned_video_player() != player:
+            raise ValueError("Kodi chapter inventory changed")
+        return {"available": True, "chapters": items}
 
     def seek_chapter(self, params):
+        """Seek to a chapter identity and confirm it against the owned inventory."""
         if set(params) != {"index"} or type(params.get("index")) is not int or params["index"] < 0:
             raise ValueError("A valid chapter index is required")
-        player = self.owned_player()
-        props = self.rpc("Player.GetProperties", {
-            "playerid": player,
-            "properties": ["chaptertime"],
-        })
-        chapters = props.get("chaptertime")
-        if not isinstance(chapters, list) or params["index"] >= len(chapters):
-            raise ValueError("Chapter index out of range")
-        chapter = chapters[params["index"]]
-        time_ms = chapter.get("time")
-        if type(time_ms) is not int or time_ms < 0:
-            raise ValueError("Invalid chapter time")
-        result = self.rpc("Player.Seek", {
-            "playerid": player,
-            "value": time_ms,
-        })
-        if result != "OK":
-            raise ValueError("Kodi did not confirm the chapter seek")
-        return {"seeked": True}
+        index = params["index"]
+        player = self.owned_video_player()
+        inventory = self.get_chapters({})
+        if index >= len(inventory["chapters"]) or self.owned_video_player() != player:
+            raise ValueError("Chapter is unavailable in this session")
+        if inventory["chapters"][index]["selected"]:
+            return inventory
+        self.rpc("Player.Seek", {"playerid": player, "value": {"isoldechapter": index + 1}})
+        for attempt in range(5):
+            if attempt:
+                time.sleep(0.025)
+            inventory = self.get_chapters({})
+            if index < len(inventory["chapters"]) and inventory["chapters"][index]["selected"]:
+                return inventory
+        raise ValueError("Kodi did not confirm the chapter seek")
+
+    def video_queue(self):
+        """Read the native video queue in order, rejecting partial or unsupported snapshots."""
+        return self.library_queue(False)
+
+    def library_queue(self, audio):
+        """Read one bounded native queue with identities that can be verified on restore."""
+        kinds = ("song",) if audio else ("movie", "episode", "musicvideo")
+        rows = []
+        total = None
+        while total is None or len(rows) < total:
+            start = len(rows)
+            result = self.rpc("Playlist.GetItems", {
+                "playlistid": 0 if audio else 1, "limits": {"start": start, "end": start + 50}, "properties": ["file"],
+            })
+            limits = result.get("limits", {})
+            reported = limits.get("total")
+            items = result.get("items", [])
+            if (type(reported) is not int or not 0 <= reported <= 256 or
+                    (total is not None and reported != total) or not isinstance(items, list) or
+                    limits.get("start") != start or limits.get("end") != min(start + 50, reported) or
+                    len(items) != min(50, reported - start)):
+                raise ValueError("Kodi queue changed or exceeds the supported size")
+            total = reported
+            for item in items:
+                kind, ident, path = item.get("type"), item.get("id"), item.get("file")
+                if (kind not in kinds or type(ident) is not int or
+                        not 1 <= ident <= 2147483647 or not isinstance(path, str) or not path.isprintable() or
+                        not os.path.isabs(path) or not os.path.isfile(path)):
+                    raise ValueError("The queue contains an unsupported or unavailable library item")
+                rows.append((kind, ident, path))
+        return rows
+
+    def restore_video_queue(self, target):
+        """Replace an idle native video queue and recover its previous order on a refused write."""
+        return self.restore_library_queue(target, False)
+
+    def restore_library_queue(self, target, audio, play=False):
+        """Verify saved identities before touching either native queue and recover on failure."""
+        read = (lambda: self.library_queue(True)) if audio else self.video_queue
+        replace = (lambda rows: self.replace_library_queue(rows, True)) if audio else self.replace_video_queue
+        if self.movie is not None or self.rpc("Player.GetActivePlayers"):
+            raise ValueError("Stop playback before restoring a queue")
+        for kind, ident, path in set(target):
+            method = "AudioLibrary.GetSongDetails" if audio else "VideoLibrary.Get" + {
+                "movie": "Movie", "episode": "Episode", "musicvideo": "MusicVideo"}[kind] + "Details"
+            if audio and kind != "song":
+                raise ValueError("Unsupported audio queue identity")
+            details = self.rpc(method, {
+                kind + "id": ident, "properties": ["file"],
+            })
+            if details.get(kind + "details", {}).get("file") != path or not os.path.isfile(path):
+                raise ValueError("A saved item no longer resolves to the original Kodi media")
+        previous = read()
+        if previous == target and not play:
+            return {"restored": True, "count": len(target)}
+        if read() != previous or self.rpc("Player.GetActivePlayers"):
+            raise ValueError("Kodi queue changed before restore")
+        try:
+            if previous != target:
+                replace(target)
+            if play:
+                self.open_native_queue(audio)
+        except Exception:
+            if previous != target and not self.rpc("Player.GetActivePlayers"):
+                replace(previous)
+            raise
+        return self.track_native_queue(target) if play else {"restored": True, "count": len(target)}
+
+    def replace_video_queue(self, rows):
+        """Use Kodi's item-based playlist API and verify order, including duplicate rows."""
+        self.replace_library_queue(rows, False)
+
+    def replace_library_queue(self, rows, audio):
+        """Write to the matching native queue and confirm the exact resulting order."""
+        params = {"playlistid": 0 if audio else 1}
+        if self.rpc("Playlist.Clear", params) != "OK":
+            raise ValueError("Kodi refused to clear its queue")
+        self.add_library_queue_rows(rows, audio)
+        if (self.library_queue(True) if audio else self.video_queue()) != rows:
+            raise ValueError("Kodi did not confirm the complete queue order")
+
+    def add_library_queue_rows(self, rows, audio):
+        """Avoid Kodi's track-number sort across songs in a single Playlist.Add call."""
+        items = [{kind + "id": ident} for kind, ident, _ in rows]
+        batches = ([item] for item in items) if audio else (items,)
+        for batch in batches:
+            if batch and self.rpc("Playlist.Add", {"playlistid": 0 if audio else 1, "item": batch}) != "OK":
+                raise ValueError("Kodi refused the queue items")
+
+    def resolve_video_queue_items(self, items, maximum=50, deadline=None):
+        """Resolve a bounded set of ordered Kodi identities to readable local files."""
+        return self.resolve_queue_items(items, False, maximum, deadline)
+
+    def resolve_queue_items(self, items, audio, maximum=50, deadline=None):
+        """Read only library IDs for the selected queue kind and reuse duplicate lookups."""
+        methods = ({"song": "AudioLibrary.GetSongDetails"} if audio else
+                   {kind: "VideoLibrary.Get" + name + "Details" for kind, name in
+                    (("movie", "Movie"), ("episode", "Episode"), ("musicvideo", "MusicVideo"))})
+        if not self.managed or not isinstance(items, list) or not 1 <= len(items) <= maximum <= 256:
+            raise ValueError("A bounded managed video queue request is required")
+        resolved = {}
+        rows = []
+        for item in items:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ValueError("Resolving the remaining video titles timed out")
+            if not isinstance(item, dict) or set(item) != {"kind", "id"}:
+                raise ValueError("Video queue items must have a library identity")
+            kind, ident = item["kind"], item["id"]
+            if not isinstance(kind, str) or kind not in methods or type(ident) is not int or not 1 <= ident <= 2147483647:
+                raise ValueError("Unsupported video queue identity")
+            if (kind, ident) not in resolved:
+                details = self.rpc(methods[kind],
+                                   {kind + "id": ident, "properties": ["file"]})
+                path = details.get(kind + "details", {}).get("file")
+                if not isinstance(path, str) or not path.isprintable() or not os.path.isabs(path) or not os.path.isfile(path):
+                    raise ValueError("A video queue item is unavailable")
+                resolved[kind, ident] = path
+            rows.append((kind, ident, resolved[kind, ident]))
+        return rows
+
+    def play_video_page(self, items, maximum=50, deadline=None):
+        """Replace the idle Kodi video queue with the reviewed page and play its first row."""
+        rows = self.resolve_video_queue_items(items, maximum, deadline)
+        if self.movie is not None or self.rpc("Player.GetActivePlayers"):
+            raise ValueError("Another playback session is active")
+        previous = self.video_queue()
+        if (self.video_queue() != previous or self.rpc("Player.GetActivePlayers")
+                or deadline is not None and time.monotonic() >= deadline):
+            raise ValueError("The video queue changed")
+        try:
+            self.replace_video_queue(rows)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise ValueError("The verified queue took too long to open")
+            self.open_native_queue(False)
+        except Exception:
+            if not self.rpc("Player.GetActivePlayers"):
+                self.replace_video_queue(previous)
+            raise
+        return self.track_native_queue(rows)
+
+    def open_native_queue(self, audio):
+        """Start the verified Kodi queue at its first position in the saved order."""
+        if self.rpc("Player.Open", {"item": {"playlistid": 0 if audio else 1, "position": 0},
+                                    "options": {"shuffled": False, "repeat": "off"}}) != "OK":
+            raise ValueError("Kodi did not accept ordered playback")
+
+    def track_native_queue(self, rows):
+        """Associate transport commands with the Kodi items in this launched queue."""
+        self.media_type, self.movie, _ = rows[0]
+        self.ordered_video_queue = rows
+        self.ordered_video_position = 0
+        self.queue_navigation = None
+        self.stream_url = None
+        self.state, self.seen, self.home = "starting", False, False
+        self.generation += 1
+        self.options_request = self.channel_delta = 0
+        self.pending_stop = self.scheduled_offset = self.missing_since = None
+        self.failure_reason = self.control_error = ""
+        self.can_pause = self.can_seek = self.natural_end = self.stop_requested = False
+        self.opened_at = self.clock()
+        self.deadline = self.opened_at + 20
+        return self.status()
+
+    def append_video_queue(self, items, audio=False):
+        """Append resolved titles and verify the complete native queue order."""
+        rows = self.resolve_queue_items(items, True) if audio else self.resolve_video_queue_items(items)
+        read = (lambda: self.library_queue(True)) if audio else self.video_queue
+        if self.rpc("Player.GetActivePlayers"):
+            raise ValueError("Stop playback before editing the queue")
+        previous = read()
+        if len(previous) + len(rows) > 256 or read() != previous or self.rpc("Player.GetActivePlayers"):
+            raise ValueError("The queue is full or changed")
+        try:
+            self.add_library_queue_rows(rows, audio)
+            if read() != previous + rows:
+                raise ValueError("Kodi did not confirm the appended items")
+        except Exception:
+            if not self.rpc("Player.GetActivePlayers"):
+                if audio:
+                    self.replace_library_queue(previous, True)
+                else:
+                    self.replace_video_queue(previous)
+            raise
+        return {"appended": True, "count": len(rows), **({"queue": "audio"} if audio else {})}
 
     def get_music_options(self, params):
-        if set(params) != {}:
-            raise ValueError("Music options listing takes no parameters")
-        result = {}
-        for key in ("music.crossfade", "music.gapless", "music.replaygain"):
-            r = self.rpc("Settings.GetSettingValue", {"setting": key})
-            result[key] = r.get("value")
-        return {"options": result}
+        """Read independent Kodi music settings so one missing setting does not hide the other."""
+        if params or self.media_type != "song":
+            raise ValueError("Music options require an Isolde-managed song")
+        self.owned_player()
+        options = {}
+        for kind, (setting, choices) in MUSIC_SETTINGS.items():
+            try:
+                result = self.rpc("Settings.GetSettingValue", {"setting": setting})
+            except ValueError:
+                continue
+            value = result.get("value") if isinstance(result, dict) else None
+            if type(value) is int and value in choices:
+                options[kind] = value
+        return {"options": options}
 
     def set_music_option(self, params):
-        if set(params) != {"kind", "value"}:
+        """Write a supported Kodi enum or duration and require exact read-back."""
+        if set(params) != {"kind", "value"} or type(params["kind"]) is not str:
             raise ValueError("Music option requires kind and value")
-        kind = params["kind"]
-        value = params["value"]
-        if kind == "crossfade":
-            if type(value) is not bool:
-                raise ValueError("Crossfade must be a boolean")
-            self.rpc("Settings.SetSettingValue", {"setting": "music.crossfade", "value": value})
-        elif kind == "gapless":
-            if type(value) is not bool:
-                raise ValueError("Gapless must be a boolean")
-            self.rpc("Settings.SetSettingValue", {"setting": "music.gapless", "value": value})
-        elif kind == "replaygain":
-            if value not in ("off", "track", "album", "auto"):
-                raise ValueError("Replaygain must be one of off, track, album, auto")
-            self.rpc("Settings.SetSettingValue", {"setting": "music.replaygain", "value": value})
-        else:
-            raise ValueError("Unknown music option kind")
-        return {"set": True}
-
+        kind, value = params["kind"], params["value"]
+        if kind not in MUSIC_SETTINGS or type(value) is not int or value not in MUSIC_SETTINGS[kind][1]:
+            raise ValueError("Unsupported Kodi music option")
+        if kind not in self.get_music_options({})["options"]:
+            raise ValueError("Music option is unavailable")
+        self.owned_player()
+        if self.rpc("Settings.SetSettingValue", {"setting": MUSIC_SETTINGS[kind][0], "value": value}) is not True:
+            raise ValueError("Kodi refused the music option")
+        confirmed = self.get_music_options({})
+        if confirmed["options"].get(kind) != value:
+            raise ValueError("Kodi did not confirm the music option")
+        return confirmed
     def get_pvr_groups(self, params):
         """Return a bounded page of Kodi's television channel groups."""
         if params:
@@ -762,30 +1189,24 @@ class Playback:
             })
         return {"members": items, "groupId": params["id"]}
 
-    def add_to_group(self, params):
-        if set(params) != {"id", "type"} or type(params.get("id")) is not int or params["id"] < 1:
-            raise ValueError("A valid group ID and type are required")
-        if params["type"] not in ("movie", "tvshow", "episode", "song", "musicvideo", "pvr"):
-            raise ValueError("Invalid member type")
-        result = self.rpc("PVR.AddToGroup", {
-            "groupid": params["id"],
-            "memberid": params.get("memberid", params["id"]),
-            "membertype": params["type"],
-        })
-        if result != "OK":
-            raise ValueError("Kodi did not confirm adding to group")
-        return {"added": True}
-
-    def remove_from_group(self, params):
-        if set(params) != {"id", "type"} or type(params.get("id")) is not int or params["id"] < 1:
-            raise ValueError("A valid group ID and type are required")
-        if params["type"] not in ("movie", "tvshow", "episode", "song", "musicvideo", "pvr"):
-            raise ValueError("Invalid member type")
-        result = self.rpc("PVR.RemoveFromGroup", {
-            "groupid": params["id"],
-            "memberid": params.get("memberid", params["id"]),
-            "membertype": params["type"],
-        })
-        if result != "OK":
-            raise ValueError("Kodi did not confirm removing from group")
-        return {"removed": True}
+    def channel_membership(self, params, writing):
+        """Allow a typed membership change only after Kodi confirms the current state."""
+        fields = {"groupid", "channelid"}
+        if writing:
+            fields |= {"expected", "present"}
+        if (not self.managed or set(params) != fields or
+                any(type(params[key]) is not int or not 1 <= params[key] <= 2147483647
+                    for key in ("groupid", "channelid")) or
+                (writing and any(type(params[key]) is not bool for key in ("expected", "present")))):
+            raise ValueError("A managed Kodi channel and group are required")
+        identity = {key: params[key] for key in ("groupid", "channelid")}
+        if writing:
+            result = self.rpc("PVR.SetIsoldeGroupMembership", params)
+            if not isinstance(result, dict) or result.get("present") is not params["present"]:
+                raise ValueError("Kodi did not acknowledge the membership change")
+        confirmed = self.rpc("PVR.GetIsoldeGroupMembership", identity)
+        if (not isinstance(confirmed, dict) or
+                any(type(confirmed.get(key)) is not bool for key in ("present", "canAdd", "canRemove")) or
+                (writing and confirmed["present"] is not params["present"])):
+            raise ValueError("Kodi did not confirm channel membership")
+        return {**identity, **{key: confirmed[key] for key in ("present", "canAdd", "canRemove")}}

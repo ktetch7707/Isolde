@@ -63,11 +63,22 @@ validTokens(const QVariant& value, const QString& surface)
     {
         const bool hierarchyPresentation = it.key() == "seasonPresentation" || it.key() == "episodePresentation";
         const bool hierarchyLayout = it.key() == "seasonLayout" || it.key() == "episodeLayout";
-        const bool hierarchySlot = it.key() == "seasonHeader" || it.key() == "episodeHeader" ||
-                                   it.key() == "seasonMetadata" || it.key() == "episodeMetadata";
-        if (hierarchySlot)
+        const bool kodiSlot = it.key() == "seasonHeader" || it.key() == "episodeHeader" ||
+                              it.key() == "seasonMetadata" || it.key() == "episodeMetadata" ||
+                              it.key() == "detailsArtwork" || it.key() == "detailsPlot" ||
+                              it.key() == "detailsMetadata";
+        if (kodiSlot)
         {
             if (surface != "kodi" || it.value().metaType().id() != QMetaType::Bool)
+                return false;
+            continue;
+        }
+        if (it.key() == "detailsArtFit" || it.key() == "detailsArtRole")
+        {
+            const auto choices = it.key() == "detailsArtFit" ? QStringList{"contain", "cover"}
+                : QStringList{"poster", "fanart", "banner", "landscape", "clearlogo", "thumb"};
+            if (surface != "kodi" || it.value().metaType().id() != QMetaType::QString ||
+                !choices.contains(it.value().toString()))
                 return false;
             continue;
         }

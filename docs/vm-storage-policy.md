@@ -18,6 +18,12 @@ Apply: add `-ApplyStorageRetention`. Both use verified runner self-tests.
 Each produces storage-retention-plan/result.json. The existing 2 GiB test
 minimum and low-space cleanup remain in force.
 
+If the earlier cleanup steps leave the guest below the test minimum, the
+runner may remove regenerable objects declared in the managed Kodi Ninja
+build graph. It first verifies the installed Kodi binary and its manifest,
+preserves active or mounted build paths, and records each object in
+`guest-managed-kodi-object-cleanup.json`.
+
 Evidence: `build/vm-oracle/vm-space-20261113-c/report` records actual cleanup;
 `vm-space-20261113-e/report` records an idempotent zero-removal repeat at
 12.8 GiB free and 129 passing safety checks. Safety coverage includes ten
@@ -28,3 +34,11 @@ before e; it executed no maintenance.
 Test-tree .trackerignore markers use the guest's existing Tracker3 policy,
 without changing global settings. The interrupted native-build indexer lease
 was restored; native configuration now restores it even after failure.
+
+If root-space preflight still falls below 2 GiB after outer report cleanup, it
+also reclaims backed-up visual transport archives and Studio captures. The host supplies a bounded
+receipt for the largest existing workspace copies. The guest validates each
+checksum before unlinking a duplicate and retains the current run, pinned
+candidates, stopped Guide soak runs, raw fixture data, and application
+payloads. Cleanup records each transferred file in
+`guest-visual-transport-cleanup.json`.

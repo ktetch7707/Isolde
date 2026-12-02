@@ -121,6 +121,12 @@ SurfaceAppearanceTests::policiesRejectUnsafeAndUnboundedData()
     QVERIFY(!ComponentSchema::validSurfaceThemes(policy("search", "custom", hierarchy)));
     QVERIFY(!ComponentSchema::validSurfaceThemes(policy("kodi", "custom", {{"seasonPresentation", "popup"}})));
     QVERIFY(!ComponentSchema::validSurfaceThemes(policy("kodi", "custom", {{"episodeLayout", true}})));
+    const QVariantMap details{{"detailsArtwork", true}, {"detailsMetadata", false},
+                              {"detailsPlot", false}, {"detailsArtFit", "cover"}, {"detailsArtRole", "landscape"}};
+    QVERIFY(ComponentSchema::validSurfaceThemes(policy("kodi", "custom", details)));
+    QVERIFY(!ComponentSchema::validSurfaceThemes(policy("search", "custom", details)));
+    QVERIFY(!ComponentSchema::validSurfaceThemes(policy("kodi", "custom", {{"detailsArtFit", "stretch"}})));
+    QVERIFY(!ComponentSchema::validSurfaceThemes(policy("kodi", "custom", {{"detailsArtRole", "../poster"}})));
     QVERIFY(!ComponentSchema::validSurfaceThemes(policy("kodi", "custom", {{"episodeHeader", "false"}})));
     for (const auto& tokens : QList<QVariantMap>{{{"script", "run"}},
                                                  {{"textColor", "#00ffffff"}},

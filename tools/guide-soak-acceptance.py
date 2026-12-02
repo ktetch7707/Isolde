@@ -136,7 +136,10 @@ def main():
             # restore its exact bytes after the journey, including failures.
             if layout.is_symlink() or layout.resolve()!=layout:raise RuntimeError('Unsafe fixture layout')
             original_layout=layout.read_bytes();document=json.loads(original_layout)
-            widgets=[item for item in document['items'] if item.get('id')=='guide-widget']
+            components = document.get('components')
+            if document.get('schemaVersion') != 2 or not isinstance(components, list):
+                raise RuntimeError('Expected a version 2 disposable Guide layout')
+            widgets=[item for item in components if item.get('id')=='guide-widget']
             if len(widgets)!=1:raise RuntimeError('Expected one disposable Guide widget')
             widgets[0]['presentation'].update(guideVariant='preview',guideFilter='local',guideArtSource='program')
             (evidence/'original-home-layout.json').write_bytes(original_layout)

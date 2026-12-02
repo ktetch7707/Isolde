@@ -16,7 +16,7 @@ function Import-GuideInputPlan {
         $plan.phases -isnot [System.Collections.IDictionary]) {
         throw 'Invalid Guide input plan.'
     }
-    if ($plan.phases.Count -eq 0 -or $plan.phases.Count -gt 64) {
+    if ($plan.phases.Count -eq 0 -or $plan.phases.Count -gt 72) {
         throw 'Invalid Guide replay phase count.'
     }
     $allowed = @('Return', 'Escape', 'Left', 'Right', 'Up', 'Down', 'Menu', 'F9', 'Search')

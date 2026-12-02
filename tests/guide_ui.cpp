@@ -1,3 +1,4 @@
+#include <QColor>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -46,6 +47,49 @@ class GuideArtworkProbe final : public QObject
     {
         return {{"source", source}};
     }
+};
+class GuideMembershipProbe final : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariantList channelGroups MEMBER groups CONSTANT)
+    Q_PROPERTY(QVariantMap channelMembership MEMBER membership NOTIFY membershipChanged)
+    Q_PROPERTY(bool busy MEMBER busy CONSTANT)
+    Q_PROPERTY(QString channelMembershipStatus MEMBER status CONSTANT)
+
+  public:
+    const QVariantList groups{QVariantMap{{"id", 1}, {"name", "All channels"}},
+                              QVariantMap{{"id", 2}, {"name", "Local group"}}};
+    QVariantMap membership;
+    bool busy = false;
+    QString status;
+    int reads = 0;
+    int writes = 0;
+    int currentChannel = 0;
+
+    // Provide a synchronous group list so the test drives the production Guide commands.
+    Q_INVOKABLE bool refreshPVRGroups() const { return true; }
+
+    // Represent Kodi's protected aggregate and editable local group as separate identities.
+    Q_INVOKABLE bool readChannelMembership(int group, int channel)
+    {
+        ++reads;
+        currentChannel = channel;
+        membership = {{"present", group == 1}, {"canAdd", group == 2}, {"canRemove", group == 2}};
+        emit membershipChanged();
+        return true;
+    }
+
+    // Record every UI call, even if the production client would subsequently refuse it.
+    Q_INVOKABLE bool setChannelMembership(bool present)
+    {
+        ++writes;
+        membership["present"] = present;
+        emit membershipChanged();
+        return true;
+    }
+
+  signals:
+    void membershipChanged();
 };
 class GuideUiTests final : public QObject
 {
@@ -290,6 +334,19 @@ GuideUiTests::feedRemotePreviewMappingCancelImportAndTemplateIsolation()
     controller.setWindow(now - 1800, now + 5400, 0);
     QTRY_VERIFY(!controller.busy());
     QCOMPARE(controller.errorString(), feedError);
+    // A direct stream can preview without XMLTV, while an explicitly selected empty file is invalid.
+    QVERIFY(controller.previewFeed("direct-feed", {}, {}, "http://127.0.0.1:8888/stream", "Direct station"));
+    QTRY_VERIFY(!controller.busy());
+    QVERIFY2(controller.sourcePreviewReady(), qPrintable(controller.errorString()));
+    QCOMPARE(controller.sourcePreview().size(), 1);
+    QVERIFY(controller.sourcePreview().first().toMap().value("programs").toList().isEmpty());
+    {
+        QFile file(xmlPath);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    }
+    QVERIFY(!controller.previewFeed("direct-feed", {}, xmlPath, "http://127.0.0.1:8888/stream", "Direct station"));
+    QVERIFY(!controller.sourcePreviewReady());
+    QCOMPARE(controller.channels().size(), 1);
     const auto draft = controller.newDefinition();
     QVERIFY(controller.saveRuleTemplate("Saved cartoons", draft));
     QTRY_VERIFY(!controller.busy() && controller.ruleTemplates().size() == 1);
@@ -1926,6 +1983,7 @@ GuideUiTests::pvrPreviewMappingImportAndFailedRefreshPreserveCache()
         configured["sources"] = QVariantList{sources.first(), second};
         InputManager input;
         GuideDispatchProbe dispatch;
+        GuideMembershipProbe groups;
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("inputManager", &input);
         QQmlComponent component(&engine, QUrl::fromLocalFile(GUIDE_VIEW_QML));
@@ -1933,10 +1991,56 @@ GuideUiTests::pvrPreviewMappingImportAndFailedRefreshPreserveCache()
             component.createWithInitialProperties({{"controller", QVariant::fromValue(&controller)},
                                                    {"dispatcher", QVariant::fromValue(&dispatch)},
                                                    {"options", configured},
+                                                   {"groupMedia", QVariant::fromValue(&groups)},
                                                    {"appearance", appearance()},
                                                    {"width", 1280},
                                                    {"height", 720}}));
         QVERIFY2(view, qPrintable(component.errorString()));
+        // The renderer must retain readable authored lettering and recover imported low-contrast styles.
+        const auto stationInk = [&](const QVariantMap& style)
+        {
+            QVariant color;
+            const bool called = QMetaObject::invokeMethod(view.data(), "stationTextColor", Q_RETURN_ARG(QVariant, color),
+                                                           Q_ARG(QVariant, style));
+            return called ? color.value<QColor>() : QColor{};
+        };
+        QCOMPARE(stationInk({{"surfaceColor", "#ffffff"}, {"labelColor", "#eeeeee"}}), QColor(Qt::black));
+        QCOMPARE(stationInk({{"surfaceColor", "#101010"}, {"labelColor", "#171717"}}), QColor(Qt::white));
+        QCOMPARE(stationInk({{"surfaceColor", "#ffffff"}, {"labelColor", "#203050"}}), QColor("#203050"));
+        QVERIFY(QMetaObject::invokeMethod(
+            view.data(), "show", Q_ARG(QVariant, QString("source-origin")), Q_ARG(QVariant, QVariantMap())));
+        QTRY_VERIFY(!controller.busy());
+        command(view.data(), InputManager::NavigateDown);
+        command(view.data(), InputManager::Menu);
+        QCOMPARE(view->property("mode").toString(), QString("context"));
+        for (int i = 0; i < 12; ++i)
+            command(view.data(), InputManager::NavigateDown);
+        command(view.data(), InputManager::Confirm);
+        QCOMPARE(view->property("mode").toString(), QString("kodiGroups"));
+        command(view.data(), InputManager::Confirm);
+        QCOMPARE(view->property("mode").toString(), QString("kodiMembership"));
+        QCOMPARE(groups.reads, 1);
+        QCOMPARE(groups.currentChannel, 7);
+        QVERIFY(!view->property("membershipEditable").toBool());
+        command(view.data(), InputManager::Confirm);
+        QCOMPARE(groups.writes, 0);
+        command(view.data(), InputManager::Back);
+        QCOMPARE(view->property("menuIndex").toInt(), 0);
+        command(view.data(), InputManager::NavigateDown);
+        command(view.data(), InputManager::Confirm);
+        QVERIFY(view->property("membershipEditable").toBool());
+        command(view.data(), InputManager::Confirm);
+        QCOMPARE(groups.writes, 1);
+        QVERIFY(groups.membership.value("present").toBool());
+        command(view.data(), InputManager::Confirm);
+        QCOMPARE(groups.writes, 2);
+        QVERIFY(!groups.membership.value("present").toBool());
+        command(view.data(), InputManager::Back);
+        QCOMPARE(view->property("menuIndex").toInt(), 1);
+        command(view.data(), InputManager::Back);
+        QCOMPARE(view->property("mode").toString(), QString("context"));
+        QCOMPARE(view->property("menuIndex").toInt(), 12);
+        QCOMPARE(reader.channels(), saved);
         QVERIFY(QMetaObject::invokeMethod(
             view.data(), "show", Q_ARG(QVariant, QString("source-origin")), Q_ARG(QVariant, QVariantMap())));
         QTRY_VERIFY(!controller.busy());

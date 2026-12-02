@@ -271,6 +271,13 @@ KodiMedia::failSubtitle(const QString& message, bool forceDisconnect)
 void
 KodiMedia::failPlaylist(const QString& message)
 {
+    if (m_stage == 33 || m_stage == 35 || m_stage == 36)
+    {
+        m_queueOperationInProgress = false;
+        m_playlistRevision.clear();
+        m_playlistStatus = "Playlist operation could not be confirmed. Reload before retrying. " + message;
+        return;
+    }
     if (((m_stage >= 9 && m_stage <= 12) || (m_stage >= 16 && m_stage <= 19) || m_stage == 25 || m_stage == 26) && m_busy)
         m_playlistStatus =
             "Playlist operation could not be confirmed. Refresh the saved-playlist list before retrying. " + message;
@@ -415,18 +422,26 @@ KodiMedia::canNavigate() const
 QString
 KodiMedia::browseTitle() const
 {
+    if (m_mediaKind == "sets")
+        return tr("Kodi movie sets");
+    if (m_mediaKind == "nodes")
+        return tr("Kodi library nodes");
+    if (m_viewKind == "node")
+        return m_showTitle;
+    if (m_viewKind == "set")
+        return m_showTitle;
     if (m_mediaKind == "playlists")
         return browseTitlePlaylists();
     if (m_viewKind == "playlist")
         return browseTitlePlaylistView();
     if (m_mediaKind == "history")
         return browseTitleHistory();
-    if (m_mediaKind == "albums")
-        return browseTitleMusic();
-    if (m_mediaKind == "songs")
+    if (m_mediaKind == "albums" || m_mediaKind == "songs" || m_mediaKind == "artists" || m_mediaKind == "musicgenres")
         return browseTitleMusic();
     if (m_mediaKind == "channels")
         return browseTitleChannels();
+    if (m_mediaKind == "musicvideos")
+        return tr("Music videos");
     if (m_viewKind == "manual")
         return browseTitleManual();
     if (m_mediaKind == "movies")
@@ -486,8 +501,12 @@ QString
 KodiMedia::browseTitleMusic() const
 {
     if (m_mediaKind == "albums")
-        return "Music · Albums";
-    return m_showTitle.isEmpty() ? "Music · Tracks" : m_showTitle;
+        return tr("Music · Albums");
+    if (m_mediaKind == "artists")
+        return tr("Music · Artists");
+    if (m_mediaKind == "musicgenres")
+        return tr("Music · Genres");
+    return m_showTitle.isEmpty() ? tr("Music · Tracks") : m_showTitle;
 }
 
 /** Returns the browse title for channels media kind.
@@ -806,7 +825,8 @@ KodiMedia::openViewCanNavigate() const
 bool
 KodiMedia::openViewValidKind(const QString& kind)
 {
-    return QStringList{"movies", "shows", "episodes", "history", "albums", "channels", "musicvideos", "pictures"}.contains(kind);
+    return QStringList{"movies", "shows", "episodes", "history", "albums", "channels", "musicvideos",
+                       "pictures", "sets", "artists", "musicgenres", "nodes"}.contains(kind);
 }
 
 /** Validates open view view type.
@@ -851,7 +871,7 @@ KodiMedia::openViewValidPlaylist(const QString& kind, const QString& view, const
 bool
 KodiMedia::openViewValidAlbumsChannels(const QString& kind, const QString& view, const QString& value)
 {
-    if (kind != "albums" && kind != "channels")
+    if (!QStringList{"albums", "channels", "artists", "musicgenres", "nodes"}.contains(kind))
         return true;
     return view == "all" && value.isEmpty();
 }
@@ -967,7 +987,8 @@ KodiMedia::openShowResult(const QString& query, int tvShowId, int pageStart)
 void
 KodiMedia::playMedia(const QString& kind, int id, bool resume)
 {
-    if (m_retired || !QStringList{"movie", "episode", "song", "channel"}.contains(kind) || id < 1 || m_playbackActive)
+    if (m_retired || !QStringList{"movie", "episode", "musicvideo", "song", "channel"}.contains(kind) ||
+        id < 1 || m_playbackActive)
         return;
     if (m_busy)
     {
@@ -1000,13 +1021,40 @@ KodiMedia::activate(int index)
         return;
     selectIndex(index);
     const auto item = m_movies[index].toMap();
-    if (m_viewKind == "playlist" && item.value("mediaType").toString() == "episode")
+    if ((m_viewKind == "playlist" || m_viewKind == "node") && item.value("mediaType").toString() == "episode")
     {
         playSelected(true);
     }
     else if (m_mediaKind == "albums")
     {
         activateAlbum(item);
+    }
+    else if (m_mediaKind == "artists" || m_mediaKind == "musicgenres")
+    {
+        const auto kind = item.value("mediaType").toString();
+        const int id = item.value("mediaId").toInt();
+        if (id < 1)
+            return;
+        m_history.append(browseState());
+        restoreBrowse({"songs", kind, QString::number(id), item.value("title").toString(), -1, -1, 0, 0});
+    }
+    else if (m_mediaKind == "sets")
+    {
+        const int setId = item.value("setid").toInt();
+        if (setId < 1)
+            return;
+        m_history.append(browseState());
+        restoreBrowse({"movies", "set", QString::number(setId),
+                       item.value("title", item.value("label")).toString(), -1, -1, 0, 0});
+    }
+    else if (m_mediaKind == "nodes")
+    {
+        const auto kind = item.value("kind").toString();
+        const auto name = item.value("nodeName").toString();
+        if ((kind != "movies" && kind != "shows") || !validLibraryNodeName(name))
+            return;
+        m_history.append(browseState());
+        restoreBrowse({kind, "node", name, item.value("title").toString(), -1, -1, 0, 0});
     }
     else if (m_mediaKind == "shows" || m_mediaKind == "seasons")
     {
@@ -1119,12 +1167,14 @@ KodiMedia::playSelected(bool resume)
     if (m_selectedIndex < 0 || m_selectedIndex >= m_movies.size())
         return;
     const auto item = m_movies[m_selectedIndex].toMap();
-    if (m_viewKind == "playlist" && item.value("mediaType").toString() == "episode")
+    if ((m_viewKind == "playlist" || m_viewKind == "node") && item.value("mediaType").toString() == "episode")
         playLibraryItem("episode", item.value("episodeid").toInt(), resume);
     else if (m_mediaKind == "movies")
         playLibraryItem("movie", item.value("movieid").toInt(), resume);
     else if (m_mediaKind == "episodes")
         playLibraryItem("episode", item.value("episodeid").toInt(), resume);
+    else if (m_mediaKind == "musicvideos")
+        playLibraryItem("musicvideo", item.value("musicvideoid").toInt(), resume);
     else if (m_mediaKind == "songs")
         playLibraryItem("song", item.value("songid").toInt(), false);
     else if (m_mediaKind == "channels")
@@ -1177,6 +1227,8 @@ KodiMedia::previousPage()
 void
 KodiMedia::loadPage(int start)
 {
+    ++m_actionPageGeneration;
+    m_videoPageQuery = {};
     if (m_viewKind == "manual")
     {
         loadManualPage(start);
@@ -1193,17 +1245,26 @@ KodiMedia::loadPage(int start)
         request("Isolde.GetPlaylists");
         return;
     }
-    if (m_viewKind == "playlist")
+    if (m_mediaKind == "nodes")
     {
-        request("Isolde.GetPlaylistItems",
+        request("Isolde.GetLibraryNodes", {{"start", start}, {"end", start + 50}});
+        return;
+    }
+    if (m_viewKind == "playlist" || m_viewKind == "node")
+    {
+        request(m_viewKind == "node" ? "Isolde.GetLibraryNodeItems" : "Isolde.GetPlaylistItems",
                 {{"name", m_viewValue}, {"kind", m_mediaKind}, {"start", start}, {"end", start + 50}});
         return;
     }
     QString method;
     loadPageMethodFields(m_mediaKind, method, fields);
     loadPageHistoryFields(m_mediaKind, fields);
-    const auto sort = m_sortField.isEmpty() ? loadPageSort(m_mediaKind, m_viewKind) : m_sortField;
-    const auto order = m_sortOrder.isEmpty() ? loadPageSortOrder(m_viewKind) : m_sortOrder;
+    const auto options = browseOptions();
+    const bool backendOrder = QStringList{"sets", "albums", "songs", "artists", "musicgenres", "musicvideos"}.contains(m_mediaKind);
+    const auto field = backendOrder ? QString{} : options.value("sort", m_sortField).toString();
+    const auto sort = field.isEmpty() ? loadPageSort(m_mediaKind, m_viewKind) : field;
+    const auto order = field.isEmpty() ? loadPageSortOrder(m_viewKind)
+        : options.value("descending", m_sortOrder == "descending").toBool() ? "descending" : "ascending";
     QJsonObject params{
         {"properties", fields},
         {"sort",
@@ -1211,24 +1272,40 @@ KodiMedia::loadPage(int start)
                      {"order", order},
                      {"ignorearticle", true}}},
         {"limits", QJsonObject{{"start", start}, {"end", start + loadPageLimit(m_mediaKind)}}}};
-    loadPageViewFilter(m_viewKind, m_viewValue, params);
-    if (!m_watchFilter.isEmpty() && (method == "VideoLibrary.GetMovies" || method == "VideoLibrary.GetEpisodes"))
+    if (m_viewKind == "set")
+        params.insert("filter", QJsonObject{{"setid", m_viewValue.toInt()}});
+    else if (m_mediaKind != "songs")
+        loadPageViewFilter(m_viewKind, m_viewValue, params);
+    if (m_viewKind != "set" && options.value("watchedOnly", !m_watchFilter.isEmpty()).toBool() &&
+        (method == "VideoLibrary.GetMovies" || method == "VideoLibrary.GetEpisodes"))
         params.insert("watchedOnly", true);
-    if (!m_facets.isEmpty() && method == "VideoLibrary.GetMovies")
+    const auto facets = options.value("facets", m_facets).toMap();
+    if (m_viewKind != "set" && !facets.isEmpty() && method == "VideoLibrary.GetMovies")
     {
         QJsonObject facetFilters;
-        for (const auto& key : m_facets.keys())
+        for (const auto& key : facets.keys())
         {
-            const auto value = m_facets.value(key);
+            const auto value = facets.value(key);
             facetFilters.insert(key, value.toString());
         }
         params.insert("facetfilters", facetFilters);
     }
     loadPageTvShowId(m_mediaKind, m_showId, params);
     loadPageSeason(m_mediaKind, m_season, params);
-    loadPageAlbumId(m_mediaKind, m_viewValue, params);
+    loadPageMusicFilter(m_mediaKind, m_viewKind, m_viewValue, params);
     loadPageChannels(m_mediaKind, params);
+    if (QStringList{"VideoLibrary.GetMovies", "VideoLibrary.GetEpisodes", "VideoLibrary.GetMusicVideos"}.contains(method))
+        m_videoPageQuery = {{"method", method}, {"query", params}};
     request(method, params);
+}
+
+// Keep a node identity within the bridge's safe profile-local filename vocabulary.
+bool
+KodiMedia::validLibraryNodeName(const QString& name)
+{
+    static const QRegularExpression expression(QStringLiteral("\\A(?:[\\w-][\\w .-]{0,63}/){0,3}[\\w-][\\w .-]{0,119}\\.xml\\z"),
+        QRegularExpression::UseUnicodePropertiesOption);
+    return name.section('/', -1) != "index.xml" && expression.match(name).hasMatch();
 }
 
 /** Loads page method fields.
@@ -1243,6 +1320,12 @@ QString
 KodiMedia::loadPageMethodFields(const QString& mediaKind, QString& method, QJsonArray& fields)
 {
     method = "VideoLibrary.GetMovies";
+    if (mediaKind == "movies")
+    {
+        // Keep facet suggestions in the same bounded Kodi response as the displayed titles.
+        for (const auto& field : {"genre", "studio", "director", "cast"})
+            fields.append(QString::fromLatin1(field));
+    }
     if (mediaKind == "shows")
     {
         method = "VideoLibrary.GetTVShows";
@@ -1270,6 +1353,11 @@ KodiMedia::loadPageMethodFields(const QString& mediaKind, QString& method, QJson
         method = "AudioLibrary.GetSongs";
         fields = {"title", "artist", "album", "albumid", "track", "duration", "art"};
     }
+    else if (mediaKind == "artists" || mediaKind == "musicgenres")
+    {
+        method = mediaKind == "artists" ? "AudioLibrary.GetArtists" : "AudioLibrary.GetGenres";
+        fields = {};
+    }
     else if (mediaKind == "channels")
     {
         method = "PVR.GetChannels";
@@ -1279,6 +1367,11 @@ KodiMedia::loadPageMethodFields(const QString& mediaKind, QString& method, QJson
     {
         method = "VideoLibrary.GetMusicVideos";
         fields = {"title", "year", "plot", "runtime", "playcount", "art", "uniqueid"};
+    }
+    else if (mediaKind == "sets")
+    {
+        method = "VideoLibrary.GetMovieSets";
+        fields = {"title", "plot"};
     }
     else if (mediaKind == "pictures")
     {
@@ -1312,8 +1405,10 @@ KodiMedia::loadPageHistoryFields(const QString& mediaKind, QJsonArray& fields)
 QString
 KodiMedia::loadPageSort(const QString& mediaKind, const QString& viewKind)
 {
-    if (mediaKind == "songs")
+    if (mediaKind == "songs" && viewKind == "album")
         return "track";
+    if (mediaKind == "artists" || mediaKind == "musicgenres")
+        return "label";
     if (viewKind == "continue" || viewKind == "watched")
         return "lastplayed";
     if (viewKind == "recent")
@@ -1401,19 +1496,12 @@ KodiMedia::loadPageSeason(const QString& mediaKind, int season, QJsonObject& par
         params["season"] = season;
 }
 
-/** Loads page album ID parameter.
- * @brief Loads page album ID parameter.
- * @details Adds albumid parameter for songs media kind.
- * @param mediaKind The media kind.
- * @param viewValue The view value (album ID).
- * @param params Output parameters object.
- * @return none
- */
+// Scope a track page to the Kodi identity of the selected album, artist or genre.
 void
-KodiMedia::loadPageAlbumId(const QString& mediaKind, const QString& viewValue, QJsonObject& params)
+KodiMedia::loadPageMusicFilter(const QString& mediaKind, const QString& viewKind, const QString& viewValue, QJsonObject& params)
 {
-    if (mediaKind == "songs")
-        params.insert("filter", QJsonObject{{"albumid", viewValue.toInt()}});
+    if (mediaKind == "songs" && QStringList{"album", "artist", "genre"}.contains(viewKind))
+        params.insert("filter", QJsonObject{{viewKind + "id", viewValue.toInt()}});
 }
 
 /** Loads page channels parameter.
@@ -1588,16 +1676,16 @@ KodiMedia::setView(const QString& kind, const QString& value)
     if (!setViewCanProceed(kind, value))
         return;
     const auto text = value.trimmed();
-    const auto previous = browseState();
     m_pendingMovie = m_pendingShow = 0;
     m_pendingDirectKind.clear();
     m_pendingDirectId = 0;
     ++m_generation;
     m_busy = false;
     releaseSocket();
+    // Save the Shows route before changing its filter so Back restores the same browse context.
+    setViewShowsToEpisodes(kind);
     m_viewKind = kind == "search" && text.isEmpty() ? "all" : kind;
     m_viewValue = setViewViewValue(kind, text);
-    setViewShowsToEpisodes(kind);
     m_selectedIndex = 0;
     refresh();
 }
@@ -1746,6 +1834,82 @@ KodiMedia::facets() const
 {
     return m_facets;
 }
+
+// Scope options by profile and route so changing Movies cannot reorder a season or a saved playlist.
+QString
+KodiMedia::browseOptionsKey() const
+{
+    return browseOptionSortFields().isEmpty() ? QString()
+        : QString("profiles/%1/kodiBrowse/%2/%3").arg(m_profile, m_mediaKind, m_viewKind);
+}
+
+// Expose only the supported sorts for this bounded video query.
+QStringList
+KodiMedia::browseOptionSortFields() const
+{
+    if (!QStringList{"all", "recent", "continue", "watched", "search"}.contains(m_viewKind))
+        return {};
+    if (m_mediaKind == "episodes" && m_showId < 1)
+        return {"", "title", "dateadded", "lastplayed", "episode", "rating", "time", "playcount"};
+    if (m_mediaKind == "movies")
+        return {"", "title", "year", "dateadded", "lastplayed", "rating", "time", "playcount"};
+    if (m_mediaKind == "shows")
+        return {"", "title", "year", "dateadded", "rating"};
+    return {};
+}
+
+// Ignore missing or obsolete preferences and keep the packaged defaults usable.
+QVariantMap
+KodiMedia::browseOptions() const
+{
+    const auto key = browseOptionsKey();
+    if (key.isEmpty())
+        return {};
+    QSettings settings;
+    const auto value = settings.value(key).toMap();
+    if (!value.contains("sort") || !browseOptionSortFields().contains(value.value("sort").toString()) ||
+        !validBrowseFacets(value.value("facets").toMap()))
+        return {};
+    return value;
+}
+
+// Reject unknown or oversized movie facets before writing preferences or querying Kodi.
+bool
+KodiMedia::validBrowseFacets(const QVariantMap& facets) const
+{
+    if (facets.isEmpty())
+        return true;
+    static const QStringList keys{"genre", "actor", "director", "studio", "year"};
+    if (m_mediaKind != "movies" || facets.size() > keys.size())
+        return false;
+    for (auto field = facets.cbegin(); field != facets.cend(); ++field)
+    {
+        const auto text = field.value().toString();
+        if (!keys.contains(field.key()) || field.value().metaType() != QMetaType::fromType<QString>() ||
+            text.isEmpty() || text != text.trimmed() || text.size() > 160 ||
+            (field.key() == "year" && !QRegularExpression("^[0-9]{4}$").match(text).hasMatch()))
+            return false;
+    }
+    return true;
+}
+
+// Save one validated choice before querying Kodi from the beginning with the new options.
+bool
+KodiMedia::applyBrowseOptions(const QString& sort, bool descending, bool watchedOnly, const QVariantMap& facets)
+{
+    if (m_retired || m_busy || m_playbackActive || !browseOptionSortFields().contains(sort) ||
+        (watchedOnly && m_mediaKind == "shows") || !validBrowseFacets(facets))
+        return false;
+    QSettings settings;
+    settings.setValue(browseOptionsKey(),
+                      QVariantMap{{"sort", sort}, {"descending", descending}, {"watchedOnly", watchedOnly},
+                                  {"facets", facets}});
+    settings.sync();
+    if (settings.status() != QSettings::NoError)
+        return false;
+    refresh();
+    return true;
+}
 /** Plays movie by ID.
  * @brief Plays movie by ID.
  * @details Plays movie with given ID if media kind is movies.
@@ -1786,14 +1950,15 @@ KodiMedia::playMovie(int movieId, bool resume)
  * @return none
  */
 void
-KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requireListed)
+KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requireListed, const QJsonObject& orderedRequest)
 {
     if (m_busy || m_playbackActive || (requireListed && !m_connected))
         return;
     bool listed = false;
     for (const auto& item : m_movies)
         listed |= item.toMap().value(kind + "id").toInt() == id;
-    if ((requireListed && !listed) || id < 1)
+    const bool savedQueue = orderedRequest.contains("name");
+    if ((requireListed && !listed) || (id < 1 && !savedQueue))
         return;
     ++m_generation;
     m_playingKind = kind;
@@ -1803,15 +1968,23 @@ KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requir
     m_scheduledPlayback = false;
     m_optionsRequest = 0;
     m_playbackActive = true;
+    m_orderedVideoPage = !orderedRequest.isEmpty();
     m_playbackVisible = false;
     m_busy = true;
     m_stage = 5;
     m_presentationError.clear();
-    m_playbackStatus = "Starting " + kind + "…";
+    m_playbackStatus = savedQueue ? tr("Restoring and starting the Kodi queue…") : "Starting " + kind + "…";
     emit changed();
+    if (m_orderedVideoPage)
+    {
+        request(savedQueue ? "Isolde.RestoreVideoQueue" :
+                orderedRequest.contains("query") ? "Isolde.PlayVideoQuery" : "Isolde.PlayVideoPage", orderedRequest);
+        return;
+    }
     request(kind == "movie"     ? "Isolde.PlayMovie"
             : kind == "song"    ? "Isolde.PlaySong"
             : kind == "channel" ? "Isolde.PlayChannel"
+            : kind == "musicvideo" ? "Isolde.PlayMusicVideo"
                                 : "Isolde.PlayEpisode",
             {{kind + "id", id}, {"resume", (kind == "song" || kind == "channel") ? false : resume}});
 }
@@ -1847,6 +2020,29 @@ KodiMedia::playScheduled(const QString& kind, int id, int offsetSeconds)
     emit changed();
     request("Isolde.PlayScheduled", {{"mediaType", kind}, {"mediaId", id}, {"offsetSeconds", offsetSeconds}});
     return m_playbackActive;
+}
+
+// Include page changes as well as profile, connection and operation invalidations.
+QString
+KodiMedia::actionGeneration() const
+{
+    return m_actionScope + ':' + QString::number(m_generation) + ':' + QString::number(m_actionPageGeneration);
+}
+
+// Resolve the target against the current Kodi rows before a skin action can dispatch.
+bool
+KodiMedia::canDispatchLibraryAction(const QString& kind, int id, const QString& generation) const
+{
+    if (m_retired || !m_connected || m_busy || m_playbackActive || id < 1 ||
+        generation != actionGeneration())
+        return false;
+    for (const auto& entry : m_movies)
+    {
+        const auto row = entry.toMap();
+        if (row.value("mediaType").toString() == kind && row.value("mediaId").toInt() == id)
+            return true;
+    }
+    return false;
 }
 
 /** Marks a movie or episode watched or unwatched via Kodi's library detail write.
@@ -1886,17 +2082,18 @@ KodiMedia::markWatched(const QString& kind, int id, bool watched)
 
 /** Finds the next unwatched media item via an ordered Kodi query.
  * @brief Finds the next unwatched media item.
- * @details Queries Kodi for a confirmed unwatched movie or an episode in the open season.
+ * @details Queries Kodi for an unwatched movie, an episode in the open season, or a season in the open show.
  * Stores the result so it can be activated via activateNextUnwatched().
- * @param kind The playable media kind (movie or episode).
+ * @param kind The media kind (movie, episode or season).
  * @return true when the next unwatched query was dispatched, false when busy or invalid kind.
  */
 bool
 KodiMedia::nextUnwatched(const QString& kind)
 {
     const bool episode = kind == "episode";
-    if (m_retired || m_busy || m_playbackActive || (kind != "movie" && !episode) ||
-        (episode && hierarchyLevel() != "episodes"))
+    const bool season = kind == "season";
+    if (m_retired || m_busy || m_playbackActive || (kind != "movie" && !episode && !season) ||
+        (episode && hierarchyLevel() != "episodes") || (season && hierarchyLevel() != "seasons"))
         return false;
     ++m_generation;
     m_busy = true;
@@ -1906,6 +2103,14 @@ KodiMedia::nextUnwatched(const QString& kind)
     m_nextUnwatchedKind = kind;
     m_nextUnwatchedId = 0;
     m_nextUnwatchedGeneration = m_generation;
+    if (season)
+    {
+        m_previousUnwatchedSeasonNumber = -1;
+        m_nextUnwatchedSeasonNumber = -1;
+        emit changed();
+        requestUnwatchedSeasonPage(0);
+        return true;
+    }
     QJsonObject params{{"properties", QJsonArray{"title", "playcount"}},
                        {"sort", QJsonObject{{"method", episode ? "episode" : "title"}, {"order", "ascending"}}},
                        {"unwatchedOnly", true},
@@ -1920,10 +2125,20 @@ KodiMedia::nextUnwatched(const QString& kind)
     return true;
 }
 
+// Read Kodi's season counts in order without changing the visible page or selection.
+void
+KodiMedia::requestUnwatchedSeasonPage(int start)
+{
+    m_unwatchedSeasonPage = start;
+    request("VideoLibrary.GetSeasons",
+            {{"tvshowid", m_showId}, {"properties", QJsonArray{"season", "episode", "watchedepisodes"}},
+             {"limits", QJsonObject{{"start", start}, {"end", start + 50}}},
+             {"sort", QJsonObject{{"method", "season"}, {"order", "ascending"}}}});
+}
+
 /** Activates the next unwatched item found by the last nextUnwatched() call.
  * @brief Activates next unwatched item.
- * @details Plays the media item returned by the previous nextUnwatched()
- * query. Returns false if no unwatched item was found or navigation is not possible.
+ * @details Plays the confirmed movie or episode, or opens the confirmed season.
  * @return true when activation was dispatched, false otherwise.
  */
 bool
@@ -1933,6 +2148,11 @@ KodiMedia::activateNextUnwatched()
         return false;
     const int id = m_nextUnwatchedId;
     m_nextUnwatchedId = 0;
+    if (m_nextUnwatchedKind == "season")
+    {
+        activateShowSeason({{"season", m_nextUnwatchedSeasonNumber}});
+        return hierarchyLevel() == "episodes";
+    }
     playMedia(m_nextUnwatchedKind, id, true);
     return m_playbackActive;
 }
@@ -1957,73 +2177,27 @@ KodiMedia::nextUnwatchedKind() const
     return m_nextUnwatchedKind;
 }
 
-/** Returns available versions/editions/extras for a media item.
- * @brief Returns media versions/editions/extras.
- * @details Queries Kodi for version/edition/extras information for the
- * given media item. Returns an empty list when no versions are available.
- * @param kind The media kind (movie, episode, show).
- * @param id The Kodi library identity.
- * @return List of version objects with id, name, type, selected flags.
- */
+/** Reports unavailable versions until the bridge can enumerate Kodi asset identities. */
 QVariantList
 KodiMedia::mediaVersions(const QString& kind, int id)
 {
     static const QStringList validKinds{"movie", "episode", "show"};
-    if (m_busy || m_playbackActive || !validKinds.contains(kind) || id < 1)
-        return QVariantList();
-    ++m_generation;
-    m_busy = true;
-    m_stage = 45;
-    m_presentationError.clear();
-    m_playbackStatus = "Loading versions…";
-    emit changed();
-    m_mediaVersionsKind = kind;
-    m_mediaVersionsId = id;
-    const QString method = kind == "movie" ? "VideoLibrary.GetMovieDetails"
-                                         : (kind == "show" ? "VideoLibrary.GetTVShowDetails"
-                                                           : "VideoLibrary.GetEpisodeDetails");
-    QJsonObject params;
-    params[kind + "id"] = id;
-    params["properties"] = QJsonArray{"title", "year", "plot", "runtime", "resume", "playcount", "art",
-                                      "uniqueid", "set", "setid", "cast", "art", "fanart"};
-    request(method, params);
-    return QVariantList();
+    if (!m_busy && !m_playbackActive && validKinds.contains(kind) && id > 0)
+    {
+        m_playbackStatus = tr("Media versions are unavailable through the Kodi bridge.");
+        emit changed();
+    }
+    return {};
 }
 
-/** Selects a specific version/edition for a media item.
- * @brief Selects media version/edition.
- * @details Selects a version/edition/extras variant for playback.
- * @param kind The media kind (movie, episode, show).
- * @param id The Kodi library identity.
- * @param version The version identifier to select.
- * @return true when the selection was dispatched, false otherwise.
- */
+/** Refuses selection without a Kodi asset identity so browsing cannot change library metadata. */
 bool
 KodiMedia::selectMediaVersion(const QString& kind, int id, const QString& version)
 {
-    static const QStringList validKinds{"movie", "episode", "show"};
-    if (m_busy || m_playbackActive || !validKinds.contains(kind) || id < 1 || version.isEmpty())
-        return false;
-    ++m_generation;
-    m_busy = true;
-    m_stage = 46;
-    m_presentationError.clear();
-    m_playbackStatus = "Selecting version…";
-    emit changed();
-    m_mediaVersionsKind = kind;
-    m_mediaVersionsId = id;
-    const QString method = kind == "movie" ? "VideoLibrary.SetMovieDetails"
-                                         : (kind == "show" ? "VideoLibrary.SetTVShowDetails"
-                                                           : "VideoLibrary.SetEpisodeDetails");
-    QJsonObject params;
-    params[kind + "id"] = id;
-    QJsonObject details;
-    details["set"] = version;
-    params["details"] = details;
-    request(method, params);
-    return true;
+    if (!version.isEmpty())
+        mediaVersions(kind, id);
+    return false;
 }
-
 /** Edits a single metadata field on a Kodi library item.
  * @brief Edits a metadata field via Kodi's VideoLibrary API.
  * @details Submits an allowlisted typed patch against the selected media
@@ -2039,26 +2213,31 @@ KodiMedia::selectMediaVersion(const QString& kind, int id, const QString& versio
 bool
 KodiMedia::editMetadata(const QString& kind, int id, const QString& field, const QString& value)
 {
-    static const QStringList validKinds{"movie", "episode", "show"};
+    const QString mediaType = kind == "show" ? QStringLiteral("tvshow") : kind;
+    static const QStringList validKinds{"movie", "episode", "tvshow"};
     static const QStringList validFields{"title", "plot", "genre", "year", "rating"};
-    if (m_busy || m_playbackActive || id < 1 || !validKinds.contains(kind) ||
-        !validFields.contains(field) || value.isEmpty() || value.size() > 1024)
+    // Kodi only accepts year for movies and genre for movies and shows.
+    const bool unsupportedField = (field == "year" && mediaType != "movie") ||
+                                  (field == "genre" && mediaType == "episode");
+    if (m_retired || !ProfileManager::allows("edit") || m_busy || m_playbackActive || id < 1 ||
+        !validKinds.contains(mediaType) ||
+        !validFields.contains(field) || unsupportedField || value.isEmpty() || value.size() > 1024)
         return false;
     ++m_generation;
     m_busy = true;
     m_stage = 28;
-    m_pendingEditKind = kind;
+    m_pendingEditKind = mediaType;
     m_pendingEditId = id;
     m_pendingEditField = field;
     m_pendingEditValue = value;
     m_presentationError.clear();
     m_playbackStatus = "Editing " + field + "…";
     emit changed();
-    const QString method = kind == "show" ? "VideoLibrary.SetTVShowDetails"
-                                          : (kind == "movie" ? "VideoLibrary.SetMovieDetails"
+    const QString method = mediaType == "tvshow" ? "VideoLibrary.SetTVShowDetails"
+                                          : (mediaType == "movie" ? "VideoLibrary.SetMovieDetails"
                                                               : "VideoLibrary.SetEpisodeDetails");
     QJsonObject params;
-    params[kind + "id"] = id;
+    params[mediaType + "id"] = id;
     QJsonObject details;
     details[field] = value;
     params["details"] = details;
@@ -2078,23 +2257,29 @@ KodiMedia::editMetadata(const QString& kind, int id, const QString& field, const
 bool
 KodiMedia::refreshMetadata(const QString& kind, int id)
 {
-    static const QStringList validKinds{"movie", "episode", "show"};
-    if (m_busy || m_playbackActive || id < 1 || !validKinds.contains(kind))
+    const QString mediaType = kind == "show" ? QStringLiteral("tvshow") : kind;
+    static const QStringList validKinds{"movie", "episode", "tvshow"};
+    if (m_retired || m_busy || m_playbackActive || id < 1 || !validKinds.contains(mediaType))
         return false;
     ++m_generation;
     m_busy = true;
     m_stage = 29;
-    m_pendingEditKind = kind;
+    m_pendingEditKind = mediaType;
     m_pendingEditId = id;
     m_presentationError.clear();
     m_playbackStatus = "Refreshing metadata…";
     emit changed();
-    const QString method = kind == "show" ? "VideoLibrary.GetTVShowDetails"
-                                          : (kind == "movie" ? "VideoLibrary.GetMovieDetails"
+    const QString method = mediaType == "tvshow" ? "VideoLibrary.GetTVShowDetails"
+                                          : (mediaType == "movie" ? "VideoLibrary.GetMovieDetails"
                                                               : "VideoLibrary.GetEpisodeDetails");
     QJsonObject params;
-    params[kind + "id"] = id;
-    QJsonArray fields{"title", "plot", "genre", "year", "rating", "art", "uniqueid"};
+    params[mediaType + "id"] = id;
+    QJsonArray fields{"title", "plot", "rating", "art", "uniqueid"};
+    if (mediaType != "episode")
+    {
+        fields.append("genre");
+        fields.append("year");
+    }
     params["properties"] = fields;
     request(method, params);
     return true;
@@ -2138,23 +2323,12 @@ KodiMedia::setVisualizationName(const QString& name)
     m_visualizationName = name;
 }
 
-Q_INVOKABLE KodiMedia::setPlayingKind(const QString& kind)
+// Keep the fixture's active media kind separate from the visible browse route.
+void
+KodiMedia::setPlayingKind(const QString& kind)
 {
     m_playingKind = kind;
 }
-
-void
-KodiMedia::setPlaybackActive(bool active)
-{
-    m_playbackActive = active;
-}
-
-void
-KodiMedia::setChapters(const QVariantList& chapters)
-{
-    m_chapters = chapters;
-}
-
 
 void
 KodiMedia::setQueueMembers(const QVariantList& members)
@@ -2279,7 +2453,7 @@ KodiMedia::playbackControl(const QString& action)
             }
         }
     }
-    if (!m_playbackActive || !QStringList{"pause", "stop", "home", "forward", "backward"}.contains(action))
+    if (!m_playbackActive || !QStringList{"pause", "stop", "home", "forward", "backward", "queue-next", "queue-previous"}.contains(action))
         return;
     if (m_busy)
     {
@@ -2316,7 +2490,7 @@ KodiMedia::seekPlayback(int position)
 bool
 KodiMedia::adjacentScope() const
 {
-    if (!m_playbackActive || m_scheduledPlayback || !m_connected ||
+    if (!m_playbackActive || m_scheduledPlayback || m_orderedVideoPage || !m_connected ||
         QStringList{"manual", "history"}.contains(m_viewKind) ||
         !QStringList{"movie", "episode", "song"}.contains(m_playingKind) || m_selectedIndex < 0 ||
         m_selectedIndex >= m_movies.size())
@@ -2332,6 +2506,8 @@ KodiMedia::adjacentScope() const
 bool
 KodiMedia::playbackCanPrevious() const
 {
+    if (m_orderedVideoPage)
+        return m_playbackActive && m_playbackTimeline.value("queuePrevious").toBool();
     return adjacentScope() && m_pageStart + m_selectedIndex > 0;
 }
 /** Checks if playback can go next.
@@ -2354,6 +2530,8 @@ KodiMedia::playbackCanPrevious() const
 bool
 KodiMedia::playbackCanNext() const
 {
+    if (m_orderedVideoPage)
+        return m_playbackActive && m_playbackTimeline.value("queueNext").toBool();
     return adjacentScope() && m_pageStart + m_selectedIndex + 1 < m_totalMovies;
 }
 bool
@@ -2362,11 +2540,17 @@ KodiMedia::canPlayAdjacent(int direction) const
     return !m_busy && (direction == -1 || direction == 1) &&
            (direction < 0 ? playbackCanPrevious() : playbackCanNext());
 }
+// Keep native queue transitions in Kodi. Library-list transitions use the existing preview and open path.
 bool
 KodiMedia::playAdjacent(int direction)
 {
     if (!canPlayAdjacent(direction))
         return false;
+    if (m_orderedVideoPage)
+    {
+        playbackControl(direction < 0 ? "queue-previous" : "queue-next");
+        return true;
+    }
     const int target = m_pageStart + m_selectedIndex + direction;
     playbackControl("stop");
     m_adjacentGlobal = target;
@@ -2456,18 +2640,20 @@ KodiMedia::refreshPlaybackOptions()
         return;
     m_busy = true;
     m_stage = 20;
-    m_playbackOptionsStatus = "Reading this video's audio, subtitle and viewing options…";
+    m_playbackOptionsStatus = tr("Reading playback options from Kodi…");
     emit changed();
     request("Isolde.GetPlaybackOptions");
 }
+// Send only options the current playback can expose. Kodi revalidates ownership before applying them.
 void
 KodiMedia::setPlaybackOption(const QString& kind, const QVariant& value)
 {
     if (!m_playbackActive || m_busy)
         return;
     const bool sound = m_playingKind == "song";
-    const auto allowed = sound ? QStringList{"shuffle", "repeat"} : QStringList{"audio", "subtitle", "view"};
-    if (!allowed.contains(kind))
+    const auto queueField = kind == "shuffle" ? QStringLiteral("shuffled") : kind;
+    const bool queueOption = (kind == "shuffle" || kind == "repeat") && (sound || m_playbackOptions.contains(queueField));
+    if (!queueOption && (sound || !QStringList{"audio", "subtitle", "view"}.contains(kind)))
         return;
     m_busy = true;
     m_stage = 21;
@@ -2532,25 +2718,18 @@ KodiMedia::playbackSpeed() const
     return m_playbackSpeed;
 }
 
-/** Sets the subtitle delay in milliseconds for the current video playback.
- * @brief Sets subtitle delay via Player.SetSubtitleDelay.
- * @details Adjusts subtitle delay relative to video (-2000..2000 ms). Negative
- * means subtitles appear earlier, positive means later. Rejects when no video
- * is playing.
- * @param delayMs Subtitle delay in milliseconds.
- */
+/** Ask Kodi for one native subtitle delay step while Isolde owns video playback. */
 void
-KodiMedia::setSubtitleDelay(int delayMs)
+KodiMedia::stepSubtitleDelay(int direction)
 {
-    if (!m_playbackActive || m_busy || delayMs < -2000 || delayMs > 2000)
+    if (!m_playbackActive || m_playingKind == "song" || m_busy || (direction != -1 && direction != 1))
         return;
     m_busy = true;
     m_stage = 39;
     m_playbackOptionsStatus = "Applying subtitle delay in Kodi…";
     emit changed();
-    request("Isolde.SetPlaybackOption", {{"kind", "subtitleoffset"}, {"value", delayMs}});
+    request("Isolde.SetPlaybackOption", {{"kind", "subtitleoffset"}, {"value", direction}});
 }
-
 /** Returns the current subtitle delay in milliseconds.
  * @brief Returns subtitle delay.
  * @return Subtitle delay in milliseconds, or 0 if not set.
@@ -2561,77 +2740,46 @@ KodiMedia::subtitleDelay() const
     return m_subtitleDelay;
 }
 
-/** Sets crossfade for music playback.
- * @brief Sets music crossfade.
- * @details Enables or disables crossfade between music tracks via Kodi settings.
- * @param enabled Whether crossfade is enabled.
- */
+/** Expose only the verified settings returned by the profile's Kodi. */
+QVariantMap
+KodiMedia::musicOptions() const
+{
+    return m_musicOptions;
+}
+
+/** Load settings for the owned song before enabling edits in the overlay. */
 void
-KodiMedia::setCrossfade(bool enabled)
+KodiMedia::refreshMusicOptions()
 {
-    m_crossfadeEnabled = enabled;
-    emit changed();
-    request("Isolde.SetMusicOption", {{"kind", "crossfade"}, {"value", enabled}});
-}
-
-/** Returns whether crossfade is enabled for music.
- * @brief Returns crossfade state.
- * @return true when crossfade is enabled.
- */
-bool
-KodiMedia::crossfadeEnabled() const
-{
-    return m_crossfadeEnabled;
-}
-
-/** Sets gapless playback for music.
- * @brief Sets gapless playback.
- * @details Enables or disables gapless playback between music tracks via Kodi settings.
- * @param enabled Whether gapless playback is enabled.
- */
-void
-KodiMedia::setGapless(bool enabled)
-{
-    m_gaplessEnabled = enabled;
-    emit changed();
-    request("Isolde.SetMusicOption", {{"kind", "gapless"}, {"value", enabled}});
-}
-
-/** Returns whether gapless playback is enabled for music.
- * @brief Returns gapless state.
- * @return true when gapless playback is enabled.
- */
-bool
-KodiMedia::gaplessEnabled() const
-{
-    return m_gaplessEnabled;
-}
-
-/** Sets replaygain mode for music playback.
- * @brief Sets replaygain mode.
- * @details Sets the replaygain mode via Kodi settings: off, track, album, or auto.
- * @param mode The replaygain mode string.
- */
-void
-KodiMedia::setReplayGain(const QString& mode)
-{
-    if (!QStringList{"off", "track", "album", "auto"}.contains(mode))
+    if (m_busy || !m_playbackActive || m_playingKind != "song")
         return;
-    m_replayGainMode = mode;
+    m_musicOptions.clear();
+    m_busy = true;
+    m_stage = 49;
+    m_playbackOptionsStatus = tr("Loading music settings…");
     emit changed();
-    request("Isolde.SetMusicOption", {{"kind", "replaygain"}, {"value", mode}});
+    request("Isolde.GetMusicOptions", {});
 }
 
-/** Returns the current replaygain mode for music.
- * @brief Returns replaygain mode.
- * @return Replaygain mode string: off, track, album, or auto.
- */
-QString
-KodiMedia::replayGainMode() const
+/** Submit a validated edit and wait for a confirmed Kodi snapshot. */
+void
+KodiMedia::setMusicOption(const QString& kind, int value)
 {
-    return m_replayGainMode;
+    if (m_busy || !m_playbackActive || m_playingKind != "song" || !m_musicOptions.contains(kind) ||
+        value < 0 || (kind == "crossfade" && value > 15) || (kind == "replaygain" && value > 2))
+        return;
+    if (!ProfileManager::allows("edit"))
+    {
+        m_playbackOptionsStatus = tr("Music settings are restricted in this profile.");
+        emit changed();
+        return;
+    }
+    m_busy = true;
+    m_stage = 50;
+    m_playbackOptionsStatus = tr("Saving music settings in Kodi…");
+    emit changed();
+    request("Isolde.SetMusicOption", {{"kind", kind}, {"value", value}});
 }
-
 /** Returns the list of PVR groups/favorites.
  * @brief Returns PVR groups list.
  * @details Lists TV channel groups from Kodi's PVR backend via PVR.GetChannelGroups.
@@ -2656,56 +2804,60 @@ KodiMedia::pvrGroupMembers(int id)
     return id == m_pvrGroupId ? m_pvrGroupMembers : QVariantList{};
 }
 
-/** Adds an item to a PVR group/favorite.
- * @brief Adds item to PVR group.
- * @details Adds a media item to a PVR group via PVR.AddToGroup.
- * @param groupId The PVR group ID.
- * @param memberId The media item ID to add.
- * @param type The media type (movie, tvshow, episode, song, musicvideo, pvr).
- * @return true when the add request was dispatched, false otherwise.
- */
+/** Surface the Kodi capability gap without issuing a group write. */
 bool
 KodiMedia::addToPVRGroup(int groupId, int memberId, const QString& type)
 {
-    static const QStringList validTypes{"movie", "tvshow", "episode", "song", "musicvideo", "pvr"};
-    if (m_busy || groupId < 1 || memberId < 1 || !validTypes.contains(type))
-        return false;
-    ++m_generation;
-    m_busy = true;
-    m_stage = 51;
-    m_presentationError.clear();
-    m_pvrGroupId = groupId;
-    m_playbackStatus = "Adding to group…";
-    emit changed();
-    request("Isolde.AddToGroup", {{"id", groupId}, {"type", type}, {"memberid", memberId}});
-    return true;
+    if (!m_busy && groupId > 0 && memberId > 0 && type == "channel")
+    {
+        m_playbackStatus = tr("Kodi channel group editing is unavailable.");
+        emit changed();
+    }
+    return false;
 }
 
-/** Removes an item from a PVR group/favorite.
- * @brief Removes item from PVR group.
- * @details Removes a media item from a PVR group via PVR.RemoveFromGroup.
- * @param groupId The PVR group ID.
- * @param memberId The media item ID to remove.
- * @param type The media type (movie, tvshow, episode, song, musicvideo, pvr).
- * @return true when the remove request was dispatched, false otherwise.
- */
+/** Use the same unavailable state for removal until Kodi exposes a managed write. */
 bool
 KodiMedia::removeFromPVRGroup(int groupId, int memberId, const QString& type)
 {
-    static const QStringList validTypes{"movie", "tvshow", "episode", "song", "musicvideo", "pvr"};
-    if (m_busy || groupId < 1 || memberId < 1 || !validTypes.contains(type))
+    return addToPVRGroup(groupId, memberId, type);
+}
+
+/** Load exact membership for the selected Kodi group and channel. */
+bool
+KodiMedia::readChannelMembership(int groupId, int channelId)
+{
+    if (m_busy || m_playbackActive || groupId < 1 || channelId < 1)
         return false;
-    ++m_generation;
+    m_membershipGroupId = groupId;
+    m_membershipChannelId = channelId;
+    m_channelMembership.clear();
+    m_channelMembershipStatus = tr("Reading channel membership…");
     m_busy = true;
-    m_stage = 52;
-    m_presentationError.clear();
-    m_pvrGroupId = groupId;
-    m_playbackStatus = "Removing from group…";
+    m_stage = 51;
     emit changed();
-    request("Isolde.RemoveFromGroup", {{"id", groupId}, {"type", type}, {"memberid", memberId}});
+    request("Isolde.GetChannelMembership", {{"groupid", groupId}, {"channelid", channelId}});
     return true;
 }
 
+/** Protect profile policy and compare against the membership the viewer reviewed. */
+bool
+KodiMedia::setChannelMembership(bool present)
+{
+    if (m_busy || m_playbackActive || !ProfileManager::allows("edit") ||
+        !m_channelMembership.value(present ? "canAdd" : "canRemove").toBool() ||
+        m_channelMembership.value("present").toBool() == present)
+        return false;
+    m_busy = true;
+    m_stage = 52;
+    m_membershipRequested = present;
+    m_channelMembershipStatus = tr("Saving channel membership in Kodi…");
+    emit changed();
+    request("Isolde.SetChannelMembership",
+            {{"groupid", m_membershipGroupId}, {"channelid", m_membershipChannelId},
+             {"expected", m_channelMembership.value("present").toBool()}, {"present", present}});
+    return true;
+}
 /** Refreshes the PVR groups list from Kodi.
  * @brief Refreshes PVR groups.
  * @details Fetches TV channel groups via Kodi's PVR.GetChannelGroups.
@@ -2747,39 +2899,40 @@ KodiMedia::refreshPVRGroupMembers(int id)
     return true;
 }
 
-/** Returns the list of playback chapters.
- * @brief Returns playback chapters.
- * @details Lists chapters from Kodi's player via Player.GetProperties.
- * Returns an empty list when no video is playing or no chapters exist.
- * @return List of chapter objects with index, time, name, selected flags.
- */
+/** Expose the confirmed inventory so QML can render chapter choices. */
 QVariantList
 KodiMedia::chapters() const
 {
     return m_chapters;
 }
 
-/** Seeks to a playback chapter by index.
- * @brief Seeks to chapter.
- * @details Seeks to the chapter's time position via Player.Seek.
- * Rejects when no video is playing or the index is invalid.
- * @param index The chapter index to seek to.
- * @return true when the chapter seek was dispatched, false otherwise.
- */
+/** Request the current inventory each time the chapter menu opens. */
+void
+KodiMedia::refreshChapters()
+{
+    if (m_busy || !m_playbackActive || m_playingKind == "song")
+        return;
+    m_busy = true;
+    m_stage = 47;
+    m_chapters.clear();
+    m_chaptersStatus = tr("Loading chapters…");
+    emit changed();
+    request("Isolde.GetChapters", {});
+}
+
+/** Select a chapter from the confirmed inventory for current playback. */
 bool
 KodiMedia::seekChapter(int index)
 {
-    if (m_busy || m_playbackActive == false || index < 0 || m_chapters.isEmpty() || index >= m_chapters.size())
+    if (m_busy || !m_playbackActive || index < 0 || index >= m_chapters.size())
         return false;
-    ++m_generation;
     m_busy = true;
-    m_stage = 47;
-    m_chaptersStatus = "Seeking to chapter…";
+    m_stage = 48;
+    m_chaptersStatus = tr("Seeking to chapter…");
     emit changed();
     request("Isolde.SeekChapter", {{"index", index}});
     return true;
 }
-
 /** Returns the list of PVR recordings.
  * @brief Returns PVR recordings.
  * @details Lists recordings from Kodi's PVR backend via PVR.GetRecordings.
@@ -2792,25 +2945,27 @@ KodiMedia::recordings() const
     return m_recordings;
 }
 
-/** Deletes a PVR recording by ID.
- * @brief Deletes a recording.
- * @details Removes a recording via PVR.DeleteRecorded. Rejects when no
- * recordings exist or the ID is invalid.
- * @param id The recording ID to delete.
- * @return true when the deletion request was dispatched, false otherwise.
- */
+// Refresh recordings through the current profile's bounded Kodi bridge.
 bool
-KodiMedia::deleteRecording(int id)
+KodiMedia::refreshRecordings()
 {
-    if (m_busy || id < 1)
+    if (m_retired || m_busy)
         return false;
     ++m_generation;
     m_busy = true;
     m_stage = 40;
-    m_recordingsStatus = "Deleting recording…";
+    m_recordingsStatus = tr("Refreshing recordings…");
     emit changed();
-    request("Isolde.DeleteRecording", {{"id", id}});
+    request("Isolde.GetRecordings");
     return true;
+}
+
+// The supported Kodi 21 API exposes recordings for reading and playback.
+bool
+KodiMedia::deleteRecording(int id)
+{
+    Q_UNUSED(id);
+    return false;
 }
 
 /** Returns the list of PVR timers.
@@ -2825,19 +2980,11 @@ KodiMedia::timers() const
     return m_timers;
 }
 
-/** Adds a PVR timer.
- * @brief Adds a recording timer.
- * @details Creates a timer via PVR.AddTimer.
- * @param title The timer title.
- * @param channel The channel ID to record.
- * @param startTime The start time string.
- * @param endTime The end time string.
- * @return true when the timer creation request was dispatched, false otherwise.
- */
+// Send the selected Kodi broadcast and explicit timer choices so Kodi owns scheduling.
 bool
-KodiMedia::addTimer(const QString& title, int channel, const QString& startTime, const QString& endTime)
+KodiMedia::addTimer(int broadcastId, bool seriesRule, bool reminder)
 {
-    if (m_busy || title.trimmed().isEmpty() || channel < 1 || startTime.trimmed().isEmpty() || endTime.trimmed().isEmpty())
+    if (m_retired || m_busy || !ProfileManager::allows("edit") || broadcastId < 1)
         return false;
     ++m_generation;
     m_busy = true;
@@ -2845,7 +2992,7 @@ KodiMedia::addTimer(const QString& title, int channel, const QString& startTime,
     m_timersStatus = "Adding timer…";
     emit changed();
     request("Isolde.AddTimer",
-            {{"title", title.trimmed()}, {"channel", channel}, {"startTime", startTime.trimmed()}, {"endTime", endTime.trimmed()}});
+            {{"broadcastid", broadcastId}, {"timerrule", seriesRule}, {"reminder", reminder}});
     return true;
 }
 
@@ -2912,7 +3059,11 @@ KodiMedia::request(const QString& method, const QJsonObject& params)
         return;
     }
     releaseSocket();
-    m_timeout.setInterval(m_stage >= 22 && m_stage <= 24 ? 25000 : 3000);
+    // Kodi can accept a network stream before its first demuxer call returns.
+    const bool openingGuideStream = method == "Isolde.PlayGuideStream" ||
+        (method == "Isolde.PlaybackStatus" && m_playingKind == "stream" && !m_playbackVisible);
+    m_timeout.setInterval(method == "Isolde.PlayVideoQuery" || method == "Isolde.RestoreVideoQueue" ? 30000 :
+                          (openingGuideStream || (m_stage >= 22 && m_stage <= 24) ? 25000 : 3000));
     m_received.clear();
     m_request = QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"id", ++m_id}, {"method", method}, {"params", params}})
                     .toJson(QJsonDocument::Compact) +
@@ -2929,25 +3080,4 @@ KodiMedia::request(const QString& method, const QJsonObject& params)
 #else
     fail("The local Kodi bridge currently requires Linux.");
 #endif
-}
-
-void
-KodiMedia::loadBackdrop(const QString& kind, int id)
-{
-    loadArtwork(kind, id, true);
-}
-
-void
-KodiMedia::loadArtwork(const QString& kind, int id, bool backdrop)
-{
-    if (m_busy || m_playbackActive || id < 1)
-        return;
-    ++m_generation;
-    m_busy = true;
-    m_stage = 48;
-    m_mediaKind = kind;
-    QJsonObject params{{"kind", kind}, {"id", id}};
-    if (backdrop)
-        params.insert("role", "backdrop");
-    m_active = true;
 }

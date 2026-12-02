@@ -28,6 +28,15 @@ PageData::PageData(const QString& profile, KodiMedia* player, QObject* parent, c
                 wasConnected = connected;
             });
     connect(player,
+            &KodiMedia::watchStateUpdated,
+            this,
+            [this]
+            {
+                if (m_valid)
+                    for (auto& entry : m_clients)
+                        entry.client->refresh();
+            });
+    connect(player,
             &KodiMedia::playbackReturned,
             this,
             [this](bool)
@@ -123,7 +132,8 @@ PageData::artwork(const QString& kind, int id)
 {
     if (!m_valid)
         return nullptr;
-    if (!QStringList{"movie", "episode", "tvshow", "season", "album", "song", "channel"}.contains(kind) || id < 1)
+    if (!QStringList{"movie", "episode", "tvshow", "season", "musicvideo", "album", "song", "channel"}.contains(kind) ||
+        id < 1)
         return nullptr;
     const auto key = kind + ":" + QString::number(id);
     if (!m_artwork.contains(key))

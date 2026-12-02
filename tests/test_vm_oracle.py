@@ -26,6 +26,33 @@ spec.loader.exec_module(oracle)
 
 
 class OracleTests(unittest.TestCase):
+    def test_managed_kodi_disables_only_optional_addon_startup_prompts(self):
+        """Keep the native compatibility recovery while making startup prompts opt out for Isolde."""
+        builder_path = Path(__file__).resolve().parents[1] / 'tools/build-managed-kodi.py'
+        builder_spec = importlib.util.spec_from_file_location('managed_kodi_builder', builder_path)
+        builder = importlib.util.module_from_spec(builder_spec)
+        builder_spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            application = root / 'xbmc/application/Application.cpp'
+            application.parent.mkdir(parents=True)
+            original = ('    bool isConfigureAddonsAtStartupEnabled =\n'
+                        '        m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled();\n'
+                        '    RecoverCompatibleAddons();\n')
+            application.write_text(original)
+            builder.overlay_addon_startup(root)
+            patched = application.read_text()
+            self.assertIn('managedAddonStartup[0] == \'1\' &&', patched)
+            self.assertIn('!isManagedAddonStartup && m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled()', patched)
+            self.assertIn('RecoverCompatibleAddons();', patched)
+            builder.overlay_addon_startup(root)
+            self.assertEqual(application.read_text(), patched)
+            unsupported = original.replace('IsConfigureAddonsAtStartupEnabled()', 'ChangedPlatformOption()')
+            application.write_text(unsupported)
+            with self.assertRaisesRegex(RuntimeError, 'startup layout changed'):
+                builder.overlay_addon_startup(root)
+            self.assertEqual(application.read_text(), unsupported)
+
     @unittest.skipUnless(os.name=='posix','Guest cache ownership uses POSIX uid/mode')
     def test_managed_kodi_cleanup_keeps_objects_and_requires_installed_hash(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -72,6 +99,16 @@ class OracleTests(unittest.TestCase):
         command=oracle.history_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),local_search=True)
         self.assertEqual(command[-2:],['--local-search','--inspect'])
         with self.assertRaises(ValueError):oracle.history_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),local_search=True,pages=True)
+
+    def test_guide_lifecycle_helper_keeps_the_frozen_source_and_journey(self):
+        """Allow a verified lifecycle helper without changing the frozen app or replay scope."""
+        command = oracle.history_helper_command(Path('/frozen'), Path('/helper'), Path('/app'),
+                                                focused_journey='guide-lifecycle')
+        self.assertEqual(command[-2:], ['--guide-lifecycle', '--inspect'])
+        self.assertEqual(command[-4], str(Path('/frozen/tools/tv-library-acceptance.py')))
+        with self.assertRaises(ValueError):
+            oracle.history_helper_command(Path('/frozen'), Path('/helper'), Path('/app'),
+                                          focused_journey='guide-lifecycle', playlists=True)
 
     def test_store_offline_receipt_requires_three_real_cold_socket_probes(self):
         result={key:True for key in ('passed','freshProfile','profileIsolation','coldReopen','cancelNoWrite','writeFailureRollback','retryVerified','webLifecycle','repositoryFailureRecovered','manifestsRemoved')}
@@ -1030,6 +1067,22 @@ class OracleTests(unittest.TestCase):
         self.assertIn('--themes-only',command)
         self.assertEqual(oracle.CASES['themes'][0],'home-components-acceptance.py')
 
+    def test_focused_theme_hierarchy_requires_each_nested_back_and_fallback(self):
+        """Keep the focused replay as strict as the hierarchy and fallback portions of Themes."""
+        palettes = ['dark', 'pastel', 'custom']
+        pages = ('shows', 'seasons', 'episodes', 'episodedetails', 'seasonreturn', 'showreturn')
+        receipt = dict(passed=True, journey='theme-hierarchy', freshProfile=True, normalProfileUsed=False,
+                       layoutBytesUnchanged=True, scopedTelevisionHierarchy=True, templateFallbackNoWrite=True,
+                       palettes=palettes, phases=[tag + page for tag in palettes for page in pages]
+                       + ['fallbackmissing', 'fallbackinvalid', 'fallbackobsolete'],
+                       nativeKodiBefore={'sources.xml': 'fixture'}, nativeKodiAfter={'sources.xml': 'fixture'})
+        self.assertTrue(oracle.visual_result_passed('theme-hierarchy', receipt))
+        for missing in ('pastelseasonreturn', 'fallbackobsolete'):
+            incomplete = dict(receipt, phases=[phase for phase in receipt['phases'] if phase != missing])
+            self.assertFalse(oracle.visual_result_passed('theme-hierarchy', incomplete))
+        command = oracle.studio_helper_command(Path('/frozen'), Path('/helper'), Path('/installed'), theme_hierarchy=True)
+        self.assertIn('--themes-hierarchy-only', command)
+
     def test_original_full_payload_can_verify_exact_retained_release_after_cache_prune(self):
         home=self.root/'home';home.mkdir();base=self.root/'base';base.mkdir()
         releases=home/'.local/share/isolde-appliance/releases'
@@ -1101,10 +1154,10 @@ class OracleTests(unittest.TestCase):
             self.assertEqual(x11.XDestroyImage.call_count,2)
 
     def test_theme_fault_receipt_requires_loading_error_recovery_and_native_preservation(self):
-        phases=[tag+phase for tag in ('dark','pastel','custom') for phase in ('gallery','loading','error','retry','return')]
-        receipt=dict(passed=True,journey='themefaults',freshProfile=True,normalProfileUsed=False,palettes=['dark','pastel','custom'],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore={'sources.xml':'kept'},nativeKodiAfter={'sources.xml':'kept'},controlledFaults=3,loadingFrames={tag+'loading-frame.png':'a'*64 for tag in ('dark','pastel','custom')})
+        phases=[tag+phase for tag in ('dark','pastel','custom') for phase in ('gallery','loading','error','retry','longlabel','selectionreturn','return')]
+        receipt=dict(passed=True,journey='themefaults',freshProfile=True,normalProfileUsed=False,palettes=['dark','pastel','custom'],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore={'sources.xml':'kept'},nativeKodiAfter={'sources.xml':'kept'},controlledFaults=3,busyRefreshDenied=True,longLabelAndSelectionCaptured=True,loadingFrames={tag+'loading-frame.png':'a'*64 for tag in ('dark','pastel','custom')})
         self.assertTrue(oracle.visual_result_passed('themefaults',receipt))
-        for field,value in (('controlledFaults',2),('phases',phases[:-1]),('nativeKodiAfter',{'sources.xml':'changed'})):
+        for field,value in (('controlledFaults',2),('phases',phases[:-1]),('busyRefreshDenied',False),('nativeKodiAfter',{'sources.xml':'changed'})):
             self.assertFalse(oracle.visual_result_passed('themefaults',dict(receipt,**{field:value})))
         command=oracle.studio_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),themefaults=True)
         self.assertIn('--themes-faults-only',command)
@@ -1634,6 +1687,45 @@ class OracleTests(unittest.TestCase):
         for run in (first,second):self.assertTrue((run/'source.tar.gz').is_file());oracle.verify_tree(run/'source',oracle.manifest(run/'files.sha256'))
 
     @unittest.skipUnless(sys.platform=="linux","Guest-only maintenance orchestration")
+    def test_managed_kodi_object_cleanup_requires_verified_install_and_native_build_paths(self):
+        """Keep the running dependency and discard only Ninja-declared, inactive build bytes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            work = root / "support/managed-kodi"
+            build = work / "build"
+            sources = work / "distribution-source/kodi"
+            sources.mkdir(parents=True)
+            build.mkdir()
+            install = root / "verified-install"
+            install.mkdir(mode=0o755)
+            binary = install / "kodi.bin"
+            binary.write_bytes(b"installed Kodi")
+            manifest = install / "manifest.json"
+            manifest.write_text(json.dumps({"feature": "isolde-sources-v1", "binarySha256": oracle.digest(binary)}))
+            binary.chmod(0o644)
+            manifest.chmod(0o644)
+            (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={sources}\n")
+            (build / "build.ninja").write_text("build declared.cpp.o: CXX_COMPILER__kodi source.cpp\n")
+            declared = build / "declared.cpp.o"
+            undeclared = build / "unknown.cpp.o"
+            for path in (declared, undeclared):
+                path.write_bytes(b"\x7fELFmock")
+            settings = {"installation": install, "owner_uid": os.getuid(), "target_free": 10**18}
+            self.assertEqual(oracle.remove_managed_kodi_archives(root, **settings), [])
+            self.assertEqual(oracle.remove_managed_kodi_archives(root, active=[build], include_objects=True, **settings), [])
+            with self.assertRaisesRegex(RuntimeError, "Mounted"):
+                oracle.remove_managed_kodi_archives(root, mounts=[build], include_objects=True, **settings)
+            binary.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                oracle.remove_managed_kodi_archives(root, include_objects=True, **settings)
+            binary.write_bytes(b"installed Kodi")
+            removed = oracle.remove_managed_kodi_archives(root, include_objects=True, **settings)
+            self.assertEqual(removed, [{"path": str(declared), "bytes": 8}])
+            self.assertFalse(declared.exists())
+            self.assertTrue(undeclared.is_file())
+            self.assertEqual(binary.read_bytes(), b"installed Kodi")
+
+    @unittest.skipUnless(sys.platform=="linux","Guest-only maintenance orchestration")
     def test_source_maintenance_preserves_unrecoverable_payload_and_recent_runs(self):
         home=self.root/"home";home.mkdir();runner=oracle.Oracle(home/"isolde-oracle","current");runs=runner.root/"runs"
         valid=self.snapshot().rename(runs/"valid");oracle.extract_snapshot(valid)
@@ -1829,10 +1921,22 @@ class OracleTests(unittest.TestCase):
         self.assertFalse(oracle.visual_result_passed('collections',dict(authored,galleryPresentationApplied=False)))
 
     def test_visual_results_use_each_harness_contract(self):
-        history=dict.fromkeys(("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","layoutUnchanged","mediaUnchanged"),True)
-        history.update(normalProfileUsed=False,independentInstances=[dict(count=5,capacity=3),dict(count=1,capacity=1)],captures=["historylibrary","historyplaying","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
+        playlist_flags = (
+            "passed", "realKodi", "remotePictureSize", "remoteSubtitles", "realNextPrevious",
+            "controlsCloseRestoresVideoFocus", "remoteSeekPreviewCancelCommit",
+            "playbackInformationKeepsKodiPaused", "mediaUnchanged",
+        )
+        playlist_playback = dict.fromkeys(playlist_flags, True)
+        self.assertTrue(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        del playlist_playback["remoteSeekPreviewCancelCommit"]
+        self.assertFalse(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        playlist_playback["remoteSeekPreviewCancelCommit"] = True
+        del playlist_playback["playbackInformationKeepsKodiPaused"]
+        self.assertFalse(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        history=dict.fromkeys(("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","firstUnwatchedSeasonAndEpisode","kodiInProgressFixture","layoutUnchanged","mediaUnchanged"),True)
+        history.update(normalProfileUsed=False,independentInstances=[dict(count=5,capacity=3),dict(count=1,capacity=1)],captures=["historylibrary","historyplaying","episodelibraryreturn","firstunwatchedseason","firstunwatchedepisode","historyrecentlyadded","historyinprogress","historyresumed","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
         self.assertTrue(oracle.visual_result_passed("history",history))
-        for key in ("realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","layoutUnchanged"):
+        for key in ("realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","layoutUnchanged"):
             self.assertFalse(oracle.visual_result_passed("history",dict(history,**{key:False})))
         self.assertFalse(oracle.visual_result_passed("history",dict(history,captures=history['captures'][:-1])))
         guide=dict(passed=True,freshProfile=True,normalProfileUsed=False,pvrAddon="pvr.iptvsimple",sourceChannels=1,sourceListings=50,
@@ -1856,7 +1960,7 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(oracle.CASES["guide-surfaces"],("tv-library-acceptance.py",["--guide","--guide-surfaces","--inspect"]))
         spec=importlib.util.spec_from_file_location('guide_feature_contract',Path(__file__).resolve().parents[1]/'tools/guide_features.py')
         features=importlib.util.module_from_spec(spec);spec.loader.exec_module(features)
-        feature_flags=('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache')
+        feature_flags=('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache','distinctBufferingAndReconnect','protectedPvrGroupWritesDenied')
         feature_result=dict(surfaces,captures=surfaces['captures']+features.PHASES,cachedChannelCount=10,**dict.fromkeys(feature_flags,True))
         self.assertTrue(oracle.visual_result_passed('guide-features',feature_result))
         for phase in features.PHASES:
@@ -1864,6 +1968,9 @@ class OracleTests(unittest.TestCase):
             self.assertFalse(oracle.visual_result_passed('guide-features',incomplete),phase)
         for flag in feature_flags:
             self.assertFalse(oracle.visual_result_passed('guide-features',dict(feature_result,**{flag:False})),flag)
+        historical = dict(feature_result)
+        del historical['protectedPvrGroupWritesDenied']
+        self.assertTrue(oracle.visual_result_passed('guide-features', historical))
         lifecycle_phases=['guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired']
         lifecycle=dict(surfaces,captures=surfaces['captures']+lifecycle_phases,continuousTransition=True,remoteSurf=True,actualDeletedFile=True,targetedRepair=True,unaffectedSlotsPreserved=True,cachedFirstPaintMs=[40,80])
         self.assertTrue(oracle.visual_result_passed('guide-lifecycle',lifecycle))
@@ -1963,6 +2070,32 @@ class OracleTests(unittest.TestCase):
                 runner.visual('studio')
         self.assertNotIsInstance(error.exception,oracle.RestoredVisualFailure)
         self.assertTrue((self.root/'service-lease.json').is_file())
+
+    def test_failed_installed_visual_rerun_overwrites_previous_pass(self):
+        """Keep report extraction from leaving a passing receipt after a failed rerun."""
+        runner = oracle.Oracle(self.root, "retest-installed")
+        release = self.root / "release"
+        executable = release / "bin/isolde"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"tested executable")
+        (runner.run / "files.sha256").write_text("source manifest", encoding="utf-8")
+        oracle.atomic_json(runner.run / "deploy-result.json", {"release": str(release)})
+        receipt_path = runner.run / "backlog2-visual-studio.json"
+        oracle.atomic_json(receipt_path, {"passed": True})
+        service = {"ActiveState": "active"}
+        with patch.object(runner, "prepare_visual_desktop"), \
+                patch.object(runner, "tested_payload", return_value=release), \
+                patch.object(runner, "service", return_value=service), \
+                patch.object(runner, "links", return_value={"current": str(release)}), \
+                patch.object(runner, "layout_hashes", return_value={}), \
+                patch.object(runner, "stage", side_effect=RuntimeError("fixture failed")), \
+                patch.object(runner, "restore", return_value=service):
+            with self.assertRaisesRegex(oracle.RestoredVisualFailure, "fixture failed"):
+                runner.visual("studio", installed=True)
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertIs(receipt["passed"], False)
+        self.assertEqual(receipt["release"], str(release))
+        self.assertEqual(receipt["executableSha256"], oracle.digest(executable))
 
     def test_visual_desktop_refuses_host_and_only_cancels_prompt(self):
         runner=oracle.Oracle(self.root/'isolde-oracle','desktop')
@@ -2144,6 +2277,36 @@ class SourcesJourneyContracts(unittest.TestCase):
             self.assertEqual(payload.read_bytes(),b'pinned tested executable')
             self.assertTrue(all((runs/str(index)/'raw-evidence.log').exists() for index in range(7)))
             self.assertTrue((runs/'2/report.tar.gz').exists())
+
+    def test_visual_transport_cleanup_requires_an_exact_backup_of_a_finished_run(self):
+        """Retain pinned and active cases and refuse redirects or corrupted host copies."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backups = []
+            for name, state in (('ended','failed'),('active','running'),('pinned','passed')):
+                run = root/'runs'/name
+                run.mkdir(parents=True)
+                (run/'status.json').write_text(json.dumps({'state':state}))
+                archive = run/'evidence-playlists-123.tar.gz'
+                archive.write_bytes(b'installed visual evidence')
+                backups.append({'runId':name,'evidenceName':archive.name,'sha256':oracle.digest(archive)})
+            capture = root/'runs/ended/studio-test-playlist-focus.png'
+            capture.write_bytes(b'\x89PNG\r\n\x1a\nverified host capture')
+            capture_backup = {'runId':'ended','evidenceName':capture.name,'sha256':oracle.digest(capture)}
+            with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
+                for field, value, error in (('sha256','0'*64,'checksum'),('evidenceName','../report.tar.gz','filename')):
+                    with self.assertRaisesRegex(RuntimeError,error):
+                        oracle.remove_backed_up_reports(root,[dict(backups[0],**{field:value})],preserve_recent=False)
+                with self.assertRaisesRegex(RuntimeError,'Mounted'):
+                    oracle.remove_backed_up_reports(root,backups,[root/'runs/ended'],preserve_recent=False)
+                removed = oracle.remove_backed_up_reports(root,[*backups,capture_backup],
+                    protected={root/'runs/pinned'},preserve_recent=False)
+            self.assertEqual(removed,[backups[0],capture_backup])
+            self.assertFalse(capture.exists())
+            for entry in backups:
+                run = root/'runs'/entry['runId']
+                self.assertTrue((run/'status.json').is_file())
+                self.assertEqual((run/entry['evidenceName']).exists(),entry['runId'] != 'ended')
 
     def test_sources_requires_complete_receipt_and_verified_helper_flag(self):
         phases=["sourcesdefault","sourceslist","sourcesdraft","sourceshidden","sourcesrestored","sourceshandlers","sourcesdisconnected","sourcesretry","sourcespolicy","sourcespolicysaved","sourceskeep","sourceskept","darksourcesbounded","darksourcesactions","darksourcesnotice","pastelsourcesbounded","pastelsourcesactions","pastelsourcesnotice"]

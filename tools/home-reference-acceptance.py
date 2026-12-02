@@ -383,9 +383,13 @@ def main():
                     if action=="designs":key("Return")
                 def manage():
                     menu("designs");key("Down",30);key("Up");key("Return");key("Up",30);key("Down",4);key("Return")
+                # Keep the packaged skin order in sync with HomeLayout::skins.
+                builtin_layouts = [defaults] + [
+                    json.loads((Path(__file__).resolve().parents[1] / "config/skins" / (name + ".json")).read_text())["layout"]
+                    for name in ("lounge", "pastel", "arctic")
+                ]
                 def apply_library_choice(index):
-                    if index==0: target=defaults
-                    elif index in (1,2): target=json.loads((Path(__file__).resolve().parents[1]/('config/skins/'+('lounge' if index==1 else 'pastel')+'.json')).read_text())["layout"]
+                    if index < len(builtin_layouts): target = builtin_layouts[index]
                     else: target=json.loads(next((config/'skins').glob('user-*.json')).read_text())["layout"]
                     key("Up",30);key("Down",index);key("Return")
                     key("Down");key("Return")  # Explicit whole-interface scope.
@@ -409,7 +413,7 @@ def main():
                 expect(lambda: json.loads(layout.read_bytes()).get("composition", {}) == defaults.get("composition", {}),"Default selected in skin library")
                 manage()
                 templates=json.loads((Path(__file__).resolve().parents[1]/"config/skins/templates.json").read_text())["templates"]
-                apply_library_choice(3+len(templates))
+                apply_library_choice(len(builtin_layouts) + len(templates))
                 expect(lambda: layout.read_bytes() == before_switch,"Saved skin round trip passed")
                 key("Escape"); key("Escape"); key("Escape")
                 key("Home")  # Capture the destination after the explicit shell return, independent of queued Back events.
@@ -449,7 +453,8 @@ def main():
                 capacity = apps[0].get("presentation", {}).get("layout", {}).get("visibleColumns", 4)
                 eligible = [app for app in collection_provider.installed]
                 assert len(eligible) > capacity, "Collection fixture must exercise app overflow"
-                key("Home"); key("Up", 30); key("Down", 4)
+                # Down leaves the header at the first launch row. The third press reaches Favorite Apps.
+                key("Home"); key("Up", 30); key("Down", 3)
                 key("Left", 30); key("Right", capacity-1); key("Return")
                 captured("appsoverflow")
                 key("Escape")
@@ -459,24 +464,30 @@ def main():
                 history_route=recent_section["presentation"]["trailingAction"]
                 history_page=next(page for page in document["pages"] if page["id"]==history_route["pageId"])
                 assert history_page["layout"]["components"][0]["source"]==history[0]["source"], "See All must retain the same history source"
-                key("Home"); key("Up",30); key("Down",5); key("Left",30)
+                key("Home"); key("Up",30); key("Down",4)
                 captured("historylink")
                 key("Return")
                 captured("historyall")
                 key("Escape")
                 captured("historyreturn")
                 assert layout.read_bytes()==original_bytes, "History browsing must not write the layout"
-                def starter(column):
-                    key("Home"); key("Up", 30); key("Down", 3)
+                def starter(column, capture_focus=None):
+                    """Open a launcher and preserve the selected item when a route fails."""
+                    key("Home"); key("Up", 30); key("Down", 2)
                     key("Left", 10)
                     if column: key("Right", column)
+                    if capture_focus:
+                        captured(capture_focus)
                     key("Return")
-                starter(3)
-                expect(lambda: any(r["method"] == "AudioLibrary.GetAlbums" for r in collection_provider.requests),
+                route_start = len(collection_provider.requests)
+                starter(3, "musiclaunch")
+                captured("musicpage")
+                expect(lambda: any(r["method"] == "AudioLibrary.GetAlbums" for r in collection_provider.requests[route_start:]),
                        "Music page requested Kodi albums")
                 captured("music")
+                album_start = len(collection_provider.requests)
                 key("Return")
-                expect(lambda: any(r["method"] == "AudioLibrary.GetSongs" for r in collection_provider.requests),
+                expect(lambda: any(r["method"] == "AudioLibrary.GetSongs" for r in collection_provider.requests[album_start:]),
                        "Album activation requested its Kodi tracks")
                 captured("tracks")
                 key("Escape")

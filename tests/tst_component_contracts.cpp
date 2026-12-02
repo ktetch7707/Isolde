@@ -27,6 +27,8 @@ class ComponentContractTests : public QObject
     densePlacementValidationPreservesBoundsAndTouchingEdges();
     void
     versionedFieldRoleSlotActionDefinitionsValidate();
+    void
+    singleAndSequenceUseTheSameOriginValidation();
 };
 
 int
@@ -38,6 +40,49 @@ main(int argc, char* argv[])
 }
 
 #include "tst_component_contracts.moc"
+
+// Search emits a real shell navigation signal, so invalid focus origins cannot hide behind a mock dispatch.
+void
+ComponentContractTests::singleAndSequenceUseTheSameOriginValidation()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    AppRegistry registry;
+    QVERIFY(registry.loadFromData(apps));
+    SessionManager sessions(&registry);
+    KodiMedia media("dispatch-origin", nullptr, directory.path());
+    KodiService service("dispatch-origin");
+    service.setEnabled(false);
+    ActionDispatcher dispatcher(&registry, &sessions, &media, &service);
+    QSignalSpy opened(&dispatcher, &ActionDispatcher::searchRequested);
+    QSignalSpy rejected(&dispatcher, &ActionDispatcher::rejected);
+    const QVariantMap action{{"type", "open-search"}};
+    const QVariantMap sequence{{"actions", QVariantList{action}}};
+
+    for (const auto& input : {action, sequence})
+    {
+        const auto before = opened.size();
+        const auto failures = rejected.size();
+        QVERIFY(!dispatcher.dispatch(input, "../stale-origin"));
+        QCOMPARE(opened.size(), before);
+        QCOMPARE(rejected.size(), failures + 1);
+        QCOMPARE(rejected.last().first().toString(), QString("Invalid origin."));
+        QVERIFY(dispatcher.dispatch(input, "home-search"));
+        QCOMPARE(opened.size(), before + 1);
+        QCOMPARE(opened.last().first().toString(), QString("home-search"));
+    }
+
+    const QVariantMap stale{{"type", "play-movie"}, {"collectionId", "removed"}, {"movieId", 71}};
+    const QVariantMap staleSequence{{"actions", QVariantList{stale}}};
+    for (const auto& input : {stale, staleSequence})
+    {
+        const auto failures = rejected.size();
+        QVERIFY(!dispatcher.dispatch(input, "home-shelf"));
+        QCOMPARE(rejected.size(), failures + 1);
+        QVERIFY(!media.busy());
+        QVERIFY(!media.playbackActive());
+    }
+}
 
 void
 ComponentContractTests::validatesContracts()

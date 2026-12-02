@@ -81,7 +81,9 @@ KodiArtwork::KodiArtwork(const QString& profile, QObject* parent, const QString&
                     cancel();
                     m_setting = false;
                     m_poster.clear();
-                    m_source = source;
+                    // A poster edit must preserve artwork displayed for another role.
+                    if (!m_backdrop && (m_role.isEmpty() || m_role == "poster"))
+                        m_source = source;
                     m_status = "Poster updated in Kodi";
                     emit changed();
                     return;
@@ -168,6 +170,12 @@ KodiArtwork::setPoster(const QString& kind, int id, const QString& managedId)
         return false;
     cancel();
     m_setting = true;
+    if (m_kind != kind || m_item != id)
+    {
+        m_backdrop = false;
+        m_role.clear();
+        m_source.clear();
+    }
     m_kind = kind;
     m_item = id;
     m_poster = png;
@@ -180,6 +188,18 @@ void
 KodiArtwork::load(const QString& kind, int id)
 {
     loadArtwork(kind, id, false);
+}
+
+// Restrict skin artwork selection to the named roles handled by the Kodi cache bridge.
+void
+KodiArtwork::loadRole(const QString& kind, int id, const QString& role)
+{
+    if (!QStringList{"poster", "fanart", "banner", "landscape", "clearlogo", "thumb"}.contains(role))
+    {
+        clear();
+        return;
+    }
+    loadArtwork(kind, id, false, role);
 }
 
 // Give the featured artwork its own fetch without changing poster callers.
@@ -241,7 +261,8 @@ KodiArtwork::loadArtwork(const QString& kind, int id, bool backdrop, const QStri
     m_kind = kind;
     m_item = id;
     m_source.clear();
-    if (id < 1 || !QStringList{"movie", "tvshow", "season", "episode", "album", "song", "channel"}.contains(kind))
+    if (id < 1 ||
+        !QStringList{"movie", "tvshow", "season", "episode", "musicvideo", "album", "song", "channel"}.contains(kind))
     {
         m_status = "No artwork selected";
         emit changed();
@@ -254,8 +275,12 @@ KodiArtwork::loadArtwork(const QString& kind, int id, bool backdrop, const QStri
 void
 KodiArtwork::finish(const QString& status)
 {
+    const bool preserveRole = m_setting && (m_backdrop || (!m_role.isEmpty() && m_role != "poster"));
     cancel();
-    m_source.clear();
+    m_setting = false;
+    m_poster.clear();
+    if (!preserveRole)
+        m_source.clear();
     m_status = status;
     emit changed();
 }

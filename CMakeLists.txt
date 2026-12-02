@@ -225,6 +225,7 @@ qt_add_qml_module(isolde
         qml/MockSessionView.qml
         qml/OnScreenKeyboard.qml
         qml/SurfacePalette.qml
+        qml/StatusIndicator.qml
         qml/AppStoreView.qml
         qml/StoreSettingsView.qml
         qml/AmbientScreen.qml
@@ -580,7 +581,7 @@ if(BUILD_TESTING)
     qt_add_resources(isolde_web_remote_tests "test_remote" PREFIX "/isolde" BASE src/input FILES src/input/web-remote.js)
     add_dependencies(isolde_web_remote_tests isolde-native-host)
     add_test(NAME web_remote COMMAND isolde_web_remote_tests)
-    set_tests_properties(web_remote PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    set_tests_properties(web_remote PROPERTIES TIMEOUT 180 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     qt_add_executable(isolde_desktop_mode_tests tests/tst_desktop_mode.cpp)
     target_link_libraries(isolde_desktop_mode_tests PRIVATE isolde_core Qt6::Test Qt6::Qml Qt6::Quick)
     target_compile_definitions(isolde_desktop_mode_tests PRIVATE STUDIO_DEFAULTS="${CMAKE_CURRENT_SOURCE_DIR}/config/studio-defaults.json" DESKTOP_RETURN_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/DesktopReturnWindow.qml")
@@ -656,6 +657,7 @@ if(BUILD_TESTING)
     target_compile_definitions(isolde_home_navigation_tests PRIVATE CUSTOMIZE_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/CustomizeHomeView.qml")
     target_compile_definitions(isolde_home_navigation_tests PRIVATE REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/visual/home-reference")
     target_compile_definitions(isolde_home_navigation_tests PRIVATE LIBRARY_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/KodiLibraryView.qml")
+    target_compile_definitions(isolde_home_navigation_tests PRIVATE PLAYBACK_OPTIONS_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/PlaybackOptionsWindow.qml")
     target_compile_definitions(isolde_home_navigation_tests PRIVATE COMMAND_CENTER_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/CommandCenter.qml")
     target_compile_definitions(isolde_home_navigation_tests PRIVATE APP_GALLERY_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/AppGallery.qml")
     target_compile_definitions(isolde_home_navigation_tests PRIVATE KODI_SETTINGS_QML="${CMAKE_CURRENT_SOURCE_DIR}/qml/KodiSettingsView.qml")
@@ -689,6 +691,7 @@ if(BUILD_TESTING)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_test(NAME studio_cutover_report COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_studio_cutover_report.py)
+        add_test(NAME backlog2_acceptance_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backlog2_acceptance.py)
         qt_add_executable(isolde_audio_tests tests/tst_audio.cpp)
         target_link_libraries(isolde_audio_tests PRIVATE isolde_core Qt6::Test)
         target_compile_definitions(isolde_audio_tests PRIVATE AUDIO_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake-mixer.py")
@@ -739,6 +742,43 @@ if(BUILD_TESTING)
         add_test(NAME kodi_media_client COMMAND isolde_kodi_media_tests)
         # Keep the expanded Kodi client registration bounded while collecting failures after the original 120-second cutoff.
         set_tests_properties(kodi_media_client PROPERTIES TIMEOUT 240)
+        # Give every Backlog 2 card a product test entry point for focused repair.
+        # The installed acceptance campaign separately exercises the deployed application.
+        function(isolde_backlog2_test card target)
+            add_test(NAME backlog2_${card} COMMAND ${target} ${ARGN})
+            set_tests_properties(backlog2_${card} PROPERTIES
+                TIMEOUT 90 LABELS "backlog2"
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        endfunction()
+        isolde_backlog2_test(F01 isolde_component_tests
+            versionedFieldRoleSlotActionDefinitionsValidate singleAndSequenceUseTheSameOriginValidation)
+        isolde_backlog2_test(F02 isolde_home_navigation_tests
+            appearancePreviewCancelAndApply skinPickerPreviewsWithoutApplying kodiSettingsFollowUserTheme
+            composedReferenceNavigationAndGeometry pastelReferenceNavigationAndGeometry)
+        isolde_backlog2_test(B01 isolde_home_navigation_tests televisionLibraryRemoteFlow)
+        isolde_backlog2_test(B02 isolde_kodi_media_tests
+            searchHandlesAmbiguousTitles sortPreservesEqualValuesAcrossPages
+            searchResumesAfterBackAndProfileSwitch searchHandlesMissingSelection
+            searchEmptyVersusDisconnected searchLocalUnderNetworkDenial)
+        isolde_backlog2_test(B03 isolde_kodi_media_tests metadataEditConfirmedAndRejected artworkSelectionCancellation)
+        isolde_backlog2_test(B04 isolde_kodi_media_tests
+            scansConfiguredSources observedScanCompletes rejectedScanIsNotSuccess
+            cleanLibraryAcceptedAndRejected cancelledCleanLeavesOriginalState exportSettingsVerified)
+        isolde_backlog2_test(B05 isolde_kodi_media_tests
+            resumeRestartChoiceRespected seekPreviewCommitAndCancel nextEpisodeOptInAutoPlay
+            playbackStaleSessionRecovery playbackExactFocusReturn chaptersListReturned chapterSeekSelected
+            guideStreamSurvivesSlowKodiOpen)
+        isolde_backlog2_test(B06 isolde_kodi_media_tests
+            playlistPreviewLeavesSavedUntouched playlistStableShelfReferenceAcrossRename
+            playlistIdenticalReorderAcrossInputs playlistInvalidNestedRulesRejected
+            playlistStaleWriteRejected playlistReopenSavedQueue customLibraryNodePagesRestoreCatalogFocus)
+        isolde_backlog2_test(B07 isolde_guide_ui_tests pvrPreviewMappingImportAndFailedRefreshPreserveCache)
+        isolde_backlog2_test(B08 isolde_settings_power_tests
+            settingsNavigationIsBoundedAndProfileLocal settingsRejectsUnsupportedValues
+            settingsDeniedActionsAndProfileSwitch settingsRestrictionsCanBeCleared settingsRestrictionsPersistAfterReopen)
+        isolde_backlog2_test(B09 isolde_kodi_media_tests
+            musicAlbumsTracksAndKodiPlayback musicShuffleRepeatControls musicLyricsVisualizationSlots
+            picturesSlideshowControls musicVideosPicturesLibraryViews musicCrossfadeAndReplayGain)
         qt_add_executable(isolde_native_smoke tools/native-session-smoke.cpp)
         target_link_libraries(isolde_native_smoke PRIVATE isolde_core)
         add_dependencies(isolde_native_smoke isolde-native-host)

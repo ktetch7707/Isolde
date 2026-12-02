@@ -61,6 +61,18 @@ Item {
     property string channelQuery:""
     property string sourceFilter:"all"
     property string groupFilter:""
+    property var groupMedia: null
+    property string lastTunedChannelId: ""
+    readonly property string playbackState: groupMedia && groupMedia.playbackTimeline ? groupMedia.playbackTimeline.state || "" : ""
+    readonly property bool tuning: open && groupMedia && !!groupMedia.playbackActive
+        && playbackState !== "playing" && playbackState !== "paused"
+    readonly property bool membershipEditable: {
+        if (!groupMedia || groupMedia.busy) return false
+        const membership = groupMedia.channelMembership
+        if (!membership || typeof membership.present !== "boolean") return false
+        return membership.present ? membership.canRemove === true : membership.canAdd === true
+    }
+    property int membershipGroupIndex: 0
     property bool favoritesOnly:false
     property string navigationError:""
     readonly property real fontSize:(presentation.labelSize || options.labelSize)*(appearance.typographyScale || 1)
@@ -97,6 +109,7 @@ Item {
     function showFocused(origin,style,focusChannelId){
         controller.beginGuidePaint()
         originId=origin || "";presentation=style || {};open=true;mode="";headerFocused=true;headerIndex=0
+        lastTunedChannelId=""
         nowUtc=Date.now()/1000;anchorUtc=nowUtc;fromUtc=Math.floor(nowUtc/1800)*1800;navigationError=""
         pendingFocusChannelId=focusChannelId || "";applyPendingFocus()
         if(presentation.guideStart==="manage"){mode="manage";menuIndex=0}
@@ -149,7 +162,16 @@ Item {
         if(mode==="manage")return (controller?controller.channels:[]).map(c=>c.number+" · "+c.name+(c.hidden?" · Hidden":"")+(c.favorite?" · Favorite":"")).concat(["Import local channel package","Guide diagnostics / missing programs","Back"])
         if(mode==="import" || mode==="export")return ["Package file: "+(packagePath || "Absolute .json package or .xsp playlist path"),(mode==="export"?"Include":"Restore")+" cached schedule snapshot: "+(packageSchedule?"Yes":"No"),packagePath.toLowerCase().endsWith(".xsp")?(mode==="export"?"Export matching rules only · Use JSON to preserve the complete channel":"Import matching rules into a new channel draft"):(mode==="export"?"Save new package · Existing files are preserved":"Open as unsaved channel · Preview current Kodi matches before Save"),"Cancel"]
         if(mode==="move")return moveIds.map(id=>{const c=controller.channels.find(c=>c.id===id);return c?c.number+" · "+c.name:"Removed channel"})
-        if(mode==="context"){const base=[managedChannel && managedChannel.favorite?"Remove favorite":"Favorite",managedChannel && managedChannel.hidden?"Show channel":"Hide channel","Move up","Move down","Rename","Channel number","Delete channel…"];const local=managedChannel && !managedChannel.owner;return base.concat(local?["Edit rules and sequencing","Regenerate future schedule…","Duplicate local channel"]:[]).concat(["Description","Channel groups"]).concat(local?["Repair selected program…","Adjust broadcast clock…","Export local channel…"]:[]).concat(["Station logo…","Station appearance…","Remove station logo","Back"])}
+        if(mode==="context"){const base=[managedChannel && managedChannel.favorite?"Remove favorite":"Favorite",managedChannel && managedChannel.hidden?"Show channel":"Hide channel","Move up","Move down","Rename","Channel number","Delete channel…"];const local=managedChannel && !managedChannel.owner;return base.concat(local?["Edit rules and sequencing","Regenerate future schedule…","Duplicate local channel"]:[]).concat(["Description","Channel groups"]).concat(local?["Repair selected program…","Adjust broadcast clock…","Export local channel…"]:[]).concat(["Station logo…","Station appearance…","Remove station logo"]).concat(managedChannel && managedChannel.owner==="kodi-pvr" && groupMedia?[qsTr("Edit Kodi group membership…")]:[]).concat(["Back"])}
+        if(mode==="kodiGroups")return groupMedia.channelGroups.map(group=>group.name).concat([qsTr("Back")])
+        if(mode==="kodiMembership"){
+            const current=groupMedia.channelMembership
+            if(groupMedia.busy || !current || typeof current.present!=="boolean")
+                return [groupMedia.channelMembershipStatus || qsTr("Reading group membership…"),qsTr("Back")]
+            const name=(groupMedia.channelGroups[membershipGroupIndex] || {}).name || qsTr("Kodi group")
+            return [membershipEditable?(current.present?qsTr("Remove from %1").arg(name):qsTr("Add to %1").arg(name))
+                            :(current.present?qsTr("Member of %1 · read-only").arg(name):qsTr("%1 · read-only").arg(name)),qsTr("Back")]
+        }
         if(mode==="stationStyle")return ["Station color…","Text color…","Art fit: "+(stationStyle.artFit || "Inherit"),"Text size: "+(stationStyle.labelSize===undefined?"Inherit":stationStyle.labelSize),"Opacity: "+(stationStyle.surfaceOpacity===undefined?"Inherit":stationStyle.surfaceOpacity),"Corners: "+(stationStyle.radius===undefined?"Inherit":stationStyle.radius),"Spacing: "+(stationStyle.cardGap===undefined?"Inherit":stationStyle.cardGap),"Focus width: "+(stationStyle.focusWidth===undefined?"Inherit":stationStyle.focusWidth),"Label position: "+(stationStyle.labelPosition || "Inherit"),"Save appearance","Reset draft to inherited appearance","Cancel"]
         if(mode==="remap")return controller.importReview.slice(remapPage,remapPage+50).map(i=>i.title+" · "+i.mappingLabel).concat(["Previous page","Next page","Back to draft"])
         if(mode==="templates")return controller.ruleTemplates.map(t=>t.name).concat(["Back to unsaved draft"])
@@ -344,6 +366,10 @@ Item {
             if(menuIndex===extra){editField="stationLogo";keyboard.value="";keyboard.selectedIndex=0;keyboardReturn="stationLogo";mode="keyboard";return}
             if(menuIndex===extra+1){stationStyle=Object.assign({},c.presentation || {});mode="stationStyle";menuIndex=0;return}
             if(menuIndex===extra+2){metadataSaving=controller.setStationLogo(c.id,"",c.revision);return}
+            if(menuIndex===extra+3 && c.owner==="kodi-pvr" && groupMedia){
+                if(groupMedia.refreshPVRGroups()){mode="kodiGroups";menuIndex=0}
+                return
+            }
             if(menuIndex===0)controller.setPreferences(c.id,{favorite:!c.favorite},c.revision)
             else if(menuIndex===1)controller.setPreferences(c.id,{hidden:!c.hidden},c.revision)
             else if(menuIndex===2 || menuIndex===3){
@@ -364,6 +390,16 @@ Item {
                 if(controller.previewRepair(managedId,selectedProgram.id,c.revision)){mode="repair";menuIndex=0}
             }
             else{mode="manage";menuIndex=0}
+        }else if(mode==="kodiGroups"){
+            if(groupMedia.busy)return
+            const group=groupMedia.channelGroups[menuIndex]
+            if(!group){mode="context";menuIndex=12;return}
+            if(managedChannel && groupMedia.readChannelMembership(group.id,managedChannel.source.channelId)){
+                membershipGroupIndex=menuIndex;mode="kodiMembership";menuIndex=0
+            }
+        }else if(mode==="kodiMembership"){
+            if(menuIndex===1){mode="kodiGroups";menuIndex=membershipGroupIndex;return}
+            if(membershipEditable)groupMedia.setChannelMembership(!groupMedia.channelMembership.present)
         }else if(mode==="templates"){
             if(menuIndex<controller.ruleTemplates.length)controller.useRuleTemplate(menuIndex)
             else mode="create"
@@ -418,9 +454,13 @@ Item {
         if(at>=0){ids.splice(at,1);ids.splice(to,0,managedId);moveIds=ids;menuIndex=to}
     }
     function chooseMenu(index){if(mode==="move")previewMove(index-moveIds.indexOf(managedId));else if(mode==="create"){fieldIndex=index;invokeCreate(1)}else{menuIndex=index;invokeMenu()}}
+    // Bind asynchronous playback feedback to the channel the viewer asked to tune.
     function watch(){
         nowUtc=Date.now()/1000
-        if(selectedChannel && (selectedProgram?selectedProgram.displayStartUtc<=nowUtc && selectedProgram.displayEndUtc>nowUtc:Math.abs(anchorUtc-nowUtc)<60))dispatcher.dispatch({type:"tune-channel",channelId:selectedChannel.id},originId)
+        if(selectedChannel && (selectedProgram?selectedProgram.displayStartUtc<=nowUtc && selectedProgram.displayEndUtc>nowUtc:Math.abs(anchorUtc-nowUtc)<60)){
+            lastTunedChannelId=selectedChannel.id
+            dispatcher.dispatch({type:"tune-channel",channelId:selectedChannel.id},originId)
+        }
         mode=""
     }
     function jumpTo(value){const now=Date.now()/1000;if(!Number.isFinite(value) || value<now-7*86400 || value>now+30*86400){navigationError="Choose a time within the previous 7 or next 30 days.";return false}anchorUtc=value;fromUtc=Math.floor(value/1800)*1800;loadWindow();return true}
@@ -454,6 +494,8 @@ Item {
             else if(mode==="blockDays"){mode="block";menuIndex=1}
             else if(mode==="policy"){mode="schedule";menuIndex=4}
             else if(mode==="schedule"){mode="create";fieldIndex=8}
+            else if(mode==="kodiMembership"){mode="kodiGroups";menuIndex=membershipGroupIndex}
+            else if(mode==="kodiGroups"){mode="context";menuIndex=12}
             else if(mode==="create"){mode="discard";menuIndex=0}else if(mode==="context" || mode==="delete" || mode==="metadataReview"){mode="manage";menuIndex=0}else if(mode)mode="";else close()
             return
         }
@@ -507,6 +549,28 @@ Item {
         }
     }
     Timer {interval:30000;repeat:true;running:root.open;onTriggered:{root.nowUtc=Date.now()/1000;if(!root.controller.busy)root.loadWindow()}}
+    // Keep authored station lettering when it remains legible against the station surface.
+    function stationTextColor(style) {
+        const label = Qt.darker(style.labelColor || appearance.textColor, 1)
+        const backdrop = Qt.darker(appearance.backgroundStart || appearance.surfaceColor, 1)
+        const surface = style.surfaceColor ? Qt.darker(style.surfaceColor, 1) : backdrop
+        const alpha = style.surfaceColor ? surface.a * (style.surfaceOpacity ?? 1) : 0
+        const background = Qt.rgba(backdrop.r * (1 - alpha) + surface.r * alpha,
+                                   backdrop.g * (1 - alpha) + surface.g * alpha,
+                                   backdrop.b * (1 - alpha) + surface.b * alpha, 1)
+        function luma(color) {
+            const linear = value => value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+            return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        }
+        const light = luma(background)
+        const ink = luma(Qt.rgba(label.r * label.a + background.r * (1 - label.a),
+                                label.g * label.a + background.g * (1 - label.a),
+                                label.b * label.a + background.b * (1 - label.a), 1))
+        if ((Math.max(light, ink) + 0.05) / (Math.min(light, ink) + 0.05) >= 4.5)
+            return label
+        return light > 0.179 ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(1, 1, 1, 1)
+    }
+
     Rectangle {anchors.fill:parent;radius:root.inOverlay?root.radius:0;color:root.appearance.backgroundStart || root.appearance.surfaceColor;opacity:root.presentation.surfaceOpacity===undefined?1:root.presentation.surfaceOpacity}
     Column {
         anchors.fill:parent;anchors.margins:root.gap*2;spacing:root.gap
@@ -532,11 +596,14 @@ Item {
                 Accessible.role:Accessible.Button;Accessible.name:modelData.number+" · "+modelData.name;Accessible.description:modelData.sourceName+" · "+(modelData.current.title || "No current listings");Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && !root.headerFocused && !root.selectedProgram && root.selectedChannel && root.selectedChannel.id===modelData.id
                 Accessible.onPressAction:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.id));root.handleCommand(inputManager.confirm)}
                 Rectangle {z:1;anchors.fill:parent;anchors.bottomMargin:root.gap;color:"transparent";radius:root.radius;border.width:!root.headerFocused && !root.mode && root.selectedChannel && root.selectedChannel.id===modelData.id?((modelData.presentation || {}).focusWidth || 2):0;border.color:(modelData.presentation || {}).focusColor || root.appearance.focusColor}
-                Rectangle {x:0;y:0;width:root.channelWidth;height:parent.height-root.gap;color:(modelData.presentation || {}).surfaceColor || "transparent";opacity:(modelData.presentation || {}).surfaceOpacity===undefined?1:modelData.presentation.surfaceOpacity;radius:(modelData.presentation || {}).radius===undefined?root.radius:modelData.presentation.radius}
+                Rectangle {id:stationSurface;x:0;y:0;width:root.channelWidth;height:parent.height-root.gap;color:(modelData.presentation || {}).surfaceColor || "transparent";opacity:(modelData.presentation || {}).surfaceOpacity===undefined?1:modelData.presentation.surfaceOpacity;radius:(modelData.presentation || {}).radius===undefined?root.radius:modelData.presentation.radius}
                 Column {x:(modelData.presentation || {}).cardGap===undefined?root.gap:modelData.presentation.cardGap;y:x;width:root.channelWidth-x*2
-                    Image {width:parent.width;height:modelData.logo?Math.min(root.fontSize*1.5,parent.parent.height/3):0;source:modelData.logo?root.controller.stationLogo(modelData.logo):"";fillMode:(modelData.presentation || {}).artFit==="cover"?Image.PreserveAspectCrop:Image.PreserveAspectFit;asynchronous:true}
-                    Text {width:parent.width;textFormat:Text.PlainText;text:modelData.number+" · "+modelData.name;color:(modelData.presentation || {}).labelColor || root.appearance.textColor;font.pixelSize:(modelData.presentation || {}).labelSize || root.fontSize;elide:Text.ElideRight;visible:(modelData.presentation || {}).labelPosition!=="hidden"}
-                    Text {objectName:"guideSource-"+modelData.id;width:parent.width;visible:root.sourceBadges;textFormat:Text.PlainText;text:modelData.sourceName;color:root.appearance.textColor;font.pixelSize:root.fontSize*.85;elide:Text.ElideRight}
+                    readonly property color readableLabel: root.stationTextColor(modelData.presentation || {})
+                    Image {width:parent.width;height:modelData.logo ? Math.max(0, Math.min(root.fontSize*1.5, parent.parent.height/3,
+                                stationSurface.height - parent.y - (stationNameLabel.visible ? stationNameLabel.implicitHeight : 0)
+                                - (stationSourceLabel.visible ? stationSourceLabel.implicitHeight : 0))) : 0;source:modelData.logo?root.controller.stationLogo(modelData.logo):"";fillMode:(modelData.presentation || {}).artFit==="cover"?Image.PreserveAspectCrop:Image.PreserveAspectFit;asynchronous:true}
+                    Text {id:stationNameLabel;width:parent.width;textFormat:Text.PlainText;text:modelData.number+" · "+modelData.name;color:parent.readableLabel;font.pixelSize:(modelData.presentation || {}).labelSize || root.fontSize;elide:Text.ElideRight;visible:(modelData.presentation || {}).labelPosition!=="hidden"}
+                    Text {id:stationSourceLabel;objectName:"guideSource-"+modelData.id;width:parent.width;visible:root.sourceBadges;textFormat:Text.PlainText;text:modelData.sourceName;color:parent.readableLabel;font.pixelSize:root.fontSize*.85;elide:Text.ElideRight}
                 }
                 Item {x:root.channelWidth;width:parent.width-root.channelWidth;height:parent.height;clip:true
                     property string stationName:modelData.name
@@ -545,7 +612,7 @@ Item {
                     Repeater {model:modelData.programs
                         delegate:Rectangle {required property var modelData;x:(modelData.displayStartUtc-root.fromUtc)/(root.minutes*60)*parent.width;width:Math.max(1,(modelData.displayEndUtc-modelData.displayStartUtc)/(root.minutes*60)*parent.width-root.gap/2);height:parent.height-root.gap;radius:root.radius;color:root.appearance.surfaceColor;border.color:root.appearance.focusColor;border.width:!root.headerFocused && !root.mode && root.selectedProgram && root.selectedProgram.id===modelData.id?2:0
                             objectName:"guideProgram-"+modelData.id
-                            Accessible.role:Accessible.Button;Accessible.name:modelData.title+" · "+root.timeLabel(modelData.displayStartUtc)+"–"+root.timeLabel(modelData.displayEndUtc);Accessible.description:parent.stationName+" · "+parent.sourceName+(modelData.status!=="ready"?" · Unavailable":"");Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && !root.headerFocused && root.selectedProgram && root.selectedProgram.id===modelData.id
+                            Accessible.role:Accessible.Button;Accessible.name:modelData.title+" · "+root.timeLabel(modelData.displayStartUtc)+"–"+root.timeLabel(modelData.displayEndUtc);Accessible.description:parent.stationName+" · "+parent.sourceName+(modelData.status!=="ready"?" · Unavailable":"");Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && !root.headerFocused && !!root.selectedProgram && root.selectedProgram.id===modelData.id
                             Accessible.onPressAction:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.channelId));root.anchorUtc=modelData.displayStartUtc;root.handleCommand(inputManager.confirm)}
                             Text {anchors.fill:parent;anchors.margins:root.gap;visible:root.labels;textFormat:Text.PlainText;text:modelData.title+(modelData.status!=="ready"?" · Unavailable":"");color:root.appearance.textColor;font.pixelSize:root.fontSize;elide:Text.ElideRight;wrapMode:Text.WordWrap}
                             MouseArea {anchors.fill:parent;onClicked:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.channelId));root.anchorUtc=modelData.displayStartUtc;root.handleCommand(inputManager.confirm)}}
@@ -556,7 +623,19 @@ Item {
             }
             Text {anchors.centerIn:parent;width:parent.width;textFormat:Text.PlainText;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;visible:!root.channels.length;text:root.controller.ready?(root.channelQuery || root.favoritesOnly || root.sourceFilter!=="all"?"No channels match. Use Find / time to clear filters.":"No visible channels. Add a local channel or use Manage to restore hidden channels."):root.controller.errorString || "Opening saved guide…";color:root.appearance.textColor;font.pixelSize:root.fontSize}
         }
-        Text {width:parent.width;textFormat:Text.PlainText;text:root.controller.errorString || root.controller.busy?root.controller.errorString || "Working · Back cancels safely":(root.selectedRow && root.selectedRow.listingsTruncated?"Listing limit reached; use a shorter time window. · ":"")+root.controller.status+" · D-pad browse · Menu options · Back returns";font.pixelSize:root.fontSize*.8;color:root.appearance.mutedColor;elide:Text.ElideRight}
+        Text {
+            objectName: "guideStatusText"
+            width: parent.width; textFormat: Text.PlainText
+            text: root.tuning ? qsTr("Buffering channel… · Back cancels")
+                : root.controller.errorString ? root.controller.errorString
+                : root.playbackState === "failed" && root.groupMedia && root.selectedChannel
+                    && root.selectedChannel.id === root.lastTunedChannelId && ["channel", "stream"].includes(root.groupMedia.playbackMediaType)
+                    ? qsTr("Channel unavailable · %1 · Confirm retries").arg(root.groupMedia.playbackStatus)
+                : root.controller.busy ? qsTr("Working · Back cancels safely")
+                : (root.selectedRow && root.selectedRow.listingsTruncated ? qsTr("Listing limit reached; use a shorter time window. · ") : "")
+                    + root.controller.status + qsTr(" · D-pad browse · Menu options · Back returns")
+            font.pixelSize: root.fontSize*.8; color: root.appearance.mutedColor; elide: Text.ElideRight
+        }
     }
     Rectangle {anchors.fill:parent;anchors.margins:root.gap;visible:!!root.mode;color:root.appearance.surfaceColor;radius:root.radius
         Column {anchors.fill:parent;anchors.margins:root.gap*2;spacing:root.gap;visible:root.mode!=="keyboard" && root.mode!=="rules"
@@ -573,13 +652,14 @@ Item {
                 Component.onCompleted:Qt.callLater(restoreSelection)
                 delegate:Rectangle {required property int index;required property string modelData;width:menu.width;height:root.fontSize*2.3;radius:root.radius;color:root.appearance.surfaceColor;border.width:menu.selectedRowIndex===index?2:0;border.color:root.appearance.focusColor
                     objectName:"guideMenu-"+index
-                    Accessible.role:Accessible.Button;Accessible.name:modelData;Accessible.focusable:true;Accessible.focused:root.visible && !!root.mode && menu.selectedRowIndex===index
+                    readonly property bool actionAvailable:root.mode!=="kodiMembership" || index!==0 || root.membershipEditable
+                    Accessible.role:actionAvailable?Accessible.Button:Accessible.StaticText;Accessible.name:modelData;Accessible.focusable:actionAvailable;Accessible.focused:root.visible && !!root.mode && menu.selectedRowIndex===index
                     Accessible.onPressAction:root.chooseMenu(index)
                     Text {anchors.fill:parent;anchors.margins:root.gap;textFormat:Text.PlainText;text:modelData;color:root.appearance.textColor;font.pixelSize:root.fontSize;elide:Text.ElideRight}
-                    MouseArea {anchors.fill:parent;onClicked:root.chooseMenu(index)}
+                    MouseArea {anchors.fill:parent;enabled:parent.actionAvailable;onClicked:root.chooseMenu(index)}
                 }
             }
-            Text {id:feedback;width:parent.width;textFormat:Text.PlainText;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;text:root.navigationError || root.controller.errorString || (root.mode==="deviceClock"?root.controller.clockWarning:"") || (root.controller.busy?"Working · Back cancels safely":root.mode==="clock" || root.mode==="clockReview"?root.clockDescription():root.mode==="schedule"?"Left/Right adjusts days; Confirm enters a value. Use a named timezone, such as America/Los_Angeles. Save keeps committed future slots; regeneration is separate.":root.mode==="sources" && root.menuIndex<root.options.sources.length?root.options.sources[root.menuIndex].description:root.controller.status+(root.mode==="create" && root.controller.previewReady?"\n"+(root.previewCurrent?"Current preview: ":"Settings changed — preview again: ")+root.controller.previewItems.map(i=>i.title).join(" · "):""));color:root.appearance.mutedColor;font.pixelSize:root.fontSize*.85}
+            Text {id:feedback;width:parent.width;textFormat:Text.PlainText;wrapMode:Text.WordWrap;maximumLineCount:3;elide:Text.ElideRight;text:(root.mode==="kodiMembership"?root.groupMedia.channelMembershipStatus:"") || root.navigationError || root.controller.errorString || (root.mode==="deviceClock"?root.controller.clockWarning:"") || (root.controller.busy?"Working · Back cancels safely":root.mode==="clock" || root.mode==="clockReview"?root.clockDescription():root.mode==="schedule"?"Left/Right adjusts days; Confirm enters a value. Use a named timezone, such as America/Los_Angeles. Save keeps committed future slots; regeneration is separate.":root.mode==="sources" && root.menuIndex<root.options.sources.length?root.options.sources[root.menuIndex].description:root.controller.status+(root.mode==="create" && root.controller.previewReady?"\n"+(root.previewCurrent?"Current preview: ":"Settings changed — preview again: ")+root.controller.previewItems.map(i=>i.title).join(" · "):""));color:root.appearance.mutedColor;font.pixelSize:root.fontSize*.85}
         }
     }
     GuideRuleEditor {id:rules;anchors.fill:parent;anchors.margins:root.gap*2;visible:root.mode==="rules";appearance:root.appearance;options:root.options

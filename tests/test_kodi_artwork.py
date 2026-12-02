@@ -14,6 +14,22 @@ spec.loader.exec_module(module)
 
 
 class ArtworkTests(unittest.TestCase):
+    def test_music_video_art_routes_to_kodi_video_details(self):
+        """Keep the music video's identity when asking Kodi for managed artwork."""
+        calls = []
+
+        def execute(raw):
+            """Return an empty art map so the test can verify the request offline."""
+            calls.append(json.loads(raw))
+            return json.dumps({"result": {"musicvideodetails": {"art": {}}}})
+
+        with tempfile.TemporaryDirectory() as directory:
+            result = module.Artwork(execute, directory).get({"kind": "musicvideo", "id": 37, "role": "thumb"})
+        self.assertEqual(result, {"mime": "", "data": ""})
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["method"], "VideoLibrary.GetMusicVideoDetails")
+        self.assertEqual(calls[0]["params"], {"musicvideoid": 37, "properties": ["art"]})
+
     def test_backdrop_prefers_cached_fanart_without_changing_poster_reads(self):
         """Keep the two artwork roles distinct for the same focused movie."""
         with tempfile.TemporaryDirectory() as directory:
@@ -58,6 +74,54 @@ class ArtworkTests(unittest.TestCase):
                 ["AudioLibrary.GetAlbumDetails", "AudioLibrary.GetSongDetails"],
             )
             self.assertEqual(calls[0]["params"], {"albumid": 41, "properties": ["art"]})
+
+    def test_episode_surface_roles_use_kodi_owned_art_and_offline_fallbacks(self):
+        """Exercise each declared artwork role without creating a second cache or using the network."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            art_references = {
+                "tvshow.poster": "series-poster",
+                "tvshow.fanart": "series-fanart",
+                "tvshow.banner": "series-banner",
+                "tvshow.landscape": "series-landscape",
+                "tvshow.clearlogo": "series-logo",
+                "cast": "episode-cast",
+                "thumb": "episode-thumb",
+            }
+            images = {name: b"\x89PNG\r\n\x1a\n" + name.encode() for name in art_references.values()}
+            for name, raw in images.items():
+                (root / name).write_bytes(raw)
+            calls = []
+
+            def execute(raw):
+                """Serve inherited episode artwork and its cached files through Kodi's API."""
+                request = json.loads(raw)
+                calls.append(request["method"])
+                if request["method"] == "VideoLibrary.GetEpisodeDetails":
+                    self.assertEqual(request["params"], {"episodeid": 12, "properties": ["art"]})
+                    result = {"episodedetails": {"art": art_references}}
+                else:
+                    self.assertEqual(request["method"], "Textures.GetTextures")
+                    name = request["params"]["filter"]["value"]
+                    result = {"textures": [{"cachedurl": name}]}
+                return json.dumps({"result": result})
+
+            art = module.Artwork(execute, root)
+            roles = {"poster": "series-poster", "fanart": "series-fanart", "backdrop": "series-fanart",
+                     "banner": "series-banner", "landscape": "series-landscape", "clearlogo": "series-logo", "cast": "episode-cast",
+                     "thumb": "episode-thumb"}
+            for role, name in roles.items():
+                with self.subTest(role=role):
+                    before = len(calls)
+                    result = art.get({"kind": "episode", "id": 12, "role": role})
+                    self.assertEqual(result["mime"], "image/png")
+                    self.assertEqual(base64.b64decode(result["data"]), images[name])
+                    self.assertEqual(calls[before:], ["VideoLibrary.GetEpisodeDetails", "Textures.GetTextures"])
+
+            del art_references["cast"]
+            fallback = art.get({"kind": "episode", "id": 12, "role": "cast"})
+            self.assertEqual(base64.b64decode(fallback["data"]), images["episode-thumb"])
+            self.assertEqual({path.name: path.read_bytes() for path in root.iterdir()}, images)
 
 
     def test_cached_art_uses_kodi_api_without_downloading(self):

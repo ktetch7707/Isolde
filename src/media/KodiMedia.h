@@ -1,8 +1,10 @@
 #pragma once
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
 #include <QTimer>
+#include <QUuid>
 #include <QVariantList>
 #include <functional>
 
@@ -19,6 +21,7 @@ class KodiMedia final : public QObject
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
+    Q_PROPERTY(QString actionGeneration READ actionGeneration NOTIFY changed)
     Q_PROPERTY(QString scanStatus READ scanStatus NOTIFY changed)
     Q_PROPERTY(QString cleanStatus READ cleanStatus NOTIFY changed)
     Q_PROPERTY(int pageStart READ pageStart NOTIFY changed)
@@ -46,11 +49,18 @@ class KodiMedia final : public QObject
     Q_PROPERTY(int audioOffset READ audioOffset NOTIFY changed)
     Q_PROPERTY(double playbackSpeed READ playbackSpeed NOTIFY changed)
     Q_PROPERTY(int subtitleDelay READ subtitleDelay NOTIFY changed)
+    Q_PROPERTY(QVariantMap musicOptions READ musicOptions NOTIFY changed)
+    Q_PROPERTY(QVariantList channelGroups READ pvrGroups NOTIFY changed)
+    Q_PROPERTY(QVariantMap channelMembership READ channelMembership NOTIFY changed)
+    Q_PROPERTY(QString channelMembershipStatus READ channelMembershipStatus NOTIFY changed)
+    Q_PROPERTY(QVariantList chapterRows READ chapters NOTIFY changed)
+    Q_PROPERTY(QString chaptersStatus READ chaptersStatus NOTIFY changed)
     Q_PROPERTY(QString viewKind READ viewKind NOTIFY changed)
     Q_PROPERTY(QString viewValue READ viewValue NOTIFY changed)
     Q_PROPERTY(QVariantList collections READ collections NOTIFY changed)
     Q_PROPERTY(QString collectionStatus READ collectionStatus NOTIFY changed)
     Q_PROPERTY(QString playlistStatus READ playlistStatus NOTIFY changed)
+    Q_PROPERTY(bool playlistOrderSaved READ playlistOrderSaved NOTIFY changed)
     Q_PROPERTY(QVariantList playlistPreview READ playlistPreview NOTIFY changed)
     Q_PROPERTY(bool playlistPreviewReady READ playlistPreviewReady NOTIFY changed)
     Q_PROPERTY(QVariantMap smartPlaylist READ smartPlaylist NOTIFY changed)
@@ -136,6 +146,11 @@ class KodiMedia final : public QObject
      */
     Q_INVOKABLE void
     saveQueue(const QString& name);
+    Q_INVOKABLE bool
+    appendCurrentQueue(const QString& kind, int id, bool pageRemainder, bool playPage = false,
+                            bool queryRemainder = false);
+    Q_INVOKABLE bool
+    canPlayVideoQueryRemainder() const;
     /** Restores a saved playlist as the current playback queue.
      * @brief Restores a saved playlist as the current playback queue.
      * @details Loads playlist members and queues them for playback. Rejects if
@@ -143,7 +158,7 @@ class KodiMedia final : public QObject
      * @param name Playlist name.
      */
     Q_INVOKABLE void
-    restoreQueue(const QString& name);
+    restoreQueue(const QString& name, bool play = false);
     /** Adds an entry to a playlist.
      * @brief Adds an entry to a playlist.
      * @details Appends a media item to the playlist's member list. Uses
@@ -247,14 +262,14 @@ class KodiMedia final : public QObject
     Q_INVOKABLE bool
     slideshowActive() const;
     Q_INVOKABLE void loadSmartPlaylist(const QString& name);
-    Q_INVOKABLE void loadBackdrop(const QString& kind, int id);
-    Q_INVOKABLE void loadArtwork(const QString& kind, int id, bool backdrop);
     Q_INVOKABLE void previewSmartPlaylist(const QVariantMap& draft);
+    Q_INVOKABLE void saveLibraryNode(const QVariantMap& draft);
     Q_INVOKABLE void saveSmartPlaylist(const QString& name, const QVariantMap& draft);
     // Expose loaded rules separately from the preview's matching media rows.
     QVariantMap smartPlaylist() const { return m_smartPlaylist; }
     Q_INVOKABLE void
     renamePlaylist(const QString& name, const QString& newName);
+    Q_INVOKABLE void renamePlaylistTitle(const QString& name, const QString& title);
     Q_INVOKABLE void
     deletePlaylist(const QString& name);
     Q_INVOKABLE void
@@ -287,10 +302,13 @@ class KodiMedia final : public QObject
     {
         return m_playlistStatus;
     }
+    // Let the editor keep its draft open unless Kodi confirmed the current order save.
+    bool playlistOrderSaved() const { return m_playlistOrderSaved; }
     void
     openPlaylists();
     static bool
     validPlaylistName(const QString& name);
+    static bool validLibraryNodeName(const QString& name);
     bool
     activateCanProceed(int index);
     void
@@ -349,6 +367,8 @@ class KodiMedia final : public QObject
     playScheduled(const QString& kind, int id, int offsetSeconds);
     bool
     markWatched(const QString& kind, int id, bool watched);
+    QString actionGeneration() const;
+    bool canDispatchLibraryAction(const QString& kind, int id, const QString& generation) const;
     /** Finds the next unwatched media item via an ordered Kodi query.
      * @brief Finds the next unwatched media item.
      * @details Queries Kodi for an unwatched movie or the first unwatched episode in the open season.
@@ -378,24 +398,10 @@ class KodiMedia final : public QObject
      */
     Q_INVOKABLE QString
     nextUnwatchedKind() const;
-    /** Returns available versions/editions/extras for a media item.
-     * @brief Returns media versions/editions/extras.
-     * @details Queries Kodi for version/edition/extras information for the
-     * given media item. Returns an empty list when no versions are available.
-     * @param kind The media kind (movie, episode, show).
-     * @param id The Kodi library identity.
-     * @return List of version objects with id, name, type, selected flags.
-     */
+    /** Reports that the bridge currently cannot enumerate Kodi video assets. */
     Q_INVOKABLE QVariantList
     mediaVersions(const QString& kind, int id);
-    /** Selects a specific version/edition for a media item.
-     * @brief Selects media version/edition.
-     * @details Selects a version/edition/extras variant for playback.
-     * @param kind The media kind (movie, episode, show).
-     * @param id The Kodi library identity.
-     * @param version The version identifier to select.
-     * @return true when the selection was dispatched, false otherwise.
-     */
+    /** Guards callers from selecting a version before the bridge exposes a Kodi asset identity. */
     Q_INVOKABLE bool
     selectMediaVersion(const QString& kind, int id, const QString& version);
     /** Edits a single metadata field on a Kodi library item.
@@ -562,60 +568,21 @@ class KodiMedia final : public QObject
      */
     double
     playbackSpeed() const;
-    /** Sets the subtitle delay in milliseconds for the current video playback.
-     * @brief Sets subtitle delay via Player.SetSubtitleDelay.
-     * @details Adjusts subtitle delay relative to video (-2000..2000 ms). Negative
-     * means subtitles appear earlier, positive means later. Rejects when no video
-     * is playing.
-     * @param delayMs Subtitle delay in milliseconds.
-     */
+    /** Step the owned video's subtitle timing through Kodi's native delay control. */
     Q_INVOKABLE void
-    setSubtitleDelay(int delayMs);
+    stepSubtitleDelay(int direction);
     /** Returns the current subtitle delay in milliseconds.
      * @brief Returns subtitle delay.
      * @return Subtitle delay in milliseconds, or 0 if not set.
      */
      int
      subtitleDelay() const;
-     /** Sets crossfade for music playback.
-      * @brief Sets music crossfade.
-      * @details Enables or disables crossfade between music tracks via Kodi settings.
-      * @param enabled Whether crossfade is enabled.
-      */
-     Q_INVOKABLE void
-     setCrossfade(bool enabled);
-     /** Returns whether crossfade is enabled for music.
-      * @brief Returns crossfade state.
-      * @return true when crossfade is enabled.
-      */
-     Q_INVOKABLE bool
-     crossfadeEnabled() const;
-     /** Sets gapless playback for music.
-      * @brief Sets gapless playback.
-      * @details Enables or disables gapless playback between music tracks via Kodi settings.
-      * @param enabled Whether gapless playback is enabled.
-      */
-     Q_INVOKABLE void
-     setGapless(bool enabled);
-     /** Returns whether gapless playback is enabled for music.
-      * @brief Returns gapless state.
-      * @return true when gapless playback is enabled.
-      */
-     Q_INVOKABLE bool
-     gaplessEnabled() const;
-     /** Sets replaygain mode for music playback.
-      * @brief Sets replaygain mode.
-      * @details Sets the replaygain mode via Kodi settings: off, track, album, or auto.
-      * @param mode The replaygain mode string.
-      */
-     Q_INVOKABLE void
-     setReplayGain(const QString& mode);
-     /** Returns the current replaygain mode for music.
-      * @brief Returns replaygain mode.
-      * @return Replaygain mode string: off, track, album, or auto.
-      */
-     Q_INVOKABLE QString
-     replayGainMode() const;
+    /** Present Kodi-confirmed settings for this song's managed profile. */
+    QVariantMap musicOptions() const;
+    /** Load supported Kodi music settings for the playback overlay. */
+    Q_INVOKABLE void refreshMusicOptions();
+    /** Apply a supported setting through Kodi and await read-back. */
+    Q_INVOKABLE void setMusicOption(const QString& kind, int value);
      /** Returns the list of PVR groups/favorites.
       * @brief Returns PVR groups list.
       * @details Lists PVR groups from Kodi's PVR backend via PVR.GetPVRGroups.
@@ -632,26 +599,18 @@ class KodiMedia final : public QObject
       */
      Q_INVOKABLE QVariantList
      pvrGroupMembers(int id);
-     /** Adds an item to a PVR group/favorite.
-      * @brief Adds item to PVR group.
-      * @details Adds a media item to a PVR group via PVR.AddToGroup.
-      * @param groupId The PVR group ID.
-      * @param memberId The media item ID to add.
-      * @param type The media type (movie, tvshow, episode, song, musicvideo, pvr).
-      * @return true when the add request was dispatched, false otherwise.
-      */
-     Q_INVOKABLE bool
-     addToPVRGroup(int groupId, int memberId, const QString& type);
-     /** Removes an item from a PVR group/favorite.
-      * @brief Removes item from PVR group.
-      * @details Removes a media item from a PVR group via PVR.RemoveFromGroup.
-      * @param groupId The PVR group ID.
-      * @param memberId The media item ID to remove.
-      * @param type The media type (movie, tvshow, episode, song, musicvideo, pvr).
-      * @return true when the remove request was dispatched, false otherwise.
-      */
-     Q_INVOKABLE bool
-     removeFromPVRGroup(int groupId, int memberId, const QString& type);
+    /** Refuse a group write when the managed Kodi interface provides no mutation capability. */
+    Q_INVOKABLE bool addToPVRGroup(int groupId, int memberId, const QString& type);
+    /** Surface the same capability gap for membership removal. */
+    Q_INVOKABLE bool removeFromPVRGroup(int groupId, int memberId, const QString& type);
+    /** Bind the editor to the last confirmed group/channel identity. */
+    QVariantMap channelMembership() const { return m_channelMembership; }
+    /** Show a failed lookup or write without claiming a Kodi change. */
+    QString channelMembershipStatus() const { return m_channelMembershipStatus; }
+    /** Read current membership and both native edit capabilities. */
+    Q_INVOKABLE bool readChannelMembership(int groupId, int channelId);
+    /** Apply a confirmed choice against the last observed membership. */
+    Q_INVOKABLE bool setChannelMembership(bool present);
      /** Refreshes the PVR groups list from Kodi.
       * @brief Refreshes PVR groups.
       * @details Fetches PVR groups via Isolde.GetPVRGroups -> PVR.GetPVRGroups.
@@ -667,28 +626,14 @@ class KodiMedia final : public QObject
       */
      Q_INVOKABLE bool
      refreshPVRGroupMembers(int id);
-     /** Returns the list of playback chapters.
-      * @brief Returns playback chapters.
-      * @details Lists chapters from Kodi's player via Player.GetProperties.
-      * Returns an empty list when no video is playing or no chapters exist.
-      * @return List of chapter objects with index, time, name, selected flags.
-      */
-     Q_INVOKABLE      QVariantList
-     chapters() const;
-     Q_INVOKABLE void
-     setChapters(const QVariantList& chapters)
-    {
-        m_chapters = chapters;
-    }
-     /** Seeks to a playback chapter by index.
-      * @brief Seeks to chapter.
-      * @details Seeks to the chapter's time position via Player.Seek.
-      * Rejects when no video is playing or the index is invalid.
-      * @param index The chapter index to seek to.
-      * @return true when the chapter seek was dispatched, false otherwise.
-      */
-     Q_INVOKABLE bool
-     seekChapter(int index);
+    /** Present the Kodi-confirmed chapter inventory. */
+    QVariantList chapters() const;
+    /** Explain availability or progress without showing stale choices. */
+    QString chaptersStatus() const { return m_chaptersStatus; }
+    /** Refresh chapters from the owned Kodi playback session. */
+    Q_INVOKABLE void refreshChapters();
+    /** Select a chapter in the current inventory. */
+    Q_INVOKABLE bool seekChapter(int index);
      /** Returns the list of PVR recordings.
      * @brief Returns PVR recordings.
      * @details Lists recordings from Kodi's PVR backend via PVR.GetRecordings.
@@ -697,13 +642,9 @@ class KodiMedia final : public QObject
      */
     Q_INVOKABLE QVariantList
     recordings() const;
-    /** Deletes a PVR recording by ID.
-     * @brief Deletes a recording.
-     * @details Removes a recording via PVR.DeleteRecorded. Rejects when no
-     * recordings exist or the ID is invalid.
-     * @param id The recording ID to delete.
-     * @return true when the deletion request was dispatched, false otherwise.
-     */
+    // Reload the recording list from the active Kodi profile.
+    Q_INVOKABLE bool refreshRecordings();
+    // Report the availability of recording deletion for the requested identity.
     Q_INVOKABLE bool
     deleteRecording(int id);
     /** Returns the list of PVR timers.
@@ -721,17 +662,9 @@ class KodiMedia final : public QObject
      */
     Q_INVOKABLE bool
     refreshTimers();
-    /** Adds a PVR timer.
-     * @brief Adds a recording timer.
-     * @details Creates a timer via PVR.AddTimer.
-     * @param title The timer title.
-     * @param channel The channel ID to record.
-     * @param startTime The start time string.
-     * @param endTime The end time string.
-     * @return true when the timer creation request was dispatched, false otherwise.
-     */
+    // Create a recording timer, reminder or series rule for a Kodi broadcast.
     Q_INVOKABLE bool
-    addTimer(const QString& title, int channel, const QString& startTime, const QString& endTime);
+    addTimer(int broadcastId, bool seriesRule, bool reminder);
     /** Deletes a PVR timer by ID.
      * @brief Deletes a timer.
      * @details Removes a timer via PVR.DeleteTimer. Rejects when the ID is invalid.
@@ -867,6 +800,10 @@ class KodiMedia final : public QObject
     watchFilter() const;
     Q_INVOKABLE QVariantMap
     facets() const;
+    Q_INVOKABLE QVariantMap
+    browseOptions() const;
+    Q_INVOKABLE bool
+    applyBrowseOptions(const QString& sort, bool descending, bool watchedOnly, const QVariantMap& facets);
     Q_INVOKABLE void
     saveCollection(const QString& name);
     Q_INVOKABLE void
@@ -928,6 +865,9 @@ class KodiMedia final : public QObject
     changed();
     void
     collectionsChanged();
+    // Derived views re-read Kodi after it confirms the watch-state write.
+    void
+    watchStateUpdated();
     void
     quitReply(bool accepted);
     void
@@ -942,6 +882,7 @@ class KodiMedia final : public QObject
     playbackFailed(const QString& reason);
     void
     playlistSaved(const QString& filename);
+    void libraryNodeSaved(const QString& name);
 
   private:
     bool
@@ -1001,8 +942,6 @@ class KodiMedia final : public QObject
     bool
     handleRecordingsResponse(const QJsonObject& result);
     bool
-    handleDeleteRecordingResponse(const QJsonObject& result);
-    bool
     handleTimersResponse(const QJsonObject& result);
     bool
     handleAddTimerResponse(const QJsonObject& result);
@@ -1011,21 +950,19 @@ class KodiMedia final : public QObject
     bool
     handleNextUnwatchedResponse(const QJsonObject& result);
     bool
-    handleMediaVersionsResponse(const QJsonObject& result);
-    bool
-    handleMediaVersionSelectResponse(const QJsonObject& result);
+    handleFirstUnwatchedSeason(const QJsonObject& result);
+    void
+    requestUnwatchedSeasonPage(int start);
     bool
     handleGetChaptersResponse(const QJsonObject& result);
     bool
-    handleSeekChapterResponse(const QJsonObject& result);
-    bool
     handleGetMusicOptionsResponse(const QJsonObject& result);
-    bool
-    handleSetMusicOptionResponse(const QJsonObject& result);
     bool
     handlePVRGroupsResponse(const QJsonObject& result);
     bool
     handlePVRGroupMembersResponse(const QJsonObject& result);
+    /** Validate the selected identities before updating the editor. */
+    bool handleChannelMembershipResponse(const QJsonObject& result);
     bool
     validatePlaybackOptions(const QJsonObject& result);
     bool
@@ -1146,7 +1083,7 @@ class KodiMedia final : public QObject
     void
     loadPageSeason(const QString& mediaKind, int season, QJsonObject& params);
     void
-    loadPageAlbumId(const QString& mediaKind, const QString& viewValue, QJsonObject& params);
+    loadPageMusicFilter(const QString& mediaKind, const QString& viewKind, const QString& viewValue, QJsonObject& params);
     void
     loadPageChannels(const QString& mediaKind, QJsonObject& params);
     void
@@ -1168,9 +1105,16 @@ class KodiMedia final : public QObject
     void
     beginRead(int start);
     void
-    playLibraryItem(const QString& kind, int id, bool resume, bool requireListed = true);
+    playLibraryItem(const QString& kind, int id, bool resume, bool requireListed = true,
+                    const QJsonObject& orderedRequest = {});
     bool
     canNavigate() const;
+    QString
+    browseOptionsKey() const;
+    QStringList
+    browseOptionSortFields() const;
+    bool
+    validBrowseFacets(const QVariantMap& facets) const;
     struct BrowseState
     {
         QString kind, view, value, showTitle;
@@ -1188,6 +1132,7 @@ class KodiMedia final : public QObject
     QString m_returnSelectionType;
     int m_returnSelectionId = -1;
     QString m_playlistStatus;
+    bool m_playlistOrderSaved = false;
     QVariantList m_playlistPreview, m_playlistMembers;
     QVariantMap m_smartPlaylist;
     QString m_smartPlaylistName, m_smartPlaylistRevision;
@@ -1211,6 +1156,8 @@ class KodiMedia final : public QObject
     bool m_recentEpisodes = false;
     int m_descriptor = -1, m_id = 0, m_stage = 0;
     quint64 m_generation = 0;
+    quint64 m_actionPageGeneration = 0;
+    const QString m_actionScope = QUuid::createUuid().toString(QUuid::WithoutBraces);
     bool m_busy = false, m_connected = false;
     QString m_scanStatus;
     QString m_cleanStatus;
@@ -1219,6 +1166,8 @@ class KodiMedia final : public QObject
     QString m_scanKind = "Video";
     int m_pageStart = 0, m_requestedStart = 0, m_totalMovies = 0, m_pageCount = 0;
     bool m_playbackActive = false, m_playbackVisible = false;
+    bool m_orderedVideoPage = false;
+    QJsonObject m_videoPageQuery;
     bool m_playbackCanPause = false, m_playbackCanSeek = false;
     bool m_nextEpisodeOptIn = false;
     QVariantMap m_playbackTimeline;
@@ -1240,14 +1189,16 @@ class KodiMedia final : public QObject
     int m_audioOffset = 0;
     double m_playbackSpeed = 1.0;
     int m_subtitleDelay = 0;
-    bool m_crossfadeEnabled = false;
-    bool m_gaplessEnabled = false;
-    QString m_replayGainMode = "off";
+    QVariantMap m_musicOptions;
     QVariantList m_pvrGroups;
     QString m_pvrGroupsStatus;
     QVariantList m_pvrGroupMembers;
     QString m_pvrGroupMembersStatus;
     int m_pvrGroupId = 0;
+    int m_membershipGroupId = 0, m_membershipChannelId = 0;
+    bool m_membershipRequested = false;
+    QVariantMap m_channelMembership;
+    QString m_channelMembershipStatus;
     QVariantList m_recordings;
     QString m_recordingsStatus;
     QVariantList m_timers;
@@ -1282,18 +1233,16 @@ class KodiMedia final : public QObject
     bool m_queueOperationInProgress = false;
     QString m_addEntryMediaType;
     int m_addEntryMediaId = 0;
-    int m_removeEntryIndex = 0;
     bool m_shuffleEnabled = false;
     QString m_repeatMode = "off";
     bool m_lyricsAvailable = false;
     bool m_visualizationAvailable = false;
-    bool m_slideshowActive = false;
     QString m_lyricsText;
     QString m_visualizationName;
     int m_nextUnwatchedId = 0;
     quint64 m_nextUnwatchedGeneration = 0;
+    int m_unwatchedSeasonPage = 0;
+    int m_previousUnwatchedSeasonNumber = -1;
+    int m_nextUnwatchedSeasonNumber = -1;
     QString m_nextUnwatchedKind;
-    QVariantList m_mediaVersions;
-    QString m_mediaVersionsKind;
-    int m_mediaVersionsId = 0;
 };

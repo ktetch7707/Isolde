@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from xml.etree import ElementTree
 
-PHASES=['guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed']
+PHASES=['guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeedbuffering','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedreconnect','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed']
 def keyboard_letters():
     """Read the production letter layout; fail if its contract changes again."""
     source=(Path(__file__).resolve().parents[1]/'qml/OnScreenKeyboard.qml').read_text()
@@ -58,7 +58,7 @@ def definitions(database):
     with sqlite3.connect('file:'+str(database)+'?mode=ro',uri=True) as connection:return [json.loads(row[0]) for row in connection.execute('SELECT definition FROM channels ORDER BY position,id')]
 
 
-def stream_handler(payload, requests):
+def stream_handler(payload, requests, release_video=None, source_restored=None):
     """A seekable HTTP media fixture: Kodi probes the tail before playback."""
     if not payload:raise ValueError('Media fixture must contain bytes')
     class Stream(BaseHTTPRequestHandler):
@@ -67,7 +67,8 @@ def stream_handler(payload, requests):
         def log_message(self,*args):pass
         def serve(self,body):
             self.connection.settimeout(5)
-            code=401 if self.path=='/auth' else 200 if self.path=='/stream.ogv' else 404
+            restored=self.path=='/auth' and source_restored is not None and source_restored.is_set()
+            code=200 if self.path=='/stream.ogv' or restored else 401 if self.path=='/auth' else 404
             header=self.headers.get('Range','');start,end=0,len(payload)-1
             if code==200 and header:
                 match=re.fullmatch(r'bytes=(\d*)-(\d*)',header) if len(header)<=128 else None
@@ -81,6 +82,8 @@ def stream_handler(payload, requests):
                 if code==200 and start < len(payload) and start <= end:code=206
             requests.append({'method':self.command,'path':self.path,'status':code,'range':header[:128]})
             if len(requests)>128:del requests[:-128]
+            if body and self.path=='/stream.ogv' and release_video is not None:
+                release_video.wait(14)
             content=payload[start:end+1] if code in (200,206) else b''
             self.send_response(code);self.send_header('Content-Type','video/ogg');self.send_header('Content-Length',str(len(content)))
             if code in (200,206):self.send_header('Accept-Ranges','bytes')
@@ -96,7 +99,8 @@ def stream_handler(payload, requests):
 def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,shell_active,key):
     from guide_lifecycle import slots
     requests=[];payload=next(media.glob('Isolde Television Fixture/Fixture S01E01.ogv')).read_bytes()
-    server=HTTPServer(('127.0.0.1',0),stream_handler(payload,requests));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    release_video=threading.Event();source_restored=threading.Event()
+    server=HTTPServer(('127.0.0.1',0),stream_handler(payload,requests,release_video,source_restored));thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     url='http://127.0.0.1:'+str(server.server_port)
     playlist=evidence/'live.m3u';xml=evidence/'native.xml';package=evidence/'channel.json'
     xml.write_bytes((media/'fixture.xml').read_bytes())
@@ -128,6 +132,11 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         capture('guidefeedimported')
         # Sources was the focused header; current local row remains index one.
         down(4);key('Return')
+        try:
+            wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='starting','Kodi reports pending stream playback')
+            capture('guidefeedbuffering')
+        finally:
+            release_video.set()
         def streaming():
             if rpc(directory,'Isolde.PlaybackStatus').get('state')!='playing':return False
             players=rpc(directory,'Player.GetActivePlayers')
@@ -149,6 +158,15 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='failed' and 'authentication' in rpc(directory,'Isolde.PlaybackStatus').get('reason','').lower(),'Authentication failure is distinct from connection failure')
         assert not rpc(directory,'Player.GetActivePlayers')
         capture('guidefeedauth')
+        source_restored.set()
+        # Dismiss the shell's authentication notice, then retry the retained channel.
+        keys('Escape','Return')
+        wait(lambda:streaming() and any(request['method']=='GET' and request['path']=='/auth' and request['status'] in (200,206)
+                                        for request in requests),'Retry of the same unavailable channel restored the stream')
+        wait(lambda: not shell_active(), 'Reconnected Kodi video owns remote input', seconds=8)
+        capture('guidefeedreconnect')
+        wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','Reconnected stream Stop returned')
+        wait(shell_active,'Reconnect restores exact shell focus',seconds=8)
         # Return to Sources, then disable only this newly imported source.
         for _ in range(6):key('Up')
         key('Return');down(5);keys('Return','Down','Return','Down','Down','Return')
@@ -232,8 +250,9 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
             assert channels()==saved and slots(database)==cached,'Failed source refresh changed committed cache'
         finally:xml.write_bytes(xml_bytes)
         result={key:True for key in ('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy')}
-        result.update(cartoonNetworkOneSave=True,mixedNestedRules=True,directSourceImport=True,failedFeedRefreshPreservesCache=True)
+        result.update(cartoonNetworkOneSave=True,mixedNestedRules=True,directSourceImport=True,failedFeedRefreshPreservesCache=True,distinctBufferingAndReconnect=True)
         result.update(importedChannelId=imported['id'],calendarChannelId=created['id'],httpRequests=requests,cachedChannelCount=len(channels()))
         (evidence/'guide-features.json').write_text(json.dumps(result,indent=2));return result
     finally:
+        release_video.set()
         server.shutdown();server.server_close();thread.join(timeout=5)

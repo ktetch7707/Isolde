@@ -3,6 +3,7 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
 #include "../src/home/ComponentSchema.h"
@@ -69,9 +70,9 @@ class SettingsPowerTests : public QObject
     void
     settingsDeniedActionsAndProfileSwitch();
     void
-    settingsDpadRecoveryFromBrokenTemplate();
+    settingsRestrictionsCanBeCleared();
     void
-    settingsPointerActivationAndAddonLaunch();
+    settingsRestrictionsPersistAfterReopen();
 };
 
 int
@@ -164,12 +165,16 @@ void SettingsPowerTests::settingsNavigationIsBoundedAndProfileLocal()
     QVERIFY(QDir().rmdir(user)); QVERIFY(QFile::rename(user + ".held", user));
 }
 
+// Use disposable profile state to verify the persisted policy contract.
 void
 SettingsPowerTests::settingsRejectsUnsupportedValues()
 {
-    ProfileManager manager;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
     QVERIFY(manager.createProfile("test-profile"));
-    QVERIFY(manager.selectProfile("test-profile"));
+    const auto testId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(testId));
 
     // Restricted destinations accepts only safe IDs.
     QVERIFY(manager.setRestrictedDestinations({"movies", "shows"}));
@@ -186,39 +191,55 @@ SettingsPowerTests::settingsRejectsUnsupportedValues()
     QVERIFY(!manager.editingAllowed());
 }
 
+// Use disposable profile state to verify the persisted policy contract.
 void
 SettingsPowerTests::settingsDeniedActionsAndProfileSwitch()
 {
-    ProfileManager manager;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
     QVERIFY(manager.createProfile("deny-profile"));
-    QVERIFY(manager.selectProfile("deny-profile"));
+    const auto denyId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(denyId));
 
-    // Denied action: restricted destination blocks settings write.
+    // Runtime policy denies access to a restricted destination.
     QVERIFY(manager.setRestrictedDestinations({"web-access"}));
     QVERIFY(manager.restrictedDestinations().contains("web-access"));
+    QVERIFY(!ProfileManager::allows("destination", "web-access"));
 
-    // Profile switch during write: generation invalidated, state reloads.
+    // Editing policy is stored independently in each profile.
     QVERIFY(manager.createProfile("switch-profile"));
-    QVERIFY(manager.selectProfile("switch-profile"));
+    const auto switchId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(switchId));
     QVERIFY(manager.setEditingAllowed(true));
     QVERIFY(manager.editingAllowed());
 
     // Switch to another profile and back - editing state is profile-scoped.
     QVERIFY(manager.createProfile("other-profile"));
-    QVERIFY(manager.selectProfile("other-profile"));
+    const auto otherId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(otherId));
+    QVERIFY(manager.editingAllowed());
+    QVERIFY(manager.setEditingAllowed(false));
+    QVERIFY(manager.selectProfile(switchId));
+    QCOMPARE(manager.activeId(), switchId);
+    QVERIFY(manager.selectProfile(otherId));
     QVERIFY(!manager.editingAllowed());
-    QVERIFY(manager.selectProfile("switch-profile"));
+    QVERIFY(manager.selectProfile(switchId));
     QVERIFY(manager.editingAllowed());
 }
 
+// Use disposable profile state to verify the persisted policy contract.
 void
-SettingsPowerTests::settingsDpadRecoveryFromBrokenTemplate()
+SettingsPowerTests::settingsRestrictionsCanBeCleared()
 {
-    ProfileManager manager;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
     QVERIFY(manager.createProfile("recovery-profile"));
-    QVERIFY(manager.selectProfile("recovery-profile"));
+    const auto recoveryId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(recoveryId));
 
-    // D-pad recovers from restricted state: back returns, confirm retries.
+    // The active profile can recover by clearing a destination restriction.
     QVERIFY(manager.setRestrictedDestinations({"sources"}));
     QVERIFY(manager.restrictedDestinations().contains("sources"));
 
@@ -231,27 +252,24 @@ SettingsPowerTests::settingsDpadRecoveryFromBrokenTemplate()
     QVERIFY(manager.editingAllowed());
 }
 
+// Use disposable profile state to verify the persisted policy contract.
 void
-SettingsPowerTests::settingsPointerActivationAndAddonLaunch()
+SettingsPowerTests::settingsRestrictionsPersistAfterReopen()
 {
-    ProfileManager manager;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
     QVERIFY(manager.createProfile("pointer-profile"));
-    QVERIFY(manager.selectProfile("pointer-profile"));
-
-    // Add-on actions are read-only info - no write path available.
-    QVERIFY(!manager.setEditingAllowed(true) || manager.editingAllowed());
-
-    // Pointer activation uses same typed actions as D-pad.
-    // Add-on launch returns to origin - profile state is preserved.
-    QVERIFY(manager.selectProfile("pointer-profile"));
-    QCOMPARE(manager.activeId(), QString("pointer-profile"));
+    const auto pointerId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(pointerId));
 
     // Web access toggle is profile-scoped and persists after reopen.
     QVERIFY(manager.setRestrictedDestinations({"web-access"}));
     QVERIFY(manager.restrictedDestinations().contains("web-access"));
+    QVERIFY(!ProfileManager::allows("destination", "web-access"));
 
     // Reopen profile - restriction persists.
-    QVERIFY(manager.selectProfile("other-profile"));
-    QVERIFY(manager.selectProfile("pointer-profile"));
-    QVERIFY(manager.restrictedDestinations().contains("web-access"));
+    ProfileManager reopened(directory.path());
+    QCOMPARE(reopened.activeId(), pointerId);
+    QVERIFY(reopened.restrictedDestinations().contains("web-access"));
 }

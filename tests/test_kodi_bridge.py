@@ -1,5 +1,6 @@
 import importlib.util
 import ast
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,316 @@ spec.loader.exec_module(bridge)
 
 
 class BridgeTests(unittest.TestCase):
+    def test_unavailable_smart_playlist_uses_only_the_validated_saved_query(self):
+        """Keep a failed Kodi directory read scoped to a known local XSP and its original page."""
+        from types import SimpleNamespace
+        calls = []
+
+        def reopen(name, kind, start, end, execute):
+            """Record the original typed query without resolving a path in the dispatcher."""
+            calls.append((name, kind, start, end))
+            return {'movies': [], 'limits': {'start': start, 'end': start, 'total': start}}
+
+        store = SimpleNamespace(query_saved_smart_page=reopen)
+        execute = lambda _: json.dumps({'error': {'code': -32602}})
+        params = {'name': 'Saved.xsp', 'kind': 'movies', 'start': 50, 'end': 100}
+        self.assertIn('result', bridge.dispatch(self.request('Isolde.GetPlaylistItems', params), execute, playlists=store))
+        self.assertEqual(calls, [('Saved.xsp', 'movies', 50, 100)])
+        for name in ('../Saved.xsp', 'Saved.m3u8'):
+            self.assertIn('error', bridge.dispatch(self.request('Isolde.GetPlaylistItems', dict(params, name=name)),
+                                                   execute, playlists=store))
+        self.assertEqual(len(calls), 1)
+
+    def test_custom_node_bridge_requires_a_profile_catalog_identity(self):
+        """Allow bounded Kodi reads for listed filter nodes without accepting a route or arbitrary URL."""
+        from types import SimpleNamespace
+        node = {"nodeName": "Drama/Local.xml", "kind": "shows", "title": "Local shows", "section": "Drama"}
+        store = SimpleNamespace(library_filter_nodes=lambda: [node])
+        calls = []
+
+        def execute(raw):
+            """Expose one typed show from the real Kodi directory request shape."""
+            request = json.loads(raw)
+            calls.append(request)
+            self.assertEqual(request['method'], 'Files.GetDirectory')
+            self.assertEqual(request['params']['directory'], 'library://video/Drama/Local.xml')
+            return json.dumps({'result': {'files': [{'id': 9, 'type': 'tvshow', 'title': 'Local show'}],
+                'limits': {'start': 0, 'end': 1, 'total': 1}}})
+
+        catalog = bridge.dispatch(self.request('Isolde.GetLibraryNodes', {'start': 0, 'end': 50}), execute, playlists=store)
+        self.assertEqual(catalog['result']['nodes'], [dict(node, nodeid=1)])
+        params = {'name': 'Drama/Local.xml', 'kind': 'shows', 'start': 0, 'end': 50}
+        for changes in ({'name': '../Local.xml'}, {'name': 'library://video/Local.xml'}, {'kind': 'movies'}, {'end': 51}):
+            result = bridge.dispatch(self.request('Isolde.GetLibraryNodeItems', dict(params, **changes)), execute, playlists=store)
+            self.assertIn('error', result)
+        self.assertFalse(calls)
+        result = bridge.dispatch(self.request('Isolde.GetLibraryNodeItems', params), execute, playlists=store)
+        self.assertEqual(result['result']['tvshows'], [{'tvshowid': 9, 'playlistMediaType': 'tvshow', 'title': 'Local show'}])
+
+    def test_new_library_node_falls_back_to_its_typed_kodi_query(self):
+        """Keep the original catalog identity, kind and page when Kodi's directory is unavailable."""
+        from types import SimpleNamespace
+        name = 'Isolde-created.xml'
+        calls = []
+
+        def fallback(identity, kind, start, end, executor):
+            """Record the validated node and supply a typed Kodi page."""
+            self.assertIs(executor, execute)
+            calls.append((identity, kind, start, end))
+            return {'tvshows': [{'tvshowid': 3}], 'limits': {'start': 50, 'end': 51, 'total': 51}}
+
+        def execute(raw):
+            """Simulate the rejected directory read observed in the installed Kodi replay."""
+            calls.append(json.loads(raw)['params'])
+            return json.dumps({'error': {'code': -32602}})
+
+        store = SimpleNamespace(library_filter_nodes=lambda: [{'nodeName': name, 'kind': 'shows'}],
+                                query_authored_library_node_page=fallback)
+        params = {'name': name, 'kind': 'shows', 'start': 50, 'end': 100}
+        result = bridge.dispatch(self.request('Isolde.GetLibraryNodeItems', params), execute, playlists=store)
+        self.assertEqual(result['result']['tvshows'][0]['tvshowid'], 3)
+        self.assertEqual(calls[0]['directory'], 'library://video/' + name)
+        self.assertEqual(calls, [calls[0], (name, 'shows', 50, 100)])
+
+    @unittest.skipUnless(os.name == 'posix', 'Kodi node descriptors use the native profile filesystem')
+    def test_custom_node_inventory_skips_folder_routes_and_symbolic_links(self):
+        """Expose local metadata filters and preserve folders, aliases, and unsupported definitions."""
+        spec = importlib.util.spec_from_file_location('isolde_node_playlists',
+            Path(__file__).resolve().parents[1] / 'kodi/service.isolde.bridge/playlists.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary:
+            profile = Path(temporary).resolve()
+            store = module.Playlists(profile, managed=True)
+            self.assertEqual(store.library_filter_nodes(), [])
+            root = profile / 'library/video'
+            root.mkdir(parents=True)
+            valid = root / 'Local.xml'
+            valid.write_text('<node type="filter"><label>Local shows</label><content>tvshows</content>'
+                             '<rule field="title" operator="contains"><value>Local</value></rule></node>')
+            (root / 'Alias.xml').symlink_to(valid)
+            (root / 'Folder.xml').write_text('<node type="folder"><path>https://example.invalid</path></node>')
+            (root / 'Path filter.xml').write_text('<node type="filter"><content>movies</content>'
+                '<rule field="path" operator="is"><value>arbitrary</value></rule></node>')
+            nested = root / 'Drama'
+            nested.mkdir()
+            (nested / 'index.xml').write_text('<node><label>Drama</label></node>')
+            (nested / 'Local.xml').write_bytes(valid.read_bytes())
+            (root / 'Folder alias').symlink_to(nested, target_is_directory=True)
+            self.assertEqual(store.library_filter_nodes(), [
+                {'nodeName': 'Drama/Local.xml', 'kind': 'shows', 'title': 'Local shows', 'section': 'Drama'},
+                {'nodeName': 'Local.xml', 'kind': 'shows', 'title': 'Local shows', 'section': ''},
+            ])
+
+    @unittest.skipUnless(os.name == 'posix', 'Kodi node publishing uses the native profile filesystem')
+    def test_custom_node_creation_preserves_packaged_defaults_and_profile_nodes(self):
+        """Publish valid filters without replacing existing native nodes or changing the packaged defaults."""
+        spec = importlib.util.spec_from_file_location('isolde_node_creation',
+            Path(__file__).resolve().parents[1] / 'kodi/service.isolde.bridge/playlists.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            defaults = root / 'defaults'
+            defaults.mkdir()
+            packaged = defaults / 'Movies.xml'
+            packaged.write_text('<node type="folder"><path>videodb://movies/titles/</path></node>')
+            profile = root / 'profile'
+            profile.mkdir()
+            store = module.Playlists(profile, managed=True, default_node_root=defaults)
+            draft = {'title': 'Local dramas', 'kind': 'movies', 'match': 'all', 'sort': 'title',
+                     'direction': 'ascending', 'rules': [{'field': 'genre', 'operator': 'is', 'value': 'Drama'}]}
+            result = bridge.dispatch(self.request('Isolde.CreateLibraryNode', {'draft': draft}), None, playlists=store)
+            self.assertTrue(result['result']['saved'], result)
+            first = result['result']['nodeName']
+            video = profile / 'library/video'
+            self.assertEqual((video / packaged.name).read_bytes(), packaged.read_bytes())
+            node = ET.parse(video / first).getroot()
+            self.assertEqual((node.get('type'), node.findtext('content'), node.findtext('rule/value')),
+                             ('filter', 'movies', 'Drama'))
+            calls = []
+
+            def execute(raw):
+                """Make the authored file use the same Kodi filter and sort as Preview."""
+                request = json.loads(raw)
+                calls.append(request)
+                if request['method'] == 'Files.GetDirectory':
+                    return json.dumps({'error': {'code': -32602}})
+                params = request['params']
+                self.assertEqual(request['method'], 'VideoLibrary.GetMovies')
+                self.assertEqual(params['filter'], {'field': 'genre', 'operator': 'is', 'value': 'Drama'})
+                self.assertEqual(params['sort'], {'method': 'title', 'order': 'ascending'})
+                return json.dumps({'result': {'movies': [{'movieid': 7, 'title': 'A drama'}],
+                    'limits': {'start': 0, 'end': 1, 'total': 1}}})
+
+            query = {'name': first, 'kind': 'movies', 'start': 0, 'end': 50}
+            opened = bridge.dispatch(self.request('Isolde.GetLibraryNodeItems', query), execute, playlists=store)
+            self.assertEqual(opened['result']['movies'][0]['movieid'], 7)
+            self.assertEqual(len(calls), 2)
+            node.append(ET.Element('limit'))
+            (video / first).write_bytes(ET.tostring(node))
+            rejected = bridge.dispatch(self.request('Isolde.GetLibraryNodeItems', query), execute, playlists=store)
+            self.assertIn('error', rejected)
+            self.assertEqual(len(calls), 3)
+            second = store.create_library_node(dict(draft, title='More dramas'))['nodeName']
+            self.assertNotEqual(second, first)
+            self.assertEqual({row['nodeName'] for row in store.library_filter_nodes()}, {first, second})
+            before = {path.name: path.read_bytes() for path in video.iterdir()}
+            invalid = dict(draft, rules=[{'field': 'path', 'operator': 'is', 'value': '/tmp/example'}])
+            result = bridge.dispatch(self.request('Isolde.CreateLibraryNode', {'draft': invalid}), None, playlists=store)
+            self.assertIn('error', result)
+            self.assertEqual({path.name: path.read_bytes() for path in video.iterdir()}, before)
+
+    def test_iptv_setup_is_scoped_and_checks_kodi_readback(self):
+        """Reject arbitrary add-on requests and require Kodi to report the client enabled."""
+        from types import SimpleNamespace
+        managed = SimpleNamespace(managed=True)
+        calls = []
+        active = False
+
+        def execute(raw):
+            """Record Kodi requests and emulate one installed, initially disabled client."""
+            nonlocal active
+            request = json.loads(raw)
+            calls.append(request)
+            self.assertEqual(request["params"]["addonid"], "pvr.iptvsimple")
+            if request["method"] == "Addons.SetAddonEnabled":
+                self.assertIs(request["params"]["enabled"], True)
+                active = True
+                return json.dumps({"result": "OK"})
+            return json.dumps({"result": {"addon": {"addonid": "pvr.iptvsimple", "enabled": active}}})
+
+        method = "Isolde.EnableIptvClient"
+        self.assertIn("error", bridge.dispatch(self.request(method, {}), execute))
+        self.assertIn("error", bridge.dispatch(self.request(method, {"addonid": "other"}), execute, managed))
+        self.assertEqual(calls, [])
+        self.assertEqual(bridge.dispatch(self.request(method, {}), execute, managed)["result"],
+                         {"addonId": "pvr.iptvsimple", "enabled": True})
+        self.assertEqual([call["method"] for call in calls],
+                         ["Addons.GetAddonDetails", "Addons.SetAddonEnabled", "Addons.GetAddonDetails"])
+        self.assertIn("result", bridge.dispatch(self.request(method, {}), execute, managed))
+        self.assertEqual(calls[-1]["method"], "Addons.GetAddonDetails")
+
+    def test_music_navigation_uses_bounded_typed_kodi_queries(self):
+        """Keep artist and genre navigation scoped to one typed Kodi identity."""
+        calls = []
+
+        def execute(raw):
+            """Record only requests that pass bridge validation."""
+            calls.append(json.loads(raw))
+            return json.dumps({"result": {"limits": {"start": 50, "end": 50, "total": 50}}})
+
+        limits = {"start": 50, "end": 100}
+        for method, field in (("GetArtists", "artistid"), ("GetGenres", "genreid")):
+            self.assertIn("result", bridge.dispatch(self.request(
+                "AudioLibrary." + method, {"limits": limits, "sort": {"method": "label"}}), execute))
+            self.assertEqual(calls[-1]["params"]["limits"], limits)
+            self.assertIn("result", bridge.dispatch(self.request(
+                "AudioLibrary.GetSongs", {"limits": limits, "filter": {field: 23}}), execute))
+            self.assertEqual(calls[-1]["params"]["filter"], {field: 23})
+        for rule in ({"artistid": True}, {"genreid": "23"}, {"genreid": 0}, {"artistid": 1, "genreid": 2}, None):
+            self.assertIn("error", bridge.dispatch(self.request(
+                "AudioLibrary.GetSongs", {"limits": limits, "filter": rule}), execute))
+        self.assertIn("error", bridge.dispatch(self.request(
+            "AudioLibrary.GetArtists", {"limits": {"start": 0, "end": 51}}), execute))
+        self.assertEqual(len(calls), 4)
+
+    def test_movie_sets_accept_only_bounded_pages_and_typed_membership(self):
+        """Keep Kodi set IDs distinct from playlist names or free-form filters."""
+        calls = []
+
+        def execute(raw):
+            """Record the exact request reaching Kodi."""
+            calls.append(json.loads(raw))
+            return json.dumps({"result": {"limits": {"start": 0, "end": 0, "total": 0}}})
+
+        limits = {"start": 0, "end": 50}
+        self.assertIn("result", bridge.dispatch(self.request(
+            "VideoLibrary.GetMovieSets", {"limits": limits, "properties": ["title", "plot"]}), execute))
+        self.assertIn("result", bridge.dispatch(self.request(
+            "VideoLibrary.GetMovies", {"limits": limits, "filter": {"setid": 17}}), execute))
+        self.assertEqual(calls[-1]["params"]["filter"], {"setid": 17})
+        for params in ({"limits": limits, "filter": {"setid": True}},
+                       {"limits": limits, "filter": {"setid": 17}, "watchedOnly": True}):
+            self.assertIn("error", bridge.dispatch(self.request("VideoLibrary.GetMovies", params), execute))
+        self.assertEqual(len(calls), 2)
+
+    def test_ordered_video_query_rechecks_visible_items_and_every_page(self):
+        """A changed boundary or visible title must stop ordered playback before writes."""
+        reads = []
+        changed = False
+
+        def execute(raw):
+            """Serve confirmed Kodi pages and change the second pass when requested."""
+            request = json.loads(raw)
+            self.assertEqual(request["method"], "VideoLibrary.GetMovies")
+            self.assertEqual(request["params"]["sort"]["method"], "title")
+            start = request["params"]["limits"]["start"]
+            end = request["params"]["limits"]["end"]
+            reads.append((start, end))
+            movies = [{"movieid": i + 1} for i in range(start, end)]
+            if changed and len(reads) == 4:
+                movies[-1]["movieid"] = 200
+            return json.dumps({"result": {"movies": movies, "limits": {"start": start, "end": end, "total": 56}}})
+
+        query = {"method": "VideoLibrary.GetMovies",
+                 "query": {"sort": {"method": "title", "order": "ascending"}},
+                 "start": 2, "total": 56,
+                 "items": [{"kind": "movie", "id": i} for i in range(3, 51)]}
+        result = bridge.ordered_video_query(query, execute)
+        self.assertEqual([row["id"] for row in result], list(range(3, 57)))
+        self.assertEqual(reads, [(2, 52), (52, 56), (2, 52), (52, 56)])
+        reads.clear()
+        changed = True
+        with self.assertRaises(ValueError):
+            bridge.ordered_video_query(query, execute)
+
+    def test_tv_show_metadata_edit_requires_kodi_readback(self):
+        """Accept a show title edit only after Kodi reports that exact value."""
+        calls = []
+        confirmed = "Corrected title"
+
+        def execute(raw):
+            """Give the bridge explicit write acknowledgment and independent read-back."""
+            request = json.loads(raw)
+            calls.append((request["method"], request["params"]))
+            if request["method"] == "VideoLibrary.SetTVShowDetails":
+                return json.dumps({"result": "OK"})
+            self.assertEqual(request["method"], "VideoLibrary.GetTVShowDetails")
+            return json.dumps({"result": {"tvshowdetails": {"title": confirmed}}})
+
+        edit = self.request("VideoLibrary.SetTVShowDetails", {"tvshowid": 7, "details": {"title": "Corrected title"}})
+        self.assertEqual(bridge.dispatch(edit, execute)["result"]["ok"], True)
+        self.assertEqual(calls, [
+            ("VideoLibrary.SetTVShowDetails", {"tvshowid": 7, "title": "Corrected title"}),
+            ("VideoLibrary.GetTVShowDetails", {"tvshowid": 7, "properties": ["title"]}),
+        ])
+        confirmed = "Old title"
+        self.assertEqual(bridge.dispatch(edit, execute)["error"]["code"], -32000)
+        before = len(calls)
+        denied = self.request("VideoLibrary.SetTVShowDetails", {"tvshowid": 7, "details": {"file": "/some/path"}})
+        self.assertEqual(bridge.dispatch(denied, execute)["error"]["code"], -32602)
+        self.assertEqual(len(calls), before)
+
+    def test_music_video_browse_reads_bounded_kodi_rows(self):
+        """Exercise the actual frontend RPC and reject fields outside its read contract."""
+        calls = []
+
+        def execute(raw):
+            """Return a Kodi music-video identity for the supported page."""
+            calls.append(json.loads(raw))
+            return json.dumps({"result": {"musicvideos": [{"musicvideoid": 37, "title": "Fixture"}]}})
+
+        params = {"limits": {"start": 0, "end": 50}, "properties": ["title", "art"],
+                  "sort": {"method": "title", "order": "ascending", "ignorearticle": True}}
+        method = "VideoLibrary.GetMusicVideos"
+        reply = bridge.dispatch(self.request(method, params), execute)
+        self.assertEqual(reply["result"]["musicvideos"][0]["musicvideoid"], 37)
+        self.assertEqual(calls[0]["params"], params)
+        for invalid in (dict(params, properties=["file"]), dict(params, limits={"start": 0, "end": 51})):
+            self.assertEqual(bridge.dispatch(self.request(method, invalid), execute)["error"]["code"], -32602)
+        self.assertEqual(len(calls), 1)
+
     @unittest.skipUnless(os.name=="posix","Source transactions use the guest's descriptor-relative filesystem")
     def test_source_preview_stale_failure_recovery_and_profile_boundary(self):
         spec=importlib.util.spec_from_file_location("isolde_sources",Path(__file__).resolve().parents[1]/"kodi/service.isolde.bridge/sources.py")
@@ -269,6 +580,73 @@ class BridgeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):store.edit({'name':filename,'draft':draft,'revision':loaded['revision']})
                 self.assertEqual(store.load_smart(filename)['draft'],renamed)
             self.assertEqual(len(list(files.glob('*.xsp'))),3)
+            child = files / 'Child.xsp'
+            child.write_bytes(b'<smartplaylist type="movies"><name>Child</name><match>one</match>'
+                              b'<rule field="year" operator="is"><value>1990</value></rule>'
+                              b'<rule field="year" operator="is"><value>2000</value></rule></smartplaylist>')
+            nested_rule = {'field': 'playlist', 'operator': 'is', 'value': child.name}
+            nested = dict(draft, title='Nested example', rules=[nested_rule, draft['rules'][0]])
+
+            def preview_nested(raw):
+                """Require Kodi to receive a child OR group within the parent AND group."""
+                params = json.loads(raw)['params']
+                self.assertEqual(params['filter'], {'and': [{'or': [
+                    {'field':'year','operator':'is','value':'1990'}, {'field':'year','operator':'is','value':'2000'}]},
+                    draft['rules'][0]]})
+                return json.dumps({'result': {'movies': [], 'limits': {'start': 0, 'end': 0, 'total': 0}}})
+
+            before = set(files.iterdir())
+            self.assertEqual(store.preview({'draft': nested}, preview_nested)['total'], 0)
+            self.assertEqual(set(files.iterdir()), before)
+            nested_name = store.create({'draft': nested})['playlistName']
+            saved_nested = store.load_smart(nested_name)
+            self.assertEqual(saved_nested['draft'], nested)
+
+            def reopen_nested(raw):
+                """Represent Kodi's stale directory response followed by its validated library query."""
+                request = json.loads(raw)
+                if request['method'] == 'Files.GetDirectory':
+                    return json.dumps({'error': {'code': -32602}})
+                self.assertEqual(request['method'], 'VideoLibrary.GetMovies')
+                self.assertEqual(request['params']['filter']['and'][1], draft['rules'][0])
+                return json.dumps({'result': {'movies': [{'movieid': 22, 'title': 'Matching movie'}],
+                    'limits': {'start': 0, 'end': 1, 'total': 1}}})
+
+            page = bridge.dispatch(self.request('Isolde.GetPlaylistItems', {
+                'name': nested_name, 'kind': 'movies', 'start': 0, 'end': 50}), reopen_nested, playlists=store)
+            self.assertEqual(page['result']['movies'], [{
+                'movieid': 22, 'title': 'Matching movie', 'playlistMediaType': 'movie'}])
+            cycle = dict(nested, rules=[dict(nested_rule, value=nested_name)])
+            with self.assertRaisesRegex(ValueError, 'cyclic'):
+                store.edit({'name': nested_name, 'draft': cycle, 'revision': saved_nested['revision']})
+            self.assertEqual(store.load_smart(nested_name), saved_nested)
+            with self.assertRaisesRegex(ValueError, 'Another Kodi smart playlist'):
+                store.rename({'name': child.name, 'newName': 'New child.xsp'})
+            with self.assertRaisesRegex(ValueError, 'Another Kodi smart playlist'):
+                store.delete({'name': child.name})
+            store.rename_title(child.name, 'New display title')
+            self.assertEqual(store.load_smart(nested_name), saved_nested)
+            with self.assertRaisesRegex(ValueError, 'does not match another Kodi smart playlist filename'):
+                store.create({'draft': dict(draft, title=child.name)})
+            with self.assertRaisesRegex(ValueError, 'does not match another Kodi smart playlist filename'):
+                store.rename_title(nested_name, child.name.lower())
+            self.assertEqual(store.load_smart(nested_name), saved_nested)
+            imported = files / 'Imported.xsp'
+            for extra, description in (
+                    (b'<rule field="playlist" operator="is"><value>Kids</value></rule>', 'playlist is · Kids'),
+                    (b'<rule field="genre" operator="is"><value>Drama</value><value>Comedy</value></rule>',
+                     'genre is · Drama, Comedy'),
+                    (b'<limit>12</limit>', 'limit · 12')):
+                original = b'<smartplaylist type="movies"><name>Imported</name>' + extra + b'</smartplaylist>'
+                imported.write_bytes(original)
+                revision = hashlib.sha256(original).hexdigest()
+                self.assertEqual(store.load_smart(imported.name), {
+                    'inspection': {'title': 'Imported', 'rows': [description]}})
+                with self.assertRaises(ValueError):
+                    store.edit({'name': imported.name, 'draft': draft, 'revision': revision})
+                with self.assertRaises(ValueError):
+                    store.edit({'name': imported.name, 'view': 'all', 'value': '', 'revision': revision})
+                self.assertEqual(imported.read_bytes(), original)
 
     @unittest.skipUnless(os.name=="posix","Kodi playlist writes run inside the Linux guest")
     def test_create_playlist_is_kodi_owned_atomic_and_profile_bounded(self):
@@ -353,10 +731,134 @@ class BridgeTests(unittest.TestCase):
             store.reorderPlaylist({'name':member.name,'order':[2,0,1],'revision':order['revision']})
             self.assertEqual(member.read_text(),'#EXTM3U\n#EXTINF:3,Gamma\n/c.ogv\n#EXTINF:1,Alpha\n/a.ogv\n#EXTINF:2,Beta\n/b.ogv\n')
             with self.assertRaises(ValueError):store.reorderPlaylist({'name':member.name,'order':[0,1,2],'revision':order['revision']})
+            store.rename({'name':renamed,'title':'Shelf title'})
+            self.assertEqual(ET.fromstring((folder/renamed).read_bytes()).findtext('name'),'Shelf title')
+            self.assertEqual(ET.fromstring((folder/renamed).read_bytes()).findtext('rule/value'),'Fixture')
+            def lookup_member(raw):
+                """Return a real library path for the requested fixture ID."""
+                request=json.loads(raw)
+                self.assertEqual(request['method'],'VideoLibrary.GetEpisodeDetails')
+                self.assertEqual(request['params']['episodeid'],7)
+                return json.dumps({'result':{'episodedetails':{'episodeid':7,'title':'Local show','file':'/shows/local.ogv'}}})
+
+            revision=store.members({'name':member.name})['revision']
+            store.addPlaylistEntry({'name':member.name,'mediaType':'episode','mediaId':7,'revision':revision},lookup_member)
+            self.assertTrue(member.read_text().endswith('#EXTINF:-1,Local show\n/shows/local.ogv\n'))
+            with self.assertRaises(ValueError):store.removePlaylistEntry({'name':member.name,'index':3,'revision':revision})
+            store.removePlaylistEntry({'name':member.name,'index':3,'revision':store.members({'name':member.name})['revision']})
+            self.assertNotIn('/shows/local.ogv',member.read_text())
             foreign=Path(directory)/'untouched.xsp';foreign.write_text('untouched');link=folder/'Link.xsp';link.symlink_to(foreign)
             with self.assertRaises(OSError):store.delete({'name':link.name})
             self.assertEqual(foreign.read_text(),'untouched');link.unlink()
             store.delete({'name':renamed});self.assertFalse((folder/renamed).exists())
+
+    def test_pvr_group_writes_do_not_reach_kodi(self):
+        """Refuse unimplemented Kodi group mutations without forwarding the request."""
+        for method in ("Isolde.AddToGroup", "Isolde.RemoveFromGroup"):
+            request = self.request(method, {"id": 3, "memberid": 9, "type": "channel"})
+            reply = bridge.dispatch(request, lambda _: self.fail("Unsupported mutation reached Kodi"))
+            self.assertEqual(reply["error"]["code"], -32601)
+
+    def test_native_video_queue_save_reopen_and_failed_write_recovery(self):
+        """Verify legacy video snapshots still restore in order."""
+        self.check_native_queue_round_trip(False)
+
+    def test_native_audio_queue_save_reopen_and_failed_write_recovery(self):
+        """Verify audio writes stay in native queue zero and recover the prior order."""
+        self.check_native_queue_round_trip(True)
+
+    def check_native_queue_round_trip(self, audio):
+        """Exercise real playlist files and the private RPC contract with Kodi boundary fixtures."""
+        modules = {}
+        addon = Path(__file__).resolve().parents[1] / "kodi/service.isolde.bridge"
+        for name in ("playlists", "playback"):
+            spec = importlib.util.spec_from_file_location(name, addon / (name + ".py"))
+            modules[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(modules[name])
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            (profile / "playlists/video").mkdir(parents=True)
+            paths = {1: profile / "one.mkv", 2: profile / "two.mkv"}
+            for path in paths.values():
+                path.touch()
+            first, second = ("song", "song") if audio else ("movie", "episode")
+            queue = [(first, 1), (second, 2), (first, 1)]
+            adds_before_refusal = None
+            refuse_open = True
+
+            def execute(raw):
+                """Stand in for Kodi while verifying typed IDs and ordered queue writes."""
+                nonlocal adds_before_refusal
+                request = json.loads(raw)
+                method, params = request["method"], request["params"]
+                if method.startswith("Playlist."):
+                    self.assertEqual(params["playlistid"], 0 if audio else 1)
+                if method == "Playlist.GetItems":
+                    start, end = params["limits"]["start"], params["limits"]["end"]
+                    self.assertLessEqual(end - start, 50)
+                    rows = [{"type": kind, "id": ident, "file": str(paths[ident])}
+                            for kind, ident in queue[start:end]]
+                    result = {"items": rows, "limits": {"start": start, "end": start + len(rows), "total": len(queue)}}
+                elif method == "Player.GetActivePlayers":
+                    result = []
+                elif method == "Player.Open":
+                    self.assertEqual(queue, original)
+                    self.assertEqual(params["item"], {"playlistid": 0 if audio else 1, "position": 0})
+                    result = "refused" if refuse_open else "OK"
+                elif method == "Playlist.Clear":
+                    queue.clear()
+                    result = "OK"
+                elif method == "Playlist.Add":
+                    if audio:
+                        self.assertEqual(len(params["item"]), 1)
+                    if adds_before_refusal == 0:
+                        adds_before_refusal = None
+                        return json.dumps({"error": {"code": -32000}})
+                    if adds_before_refusal is not None:
+                        adds_before_refusal -= 1
+                    for item in params["item"]:
+                        key, ident = next(iter(item.items()))
+                        queue.append((key[:-2], ident))
+                    result = "OK"
+                else:
+                    kind = {"AudioLibrary.GetSongDetails": "song", "VideoLibrary.GetMovieDetails": "movie",
+                            "VideoLibrary.GetEpisodeDetails": "episode"}[method]
+                    self.assertEqual(kind == "song", audio)
+                    result = {kind + "details": {"file": str(paths[params[kind + "id"]])}}
+                return json.dumps({"result": result})
+
+            playback = modules["playback"].Playback(execute, lambda _: None, managed=True)
+            playlists = modules["playlists"].Playlists(profile, managed=True)
+            save_params = {"name": "Friday", **({"queue": "audio"} if audio else {})}
+            saved = bridge.dispatch(self.request("Isolde.SaveVideoQueue", save_params),
+                                    execute, playback=playback, playlists=playlists)["result"]
+            filename = saved["playlistName"]
+            original = queue[:]
+            saved_audio, rows = playlists.read_saved_queue(filename)
+            self.assertEqual(saved_audio, audio)
+            self.assertEqual([row[:2] for row in rows], original)
+            queue[:] = [(second, 2)]
+            adds_before_refusal = 1 if audio else 0
+            request = self.request("Isolde.RestoreVideoQueue", {"name": filename})
+            self.assertIn("error", bridge.dispatch(request, execute, playback=playback, playlists=playlists))
+            self.assertEqual(queue, [(second, 2)])
+            self.assertEqual(bridge.dispatch(request, execute, playback=playback, playlists=playlists)["result"],
+                             {"restored": True, "count": 3, **({"queue": "audio"} if audio else {})})
+            self.assertEqual(queue, original)
+            if audio:
+                append = self.request("Isolde.AppendVideoQueue", {
+                    "items": [{"kind": "song", "id": 1}, {"kind": "song", "id": 2}], "queue": "audio"})
+                self.assertEqual(bridge.dispatch(append, execute, playback=playback)["result"],
+                                 {"appended": True, "count": 2, "queue": "audio"})
+                self.assertEqual(queue, original + [("song", 1), ("song", 2)])
+            queue[:] = [(second, 2)]
+            play_request = self.request("Isolde.RestoreVideoQueue", {"name": filename, "play": True})
+            self.assertIn("error", bridge.dispatch(play_request, execute, playback=playback, playlists=playlists))
+            self.assertEqual(queue, [(second, 2)])
+            refuse_open = False
+            started = bridge.dispatch(play_request, execute, playback=playback, playlists=playlists)["result"]
+            self.assertEqual((started["state"], started["queueMediaType"], started["queueMediaId"]), ("starting", first, 1))
+            self.assertEqual(queue, original)
 
     def test_saved_playlist_catalog_and_members_are_read_only_and_bounded(self):
         calls=[]

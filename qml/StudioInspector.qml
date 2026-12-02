@@ -112,7 +112,8 @@ Item {
         const revision = session.document
         return model.surfaceAppearance(shellSurface, pageId)
     }
-    readonly property var tabs:editorMode?["Colors"]:pageMode?["Colors","Background","Layout","More","Header","Shell","Folder"]:structureType==="navigation"?["Content","Actions","More"]:structureType==="section"?["Content","Appearance","Layout","Actions","More"]:(["Content","Appearance","Layout","Accessibility","More"].concat(current && current.appCollection?["Folder"]:[])).concat(current && current.contentSlot?["Slots"]:[])
+    readonly property bool pageHasSlots: (page && page.items || []).some(item => item.contentSlot && item.contentSlot.id)
+    readonly property var tabs:editorMode?["Colors"]:pageMode?["Colors","Background","Layout","More","Header","Shell","Folder"].concat(pageHasSlots?["Slots"]:[]):structureType==="navigation"?["Content","Actions","More"]:structureType==="section"?["Content","Appearance","Layout","Actions","More"]:(["Content","Appearance","Layout","Accessibility","More"].concat(current && current.appCollection?["Folder"]:[])).concat(current && current.contentSlot?["Slots"]:[])
     readonly property var targets:!page?[]:structureType?((structureType==="section"?page.categories:page.composition.navigation) || []).filter(i=>i.id===structureId).map(i=>Object.assign({},i,{componentType:structureType})):(page.items || []).filter(i=>selectedIds.indexOf(i.id)>=0)
     readonly property var current:targets[0] || null
     readonly property var actions:session?session.availableActions:[]
@@ -421,7 +422,7 @@ Item {
     function labels(){
         if(view==="headerGroups")return headerGroups.map(group=>group.label)
         if(view==="headerFields")return headerFields().map(field=>field.label+": "+summary(field)).concat(["Back to header groups"])
-        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"]:simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[])
+        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"].concat(pageHasSlots?[qsTr("Content slots")]:[]):simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[])
         if(view==="theme")return themeGroups.map(g=>g.label+(themeOverrides(g)?" · "+themeOverrides(g)+" custom colors":" · Linked")).concat(["Color schemes","Advanced colors","Back"])
         if(view==="themeRoles")return themeGroup.roles.map(r=>r.label+" · "+((rawPage.theme || {})[r.key]===undefined?"Uses "+themeGroup.label:"Custom")).concat(["Use theme color for this group","Back"])
         if(view==="schemes")return (simpleSettings.schemes || []).map(s=>s.name).concat(["Cancel"])
@@ -468,7 +469,16 @@ if(view==="colorWheel")return ["Back"]
             return
         }
         if(view==="simple"){
-            if(pageMode){if(selected===0){view="theme";selected=0}else if(selected===1)openBasicTab("Background");else if(selected===2)openBasicTab("Header");else if(selected===3)openBasicTab("Layout");else if(selected===5)openBasicTab("Folder");else showDetails();return}
+            if(pageMode){
+                if(selected===0){view="theme";selected=0}
+                else if(selected===1)openBasicTab("Background")
+                else if(selected===2)openBasicTab("Header")
+                else if(selected===3)openBasicTab("Layout")
+                else if(selected===5)openBasicTab("Folder")
+                else if(selected===6 && pageHasSlots){view="slotInspector";tab=tabs.indexOf("Slots")}
+                else showDetails()
+                return
+            }
             if(selected<simpleFields.length){fieldReturnView="simple";activateField(simpleFields[selected]);return}
             if(selected===simpleFields.length){view="stylePresets";selected=0;return}
             if(selected===simpleFields.length+1){operation("geometry");return}
@@ -899,7 +909,8 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         }
     }
     StudioSlotInspector {id:slotInspector;anchors.fill:parent;visible:root.view==="slotInspector";session:root.session;page:root.page;pageId:root.pageId;options:root.options;appearance:root.appearance;selectedIds:root.selectedIds
-        onClosed:{root.view=root.fieldReturnView;root.selected=root.returnSelection}
+        // Restore the exact opener whether Slots was selected from simple or advanced controls.
+        onClosed:{root.view=root.detailsOpen?"tabs":"simple";root.selected=root.detailsOpen?root.tab:6}
         onOperation:name=>root.operation(name)
     }
 }

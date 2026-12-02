@@ -366,7 +366,27 @@ Item {
         if(stressScenario==="long")return Object.assign({},item,{name:layoutModel.studioOptions.stressTitle})
         if(stressScenario==="missing")return Object.assign({},item,{customLogo:"",logoSource:""})
         return mode==="inspector" && inspector.editingState!=="base" && (inspector.structureType==="section"?item.categoryId===inspector.structureId:inspector.selectedIds.indexOf(item.id)>=0)?Object.assign({},item,{designState:inspector.editingState}):item}
+    // Route slot editing through the same component inspector and placement review as the canvas.
     function inspectorOperation(name){
+        if(name.startsWith("slot-")){
+            const delimiter=name.indexOf(":")
+            const action=name.slice(0,delimiter)
+            const target=items.find(item=>item.id===name.slice(delimiter+1))
+            if(!target)return
+            selectedId=target.id
+            toolbarFocus=false
+            if(action==="slot-default"){
+                context(16)
+                if(mode==="groupDestination"){
+                    inspectorReturn=true
+                    chooseGroupDestination(0)
+                }
+            }else{
+                openInspector(false)
+                inspector.openBasicTab(action==="slot-appearance"?"Appearance":"Content")
+            }
+            return
+        }
         if(name==="editableMenu"){
             const menu=(page.items || []).find(item=>item.family==="page-menu")
             if(menu){selectedId=menu.id;toolbarFocus=false;openInspector(false)}

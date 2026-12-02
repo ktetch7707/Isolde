@@ -1,7 +1,7 @@
 {
   "playlistShelfChoices": [
-    { "name": "Movies \u00c2\u00b7 Kodi playlist", "kind": "movies" },
-    { "name": "Shows \u00c2\u00b7 Kodi playlist", "kind": "shows" }
+    { "name": "Movies \u00b7 Kodi playlist", "kind": "movies" },
+    { "name": "Shows \u00b7 Kodi playlist", "kind": "shows" }
   ],
   "settingsNavigation": {
     "schemaVersion": 1,
@@ -4302,6 +4302,29 @@
         ]
       },
       { "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "episodeWatchedOutlineColor", "label": "Watched poster outline color", "type": "color", "fallback": "#42c776" },
+      { "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "detailsArtwork", "label": "Details artwork", "type": "toggle", "fallback": false },
+      { "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "detailsMetadata", "label": "Details supporting information", "type": "toggle", "fallback": true },
+      { "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "detailsPlot", "label": "Details description", "type": "toggle", "fallback": true },
+      {
+        "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "detailsArtFit",
+        "label": "Details artwork fit", "type": "choice", "fallback": "contain",
+        "choices": [
+          { "name": "Fit inside", "value": "contain" },
+          { "name": "Fill and crop", "value": "cover" }
+        ]
+      },
+      {
+        "schemaVersion": 1, "tab": "Shell", "scope": "surfaceTheme", "surface": "kodi", "key": "detailsArtRole",
+        "label": "Details artwork role", "type": "choice", "fallback": "poster",
+        "choices": [
+          { "name": "Poster", "value": "poster" },
+          { "name": "Fanart", "value": "fanart" },
+          { "name": "Banner", "value": "banner" },
+          { "name": "Landscape", "value": "landscape" },
+          { "name": "Clear logo", "value": "clearlogo" },
+          { "name": "Thumbnail", "value": "thumb" }
+        ]
+      },
       { "tab": "Shell", "scope": "surfaceTheme", "key": "surfaceColor", "label": "Surface", "type": "color" },
       { "tab": "Shell", "scope": "surfaceTheme", "key": "selectedColor", "label": "Selected surface", "type": "color" },
       { "tab": "Shell", "scope": "surfaceTheme", "key": "textColor", "label": "Text", "type": "color" },

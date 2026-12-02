@@ -24,6 +24,8 @@ class KodiArtwork final : public QObject
     }
     Q_INVOKABLE void
     load(const QString& kind, int id);
+    Q_INVOKABLE void
+    loadRole(const QString& kind, int id, const QString& role);
     void loadBackdrop(const QString& kind, int id);
     Q_INVOKABLE void
     clear();
