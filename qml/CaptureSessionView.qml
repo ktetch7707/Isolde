@@ -8,6 +8,7 @@ Item {
     property bool chooseInput: false
     property bool pendingSwitchConfirmation: true
     property bool selectionPending: false
+    property bool viewingDirect: false
     property var artworkResolver: null
     property var artworkConfiguration: ({})
     property var originRect: null
@@ -19,16 +20,27 @@ Item {
     function openSession(input, origin, geometry) {
         originId = origin || ""
         originRect = geometry || null
+        const legacyDirect = captureController.directCapture && Object.keys(captureController.directRoutes || {}).length === 0
+        if (legacyDirect && (input < 1 || input > 8)) input = 1
         chooseInput = input < 1 || input > 8
+        viewingDirect = false
         pendingSwitchConfirmation = true
         selectionPending = false
         open = true
         captureController.setVideoOutput(videoOutput)
-        if (!chooseInput) {
-            captureController.selectInput(input)
-            if (!captureController.switchInput(input))
-                chooseInput = true
+        if (!chooseInput && !launchInput(input))
+            chooseInput = true
+    }
+    // Keep confirmation tied to the route actually opened, rather than the highlighted input.
+    function launchInput(input) {
+        if (captureController.switchState === "sending") return false
+        const direct = captureController.isDirectInput(input)
+        const launched = captureController.openInput(input)
+        if (launched || direct) {
+            viewingDirect = direct
+            pendingSwitchConfirmation = !direct
         }
+        return launched || direct
     }
     function closeSession(goHome) {
         const origin = originId
@@ -64,19 +76,19 @@ Item {
             else if (command === inputManager.navigateDown || command === inputManager.navigateRight)
                 captureController.selectInput(captureController.selectedInput % 8 + 1)
             else if (command === inputManager.confirm) {
-                if (captureController.switchInput(captureController.selectedInput)) {
+                if (captureController.canOpenInput(captureController.selectedInput)
+                        && launchInput(captureController.selectedInput)) {
                     chooseInput = false
-                    pendingSwitchConfirmation = true
                 }
             }
             return
         }
-        if (command === inputManager.confirm && !selectionPending && captureController.switchState !== "sending"
-                && captureController.switchState !== "error"
+        if (command === inputManager.confirm && !selectionPending
+                && (viewingDirect || (captureController.switchState !== "sending"
+                && captureController.switchState !== "error"))
                 && (captureController.state === "no-signal" || captureController.state === "error"
                     || captureController.state === "device-missing" || captureController.state === "format-missing")) {
-            captureController.stopPreview()
-            captureController.startPreview()
+            captureController.retryInput()
             return
         }
         if (command === inputManager.navigateLeft) {
@@ -87,9 +99,9 @@ Item {
             selectionPending = true
         } else if (command === inputManager.confirm) {
             if (selectionPending || (pendingSwitchConfirmation && captureController.switchState === "error")) {
-                if (captureController.switchInput(captureController.selectedInput)) {
+                const input = captureController.selectedInput
+                if (captureController.canOpenInput(input) && launchInput(input)) {
                     selectionPending = false
-                    pendingSwitchConfirmation = true
                 }
             } else if (pendingSwitchConfirmation && captureController.switchState === "sent"
                        && captureController.state === "receiving-frames") {
@@ -147,14 +159,16 @@ Item {
             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             anchors.margins: 30; spacing: 8
             Text { text: root.inputHeading; color: "#FFFFFF"; font.pixelSize: 27; font.weight: Font.DemiBold }
-            Text { width: parent.width; text: captureController.status + " · " + captureController.switchStatus; color: "#D5DCE8"; font.pixelSize: 17; wrapMode: Text.WordWrap; elide: Text.ElideRight }
+            Text { width: parent.width; text: root.viewingDirect ? captureController.status : captureController.status + " · " + captureController.switchStatus; color: "#D5DCE8"; font.pixelSize: 17; wrapMode: Text.WordWrap; elide: Text.ElideRight }
             Text { visible: !!captureController.audioStatus; width: parent.width; text: captureController.audioStatus; color: captureController.audioState === "error" || captureController.audioState === "missing" ? "#FFB4AB" : "#D5DCE8"; font.pixelSize: 17; wrapMode: Text.WordWrap }
         }
     }
     Rectangle {
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
         height: 66; color: "#D2080C14"
-        Text { anchors.centerIn: parent; text: (root.selectionPending ? "OK Switch to selected input     Back / Home Return"
+        Text { anchors.centerIn: parent; text: (root.selectionPending ? "OK Open selected input     Back / Home Return"
+            : root.viewingDirect
+                ? (root.videoReady() ? "‹ / › Choose input     Back / Home Return" : "OK Retry preview     Back / Home Return")
             : root.pendingSwitchConfirmation && captureController.switchState === "error" ? "OK Retry switch     ‹ / › choose another input     Back / Home Return"
             : root.pendingSwitchConfirmation && captureController.switchState === "sending" ? "Sending switch command     ‹ / › choose another input     Back / Home Return"
             : captureController.state === "no-signal" || captureController.state === "error" || captureController.state === "device-missing" || captureController.state === "format-missing" ? "OK Retry preview     ‹ / › choose another input     Back / Home Return"
@@ -175,7 +189,7 @@ Item {
         Column {
             anchors.fill: parent; anchors.margins: 24; spacing: 14
             Text { text: "CHOOSE HDMI INPUT"; color: "#FFFFFF"; font.pixelSize: 29; font.weight: Font.DemiBold }
-            Text { text: captureController.switchStatus; width: parent.width; wrapMode: Text.WordWrap; color: "#C8D3E5"; font.pixelSize: 16 }
+            Text { text: "Choose a connected HDMI source."; width: parent.width; wrapMode: Text.WordWrap; color: "#C8D3E5"; font.pixelSize: 16 }
             ListView {
                 id: inputChoices
                 width: parent.width; height: parent.height - 118; clip: true; spacing: 6
@@ -189,11 +203,11 @@ Item {
                     border.width: index === captureController.selectedInput - 1 ? 2 : 1
                     border.color: index === captureController.selectedInput - 1 ? "#FFFFFF" : "#354462"
                     Text { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; color: "#FFFFFF"; font.pixelSize: 19 }
-                    Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; text: "HDMI " + modelData.number; color: "#C8D3E5"; font.pixelSize: 16 }
+                    Text { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.available ? "HDMI " + modelData.number : "Unavailable"; color: "#C8D3E5"; font.pixelSize: 16 }
                     MouseArea { anchors.fill: parent; onClicked: captureController.selectInput(index + 1) }
                 }
             }
-            Text { text: "↑ ↓ Choose · OK Switch · Back Return to Home"; color: "#C8D3E5"; font.pixelSize: 15 }
+            Text { text: "↑ ↓ Choose · OK Open · Back Return"; color: "#C8D3E5"; font.pixelSize: 15 }
         }
     }
     }

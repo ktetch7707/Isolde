@@ -265,6 +265,13 @@ ComponentContractTests::guideActionsValidateIdentityAndAppearance()
     QVERIFY(!error.isEmpty());
     QVERIFY(!ComponentSchema::validPresentation({{"guideRows", 2}}));
     QVERIFY(!ComponentSchema::validPresentation({{"guideMinutes", "120"}}));
+    // The author may hide every button; stored action IDs must be recognized and unique.
+    QVERIFY(ComponentSchema::validPresentation({{"guideToolbar", QVariantList{}}}));
+    QVERIFY(ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"manage", "now"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QString("now")}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"now", "now"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"settings"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{1}}}));
     QVERIFY(ComponentSchema::validPresentation({{"guideRows", 5},
                                                 {"guideMinutes", 120},
                                                 {"guideChannelWidth", 220},

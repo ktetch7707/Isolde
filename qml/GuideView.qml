@@ -3,6 +3,7 @@ import QtQuick
 Item {
     id:root
     objectName:"guideView"
+    SurfacePalette { id: guidePalette; appearance: root.appearance }
     required property var controller
     required property var dispatcher
     required property var options
@@ -10,6 +11,8 @@ Item {
     property var colorSettings:({})
     property var stationStyle:({})
     property bool open:false
+    property bool embedded:false
+    property bool overlayOnly:false
     property bool suppressed:false
     property string originId:""
     property var presentation:({})
@@ -23,6 +26,7 @@ Item {
     property real anchorUtc:nowUtc
     property real fromUtc:Math.floor(nowUtc/1800)*1800
     property int menuIndex:0
+    property bool newChannelFromManage:false
     property int fieldIndex:0
     property var draft:({})
     property string mediaKind:"episode"
@@ -78,7 +82,7 @@ Item {
     readonly property real fontSize:(presentation.labelSize || options.labelSize)*(appearance.typographyScale || 1)
     readonly property real gap:presentation.cardGap===undefined?options.gap:presentation.cardGap
     readonly property real radius:presentation.radius===undefined?options.radius:presentation.radius
-    readonly property bool overlay:(presentation.guideSurface || options.surface)==="overlay"
+    readonly property bool overlay:!embedded && (overlayOnly || (presentation.guideSurface || options.surface)==="overlay")
     readonly property bool inOverlay:overlay && !mode
     readonly property real overlayWidthFraction:(presentation.guideOverlayWidth===undefined?options.overlayWidth:presentation.guideOverlayWidth)/100
     readonly property real overlayHeightFraction:(presentation.guideOverlayHeight===undefined?options.overlayHeight:presentation.guideOverlayHeight)/100
@@ -87,9 +91,21 @@ Item {
     readonly property real overlayVertical:overlayPosition.startsWith("top")?0:overlayPosition.startsWith("bottom")?1:0.5
     readonly property int rowCount:inOverlay?(presentation.guideOverlayRows || options.overlayRows):(presentation.guideRows || options.rows)
     readonly property int minutes:presentation.guideMinutes || options.minutes
-    readonly property real channelWidth:presentation.guideChannelWidth || options.channelWidth
+    readonly property real channelWidth:embedded?Math.min(width/3,presentation.guideChannelWidth || options.channelWidth):presentation.guideChannelWidth || options.channelWidth
     readonly property bool labels:presentation.guideLabels===undefined?options.labels:presentation.guideLabels
     readonly property bool sourceBadges:presentation.guideSourceBadges===undefined?options.sourceBadges:presentation.guideSourceBadges
+    readonly property var toolbarButtons: {
+        const catalog=options.toolbar || []
+        const order=presentation.guideToolbar
+        const aliases=options.toolbarAliases || {}
+        return order===undefined ? catalog : Array.from(new Set(order.map(id=>aliases[id] || id)))
+            .map(id=>catalog.find(button=>button.id===id)).filter(Boolean)
+    }
+    onToolbarButtonsChanged: {
+        headerIndex=Math.max(0,Math.min(toolbarButtons.length-1,headerIndex))
+        if(!toolbarButtons.length)headerFocused=false
+    }
+    readonly property var authoredChannelIds:embedded?(presentation.guideChannels || "").split(",").map(id=>id.trim()).filter(Boolean):[]
     readonly property var channels:controller?controller.channels.filter(c=>matchesChannel(c)):[]
     readonly property var visibleRows:controller?controller.rows.filter(c=>matchesChannel(c)):[]
     readonly property var groupNames:collectGroups()
@@ -101,18 +117,31 @@ Item {
     readonly property bool previewCurrent:controller && controller.previewReady && JSON.stringify(controller.previewDefinition)===JSON.stringify(draft)
     readonly property var createFields:["Name: "+(draft.name || ""),"Channel number: "+(draft.number || ""),"Media: "+mediaKind,"Edit matching rules","Sequence: "+(draft.sequence || ""),"Clock: "+(draft.clock || "")+(draft.clockOffsetSeconds?" · Offset "+draft.clockOffsetSeconds/60+" minutes":""),"Preview matches",previewCurrent?(editRevision?"Save rules for unscheduled future slots":"Save channel"):"Preview these settings before saving","Schedule horizon, history and timezone","Cancel"].concat(controller.importReview.length?["Review imported media mappings"]:[]).concat(["Choose saved rule template…","Save draft as rule template…"])
     readonly property var menuRows:buildMenu()
+    readonly property var manageRows: [
+        {id:"create",label:qsTr("Create local channel")},
+        {id:"sources",label:qsTr("Add or manage sources")}
+    ].concat(controller ? controller.channels.map(channel=>({
+        id:"channel:"+channel.id,channelId:channel.id,
+        label:channel.number+" · "+channel.name+(channel.hidden?" · Hidden":"")+(channel.favorite?" · Favorite":"")
+    })) : []).concat([
+        {id:"import",label:qsTr("Import local channel package")},
+        {id:"diagnostics",label:qsTr("Guide diagnostics / missing programs")},
+        {id:"back",label:qsTr("Back")}
+    ])
     readonly property var repairItems:buildRepairItems()
     visible:open && !suppressed
+    clip:embedded
     signal closed(string origin)
     onControllerChanged:{open=false;mode="";draft={};blockDraft={};stationStyle={};feedDraft={instance:"",playlist:"",xmltv:"",url:"",name:""};packagePath="";packageSchedule=false;metadataDraft={};managedId="";sourceManagedId="";selectedChannelId="";pendingFocusChannelId="";originId="";selectedIndex=0;menuIndex=0;fieldIndex=0;editRevision=0;channelQuery="";sourceFilter="all";groupFilter="";favoritesOnly=false;moveIds=[];moveRevisions={};sourceSaving=false;metadataSaving=false;clockSaving=false;repairSaving=false;regenerationSaving=false;moveSaving=false;navigationError=""}
     function show(origin,style){showFocused(origin,style,"")}
     function showFocused(origin,style,focusChannelId){
         controller.beginGuidePaint()
-        originId=origin || "";presentation=style || {};open=true;mode="";headerFocused=true;headerIndex=0
+        originId=origin || "";presentation=style || {};open=true;mode="";headerFocused=toolbarButtons.length>0;headerIndex=0
         lastTunedChannelId=""
         nowUtc=Date.now()/1000;anchorUtc=nowUtc;fromUtc=Math.floor(nowUtc/1800)*1800;navigationError=""
         pendingFocusChannelId=focusChannelId || "";applyPendingFocus()
-        if(presentation.guideStart==="manage"){mode="manage";menuIndex=0}
+        newChannelFromManage=false
+        if(presentation.guideStart==="manage")openManage("create")
         if(controller.clockWarning){mode="deviceClock";menuIndex=0}
         loadWindow()
     }
@@ -125,15 +154,26 @@ Item {
         const index=channels.findIndex(c=>c.id===focusChannelId)
         selectedIndex=index>=0?index:0;selectedChannelId=selectedChannel?selectedChannel.id:""
         navigationError=index>=0?"":"The requested channel is no longer visible. Showing the nearest available channel."
-        headerFocused=index<0
+        headerFocused=index<0 && toolbarButtons.length>0
         return true
     }
     function close(){open=false;mode="";pendingFocusChannelId="";closed(originId)}
     function toggleSurface(){presentation=Object.assign({},presentation,{guideSurface:overlay?"full":"overlay"})}
-    function matchesChannel(c){return !c.hidden && (!favoritesOnly || c.favorite) && (!groupFilter || (c.groups || []).indexOf(groupFilter)>=0) && (sourceFilter==="all" || (sourceFilter==="pvr")===(!!c.owner)) && (!channelQuery || (String(c.number)+" "+c.name).toLocaleLowerCase().indexOf(channelQuery.toLocaleLowerCase())>=0)}
+    // Respect the component's authored lineup before applying temporary browsing filters.
+    function matchesChannel(c){
+        const group=presentation.guideGroup
+        const filter=presentation.guideFilter
+        return !c.hidden && (!embedded || ((!authoredChannelIds.length || authoredChannelIds.includes(c.id))
+            && (!group || (c.groups || []).includes(group))
+            && (filter!=="favorites" || c.favorite) && (filter!=="local" || !c.owner)
+            && (filter!=="connected" || !!c.owner)))
+            && (!favoritesOnly || c.favorite) && (!groupFilter || (c.groups || []).indexOf(groupFilter)>=0)
+            && (sourceFilter==="all" || (sourceFilter==="pvr")===(!!c.owner))
+            && (!channelQuery || (String(c.number)+" "+c.name).toLocaleLowerCase().indexOf(channelQuery.toLocaleLowerCase())>=0)
+    }
     function collectGroups(){let names=[];if(controller)for(const c of controller.channels)for(const group of c.groups || [])if(names.indexOf(group)<0)names.push(group);return names.sort()}
     function loadWindow(){if(controller){const all=controller.channels.filter(c=>!c.hidden);const index=selectedChannel?all.findIndex(c=>c.id===selectedChannel.id):0;controller.setWindow(Math.floor(fromUtc),Math.floor(fromUtc+minutes*60),Math.floor(Math.max(0,index)/50)*50)}}
-    function applyFilter(){selectedIndex=0;selectedChannelId=selectedChannel?selectedChannel.id:"";headerFocused=!channels.length;loadWindow()}
+    function applyFilter(){selectedIndex=0;selectedChannelId=selectedChannel?selectedChannel.id:"";headerFocused=!channels.length && toolbarButtons.length>0;loadWindow()}
     function pickChannel(index){selectedIndex=Math.max(0,Math.min(channels.length-1,index));selectedChannelId=selectedChannel?selectedChannel.id:"";if(controller && !controller.rows.some(c=>c.id===selectedChannelId))loadWindow()}
     function moveTimeline(delta){
         const programs=selectedRow?selectedRow.programs || []:[];const slot=selectedProgram
@@ -143,7 +183,6 @@ Item {
     function timeLabel(value){return new Date(value*1000).toLocaleTimeString(Qt.locale(),"hh:mm")}
     function buildMenu(){
         if(mode==="deviceClock")return ["Keep browsing cached listings","Use the reviewed current device clock for tuning"]
-        if(mode==="add")return ["Create local channel","Add source","Back"]
         if(mode==="schedule")return ["Future horizon: "+(draft.horizonDays===undefined?7:draft.horizonDays)+" days","Retained history: "+(draft.retentionDays===undefined?2:draft.retentionDays)+" days","Timezone: "+draft.timezone,"Back to channel draft","Calendar blocks, cooldown, filler and bumpers"]
         if(mode==="policy")return ["Repetition cooldown: "+((draft.schedule || {}).cooldownSeconds || 0)/60+" minutes","Filler rules"+((draft.schedule || {}).fillerRule?" · Set":" · Off"),"Bumper rules"+((draft.schedule || {}).bumperRule?" · Set":" · Off"),"Remove filler rules","Remove bumper rules"].concat(((draft.schedule || {}).blocks || []).map(b=>"Edit block: "+b.name)).concat(["Add calendar block","Back to schedule"])
         if(mode==="block")return ["Name: "+blockDraft.name,"Weekdays: "+blockDraft.days.map(d=>["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][d-1]).join(", "),"Start time: "+civilTime(blockDraft.startMinute),"End time: "+civilTime(blockDraft.endMinute),"First date: "+(blockDraft.fromDate || "Any"),"Last date: "+(blockDraft.toDate || "Any"),"Edit block matching rules","Use block in draft","Remove block","Cancel block changes"]
@@ -159,7 +198,7 @@ Item {
         if(mode==="feed")return ["Source ID: "+(feedDraft.instance || "Choose a stable unique name"),"M3U file: "+(feedDraft.playlist || "Absolute local path"),"XMLTV file: "+(feedDraft.xmltv || "Optional · no listings"),"Direct stream URL: "+(feedDraft.url || "Optional · replaces M3U file"),"Direct station name: "+(feedDraft.name || "Required with direct URL"),"Preview complete source · No changes until Import","Cancel"]
         if(mode==="sourceMapping")return ["Station number: "+controller.sourcePreview[sourceMappingIndex].definition.number,"XMLTV channel ID: "+(controller.sourcePreview[sourceMappingIndex].definition.source.epgId || "No listings"),"Back to lineup review"]
         if(mode==="sourcePreview")return controller.sourcePreviewReady?controller.sourcePreview.map(e=>"Source "+e.definition.source.number+" → "+e.definition.number+" · "+e.definition.name+" · "+e.programs.length+" listings").concat(["Import reviewed lineup","Cancel"]):[controller.busy?"Reading channels and listings…":"Retry source preview","Cancel"]
-        if(mode==="manage")return (controller?controller.channels:[]).map(c=>c.number+" · "+c.name+(c.hidden?" · Hidden":"")+(c.favorite?" · Favorite":"")).concat(["Import local channel package","Guide diagnostics / missing programs","Back"])
+        if(mode==="manage")return manageRows.map(row=>row.label)
         if(mode==="import" || mode==="export")return ["Package file: "+(packagePath || "Absolute .json package or .xsp playlist path"),(mode==="export"?"Include":"Restore")+" cached schedule snapshot: "+(packageSchedule?"Yes":"No"),packagePath.toLowerCase().endsWith(".xsp")?(mode==="export"?"Export matching rules only · Use JSON to preserve the complete channel":"Import matching rules into a new channel draft"):(mode==="export"?"Save new package · Existing files are preserved":"Open as unsaved channel · Preview current Kodi matches before Save"),"Cancel"]
         if(mode==="move")return moveIds.map(id=>{const c=controller.channels.find(c=>c.id===id);return c?c.number+" · "+c.name:"Removed channel"})
         if(mode==="context"){const base=[managedChannel && managedChannel.favorite?"Remove favorite":"Favorite",managedChannel && managedChannel.hidden?"Show channel":"Hide channel","Move up","Move down","Rename","Channel number","Delete channel…"];const local=managedChannel && !managedChannel.owner;return base.concat(local?["Edit rules and sequencing","Regenerate future schedule…","Duplicate local channel"]:[]).concat(["Description","Channel groups"]).concat(local?["Repair selected program…","Adjust broadcast clock…","Export local channel…"]:[]).concat(["Station logo…","Station appearance…","Remove station logo"]).concat(managedChannel && managedChannel.owner==="kodi-pvr" && groupMedia?[qsTr("Edit Kodi group membership…")]:[]).concat(["Back"])}
@@ -188,13 +227,17 @@ Item {
     }
     function invokeHeader(){
         if(controller.busy && !controller.backgroundBusy)return
-        const id=options.toolbar[headerIndex].id
+        const id=toolbarButtons[headerIndex]?.id
+        if(!id)return
         if(id==="now"){if(controller.clockWarning){mode="deviceClock";menuIndex=0;return}nowUtc=Date.now()/1000;anchorUtc=nowUtc;fromUtc=Math.floor(nowUtc/1800)*1800;loadWindow()}
-        else if(id==="add"){mode="add";menuIndex=0}
-        else if(id==="manage"){mode="manage";menuIndex=0}
-        else if(id==="sources"){mode="sources";menuIndex=0}
+        else if(id==="manage")openManage("create")
         else if(id==="browse"){mode="browse";menuIndex=0}
         else close()
+    }
+    // Return to a stable task or channel after dismissing a management subview.
+    function openManage(id){
+        mode="manage"
+        menuIndex=Math.max(0,manageRows.findIndex(row=>row.id===id))
     }
     function buildRepairItems(){
         const review=controller?controller.repairReview:{};if(!review.slotId)return [{label:"Back",action:"back"}]
@@ -215,7 +258,7 @@ Item {
         if(mode==="clockReview")return "Review clock position · Saved programs stay unchanged"
         if(mode==="context")return managedChannel?managedChannel.name:"Channel options"
         if(mode==="create")return editRevision?"Edit local channel · Committed slots stay unchanged until explicit regeneration":"Create local channel · Unsaved draft"
-        const titles={add:"Add channel",sources:"Sources · App destinations do not supply channel listings",sourcePreview:"Review source channel mapping",manage:"Manage channels",move:"Move preview · D-pad reorders · Confirm applies · Back cancels",regenerate:"Regenerate future schedule",repair:"Repair selected program",repairConfirm:"Review program repair",numberConflict:"Channel number already in use",metadataReview:"Review channel changes",details:"Program details",browse:"Find channels and time",groupFilter:"Choose channel group",schedule:"Schedule policy · Unsaved draft",delete:"Remove only this guide channel and cached schedule? Media and Kodi stay unchanged.",discard:"Discard these unsaved channel edits?"}
+        const titles={sources:"Sources · App destinations do not supply channel listings",sourcePreview:"Review source channel mapping",manage:"Manage channels",move:"Move preview · D-pad reorders · Confirm applies · Back cancels",regenerate:"Regenerate future schedule",repair:"Repair selected program",repairConfirm:"Review program repair",numberConflict:"Channel number already in use",metadataReview:"Review channel changes",details:"Program details",browse:"Find channels and time",groupFilter:"Choose channel group",schedule:"Schedule policy · Unsaved draft",delete:"Remove only this guide channel and cached schedule? Media and Kodi stay unchanged.",discard:"Discard these unsaved channel edits?"}
         return titles[mode] || "Live TV options"
     }
     function invokeCreate(delta){
@@ -304,7 +347,7 @@ Item {
             if(menuIndex===0)policyKeyboard("packagePath",packagePath,mode)
             else if(menuIndex===1)packageSchedule=!packageSchedule
             else if(menuIndex===2){if(mode==="export")controller.exportChannel(managedId,packagePath,packageSchedule);else controller.previewImport(packagePath,packageSchedule)}
-            else{mode="manage";menuIndex=0}
+            else openManage(mode==="import"?"import":"channel:"+managedId)
         }else if(mode==="clock"){
             if(menuIndex<2)setClockDelta(clockDeltaSeconds+(menuIndex===0?-900:900))
             else if(menuIndex===2){editField="clockMinutes";keyboard.value=String(clockDeltaSeconds/60);keyboard.selectedIndex=0;keyboardReturn="clock";mode="keyboard"}
@@ -330,13 +373,10 @@ Item {
         }else if(mode==="groupFilter"){
             if(menuIndex<=groupNames.length){groupFilter=menuIndex===0?"":groupNames[menuIndex-1];applyFilter()}
             mode="browse";menuIndex=7
-        }else if(mode==="add"){
-            if(menuIndex===0){editRevision=0;draft=controller.newDefinition();mediaKind="episode";fieldIndex=0;mode="create"}
-            else if(menuIndex===1){mode="sources";menuIndex=0}else mode=""
         }else if(mode==="sources"){
             if(menuIndex<options.sources.length){const source=options.sources[menuIndex];sourceOriginIndex=menuIndex;feedSource=source.kind==="guide-feed";if(feedSource){mode="feed";menuIndex=0}else if(source.kind==="kodi-pvr"){if(controller.previewPvr()){mode="sourcePreview";menuIndex=0}}else if(dispatcher.dispatch(source.action,originId) && source.action.type==="settings")close()}
             else if(menuIndex===options.sources.length){mode="sourceManage";menuIndex=0}
-            else mode=""
+            else openManage("sources")
         }else if(mode==="feed"){
             if(menuIndex<5){editField=["instance","playlist","xmltv","url","name"][menuIndex];keyboard.value=feedDraft[editField];keyboard.selectedIndex=0;keyboardReturn="feed";mode="keyboard"}
             else if(menuIndex===5){if(controller.previewFeed(feedDraft.instance,feedDraft.playlist,feedDraft.xmltv,feedDraft.url,feedDraft.name)){mode="sourcePreview";menuIndex=0}}
@@ -354,14 +394,19 @@ Item {
         }else if(mode==="sourceEnable"){
             if(menuIndex>0)controller.setSourceEnabled(sourceManagedId,menuIndex===1);mode="sourceManage";menuIndex=0
         }else if(mode==="diagnostics"){
-            mode="manage";menuIndex=controller.channels.length+1
+            openManage("diagnostics")
         }else if(mode==="manage"){
-            if(menuIndex<controller.channels.length){managedId=controller.channels[menuIndex].id;mode="context";menuIndex=0}
-            else if(menuIndex===controller.channels.length){packagePath="";packageSchedule=false;mode="import";menuIndex=0}
-            else if(menuIndex===controller.channels.length+1){controller.readDiagnostics();mode="diagnostics";menuIndex=0}
+            const row=manageRows[menuIndex]
+            if(!row)return
+            if(row.id==="create"){
+                newChannelFromManage=true;editRevision=0;draft=controller.newDefinition();mediaKind="episode";fieldIndex=0;mode="create"
+            }else if(row.id==="sources"){mode="sources";menuIndex=0}
+            else if(row.channelId){managedId=row.channelId;mode="context";menuIndex=0}
+            else if(row.id==="import"){packagePath="";packageSchedule=false;mode="import";menuIndex=0}
+            else if(row.id==="diagnostics"){controller.readDiagnostics();mode="diagnostics";menuIndex=0}
             else mode=""
         }else if(mode==="context"){
-            const c=managedChannel;if(!c){mode="manage";menuIndex=0;return}
+            const c=managedChannel;if(!c){openManage("create");return}
             const extra=c.owner?9:15
             if(menuIndex===extra){editField="stationLogo";keyboard.value="";keyboard.selectedIndex=0;keyboardReturn="stationLogo";mode="keyboard";return}
             if(menuIndex===extra+1){stationStyle=Object.assign({},c.presentation || {});mode="stationStyle";menuIndex=0;return}
@@ -378,7 +423,7 @@ Item {
                 moveRevisions=revisions;mode="move";previewMove(direction)
             }else if(menuIndex===4 || menuIndex===5){editField=menuIndex===4?"name":"number";keyboard.value=String(c[editField]);keyboard.selectedIndex=0;keyboardReturn="metadataReview";mode="keyboard"}
             else if(menuIndex===6){mode="delete";menuIndex=0}
-            else if(menuIndex===7 && !c.owner){editRevision=c.revision;draft=controller.editableDefinition(c.id);mediaKind=kindFor(draft);fieldIndex=3;mode="create"}
+            else if(menuIndex===7 && !c.owner){newChannelFromManage=false;editRevision=c.revision;draft=controller.editableDefinition(c.id);mediaKind=kindFor(draft);fieldIndex=3;mode="create"}
             else if(menuIndex===8 && !c.owner){if(controller.previewRegeneration(c.id)){mode="regenerate";menuIndex=0}}
             else if(menuIndex===9 && !c.owner)controller.previewDuplicate(c.id,c.revision)
             else if(menuIndex===13 && !c.owner){clockDeltaSeconds=0;navigationError="";mode="clock";menuIndex=0}
@@ -389,7 +434,7 @@ Item {
                 if(!selectedProgram || selectedProgram.channelId!==managedId){navigationError="Select a program on this channel in the guide, then open Menu to repair it.";return}
                 if(controller.previewRepair(managedId,selectedProgram.id,c.revision)){mode="repair";menuIndex=0}
             }
-            else{mode="manage";menuIndex=0}
+            else openManage("channel:"+managedId)
         }else if(mode==="kodiGroups"){
             if(groupMedia.busy)return
             const group=groupMedia.channelGroups[menuIndex]
@@ -429,10 +474,13 @@ Item {
             if(menuIndex===1 && controller.regenerationReview.slotCount)regenerationSaving=controller.regenerate()
             else{mode="context";menuIndex=8}
         }else if(mode==="delete"){
-            if(menuIndex===1 && managedChannel)controller.remove(managedChannel.id,managedChannel.revision)
-            mode="manage";menuIndex=0
+            if(menuIndex===1 && managedChannel){
+                controller.remove(managedChannel.id,managedChannel.revision)
+                openManage("create")
+            }else openManage("channel:"+managedId)
         }else if(mode==="discard"){
-            if(menuIndex===0)mode="create";else{controller.cancel();mode=""}
+            if(menuIndex===0)mode="create"
+            else{controller.cancel();if(newChannelFromManage)openManage("create");else mode=""}
         }else if(mode==="metadataReview"){
             if(menuIndex===0 && managedChannel){
                 const conflict=editField==="number"?controller.channels.find(c=>c.id!==managedId && c.number===metadataDraft.number):null
@@ -483,7 +531,10 @@ Item {
             else if(mode==="sourceMapping"){mode="sourcePreview";menuIndex=sourceMappingIndex}
             else if(mode==="sourceEnable"){mode="sourceManage";menuIndex=0}
             else if(mode==="sourceManage"){mode="sources";menuIndex=options.sources.length}
-            else if(mode==="diagnostics"){mode="manage";menuIndex=controller.channels.length+1}
+            else if(mode==="sources")openManage("sources")
+            else if(mode==="diagnostics")openManage("diagnostics")
+            else if(mode==="import")openManage("import")
+            else if(mode==="export")openManage("channel:"+managedId)
             else if(mode==="stationStyle"){mode="context";menuIndex=managedChannel.owner?10:16}
             else if(mode==="remapChoices"){remapPage=Math.floor(remapItem/50)*50;mode="remap";menuIndex=remapItem-remapPage}
             else if(mode==="remap"){mode="create";fieldIndex=10}
@@ -496,7 +547,9 @@ Item {
             else if(mode==="schedule"){mode="create";fieldIndex=8}
             else if(mode==="kodiMembership"){mode="kodiGroups";menuIndex=membershipGroupIndex}
             else if(mode==="kodiGroups"){mode="context";menuIndex=12}
-            else if(mode==="create"){mode="discard";menuIndex=0}else if(mode==="context" || mode==="delete" || mode==="metadataReview"){mode="manage";menuIndex=0}else if(mode)mode="";else close()
+            else if(mode==="create"){mode="discard";menuIndex=0}
+            else if(mode==="context" || mode==="delete" || mode==="metadataReview")openManage("channel:"+managedId)
+            else if(mode)mode="";else close()
             return
         }
         if(controller.busy && !controller.backgroundBusy)return
@@ -520,39 +573,39 @@ Item {
             else if(command===inputManager.confirm)invokeMenu()
             return
         }
-        if(command===inputManager.menu){if(headerFocused){toggleSurface();return}if(selectedChannel){managedId=selectedChannel.id;mode="context"}else mode="add";menuIndex=0;return}
+        if(command===inputManager.menu){if(headerFocused && !embedded && !overlayOnly){toggleSurface();return}if(selectedChannel && !headerFocused){managedId=selectedChannel.id;mode="context";menuIndex=0}else openManage("create");return}
         if(headerFocused){
             if(command===inputManager.navigateLeft)headerIndex=Math.max(0,headerIndex-1)
-            else if(command===inputManager.navigateRight)headerIndex=Math.min(options.toolbar.length-1,headerIndex+1)
+            else if(command===inputManager.navigateRight)headerIndex=Math.min(toolbarButtons.length-1,headerIndex+1)
             else if(command===inputManager.navigateDown && channels.length){headerFocused=false;pickChannel(selectedIndex)}
             else if(command===inputManager.confirm)invokeHeader()
             return
         }
-        if(command===inputManager.navigateUp){if(selectedIndex===0)headerFocused=true;else pickChannel(selectedIndex-1)}
+        if(command===inputManager.navigateUp){if(selectedIndex===0)headerFocused=toolbarButtons.length>0;else pickChannel(selectedIndex-1)}
         else if(command===inputManager.navigateDown)pickChannel(selectedIndex+1)
         else if(command===inputManager.navigateLeft)moveTimeline(-1)
         else if(command===inputManager.navigateRight)moveTimeline(1)
         else if(command===inputManager.confirm){nowUtc=Date.now()/1000;if(selectedProgram && !(selectedProgram.displayStartUtc<=nowUtc && selectedProgram.displayEndUtc>nowUtc)){mode="details";menuIndex=0}else watch()}
     }
-    Connections {target:root.controller
-        function onDuplicatePrepared(value){root.editRevision=0;root.draft=value;root.mediaKind=root.kindFor(value);root.fieldIndex=0;root.mode="create"}
+    Connections {target:root.controller;enabled:root.open
+        function onDuplicatePrepared(value){root.newChannelFromManage=false;root.editRevision=0;root.draft=value;root.mediaKind=root.kindFor(value);root.fieldIndex=0;root.mode="create"}
         function onChannelCreated(id){root.mode="";root.nowUtc=Date.now()/1000;root.anchorUtc=root.nowUtc;root.fromUtc=Math.floor(root.nowUtc/1800)*1800;root.pendingFocusChannelId=id;root.applyPendingFocus();root.loadWindow()}
         function onChanged(){
             if(root.clockSaving && !root.controller.busy){root.clockSaving=false;if(!root.controller.errorString){root.mode="context";root.menuIndex=13;root.loadWindow()}}
             if(root.repairSaving && !root.controller.busy){root.repairSaving=false;if(!root.controller.errorString){root.mode="context";root.menuIndex=12}}
             if(root.regenerationSaving && !root.controller.busy){root.regenerationSaving=false;if(!root.controller.errorString){root.mode="context";root.menuIndex=8}}
             if(root.sourceSaving && !root.controller.busy){root.sourceSaving=false;if(!root.controller.errorString){root.mode="";root.loadWindow()}}
-            if(root.metadataSaving && !root.controller.busy){root.metadataSaving=false;if(!root.controller.errorString){root.mode="manage";root.menuIndex=Math.max(0,root.controller.channels.findIndex(c=>c.id===root.managedId))}}
+            if(root.metadataSaving && !root.controller.busy){root.metadataSaving=false;if(!root.controller.errorString)root.openManage("channel:"+root.managedId)}
             if(root.moveSaving && !root.controller.busy){root.moveSaving=false;if(!root.controller.errorString){root.moveIds=[];root.mode="context";root.menuIndex=2}}
             if(root.selectedChannelId){const index=root.channels.findIndex(c=>c.id===root.selectedChannelId);if(index>=0)root.selectedIndex=index;else if(root.selectedIndex>=root.channels.length)root.selectedIndex=Math.max(0,root.channels.length-1)}
             if(root.applyPendingFocus())root.loadWindow()
         }
     }
-    Timer {interval:30000;repeat:true;running:root.open;onTriggered:{root.nowUtc=Date.now()/1000;if(!root.controller.busy)root.loadWindow()}}
+    Timer {interval:30000;repeat:true;running:root.visible;onTriggered:{root.nowUtc=Date.now()/1000;if(!root.controller.busy)root.loadWindow()}}
     // Keep authored station lettering when it remains legible against the station surface.
     function stationTextColor(style) {
         const label = Qt.darker(style.labelColor || appearance.textColor, 1)
-        const backdrop = Qt.darker(appearance.backgroundStart || appearance.surfaceColor, 1)
+        const backdrop = Qt.darker(presentation.surfaceColor || guidePalette.surface, 1)
         const surface = style.surfaceColor ? Qt.darker(style.surfaceColor, 1) : backdrop
         const alpha = style.surfaceColor ? surface.a * (style.surfaceOpacity ?? 1) : 0
         const background = Qt.rgba(backdrop.r * (1 - alpha) + surface.r * alpha,
@@ -571,27 +624,73 @@ Item {
         return light > 0.179 ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(1, 1, 1, 1)
     }
 
-    Rectangle {anchors.fill:parent;radius:root.inOverlay?root.radius:0;color:root.appearance.backgroundStart || root.appearance.surfaceColor;opacity:root.presentation.surfaceOpacity===undefined?1:root.presentation.surfaceOpacity}
+    Rectangle {anchors.fill:parent;radius:root.inOverlay || root.embedded?root.radius:0;color:root.presentation.surfaceColor || guidePalette.surface;opacity:root.presentation.surfaceOpacity===undefined?1:root.presentation.surfaceOpacity}
     Column {
         anchors.fill:parent;anchors.margins:root.gap*2;spacing:root.gap
-        Text {width:parent.width;textFormat:Text.PlainText;text:"Live TV · "+root.timeLabel(root.nowUtc)+(root.headerFocused?" · Menu: "+(root.overlay?"Full guide":"Overlay"):"");font.pixelSize:root.fontSize*1.4;color:root.appearance.textColor;elide:Text.ElideRight}
-        Row {width:parent.width;height:root.fontSize*2.2;spacing:root.gap
-            Repeater {model:root.options.toolbar
-                delegate:Rectangle {required property var modelData;required property int index;width:(parent.width-root.gap*(root.options.toolbar.length-1))/root.options.toolbar.length;height:parent.height;radius:root.radius;color:root.appearance.surfaceColor;border.width:!root.mode && root.headerFocused && root.headerIndex===index?2:0;border.color:root.appearance.focusColor
-                    objectName:"guideHeader-"+modelData.id
-                    Accessible.role:Accessible.Button;Accessible.name:modelData.label;Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && root.headerFocused && root.headerIndex===index
-                    Accessible.onPressAction:{root.headerIndex=index;root.headerFocused=true;root.invokeHeader()}
-                    Text {anchors.fill:parent;anchors.margins:root.gap;textFormat:Text.PlainText;text:modelData.label;color:root.appearance.textColor;font.pixelSize:root.fontSize;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter}
-                    MouseArea {anchors.fill:parent;onClicked:{root.headerIndex=index;root.headerFocused=true;root.invokeHeader()}}
+        Text {visible:!root.embedded || !!root.presentation.label;width:parent.width;textFormat:Text.PlainText;text:root.embedded?(root.presentation.label || ""):(root.presentation.label || "Live TV")+" · "+root.timeLabel(root.nowUtc)+(root.headerFocused && !root.overlayOnly?" · Menu: "+(root.overlay?"Full guide":"Overlay"):"");font.pixelSize:root.fontSize*1.4;color:guidePalette.text;elide:Text.ElideRight}
+        Flickable {
+            id: toolbar
+            visible: root.toolbarButtons.length > 0
+            width: parent.width
+            height: actions.height
+            contentWidth: actions.width
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            // Keep the selected action visible when a narrow component scrolls its toolbar.
+            function revealAction(action) {
+                if (action.x < contentX) contentX = action.x
+                else if (action.x + action.width > contentX + width)
+                    contentX = action.x + action.width - width
+            }
+            Row {
+                id: actions
+                height: root.fontSize * 2.2
+                spacing: root.gap
+                Repeater {
+                    model: root.toolbarButtons
+                    delegate: Rectangle {
+                        id: actionButton
+                        required property var modelData
+                        required property int index
+                        readonly property bool current: !root.mode && root.headerFocused && root.headerIndex === index
+                        width: actionLabel.implicitWidth + root.gap * 4
+                        height: actions.height
+                        radius: root.radius
+                        color: current ? guidePalette.selected : "transparent"
+                        border.width: current ? (root.presentation.focusWidth || 2) : 0
+                        border.color: root.presentation.focusColor || guidePalette.selectedFocus
+                        objectName: "guideHeader-" + modelData.id
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.label
+                        Accessible.focusable: true
+                        Accessible.focused: root.visible && current
+                        Accessible.onPressAction: { root.headerIndex = index; root.headerFocused = true; root.invokeHeader() }
+                        onCurrentChanged: if (current) toolbar.revealAction(actionButton)
+                        Text {
+                            id: actionLabel
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: modelData.label
+                            color: actionButton.current ? guidePalette.selectedText : guidePalette.text
+                            font.family: guidePalette.fontFamily
+                            font.pixelSize: root.fontSize
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { root.headerIndex = index; root.headerFocused = true; root.invokeHeader() }
+                        }
+                    }
                 }
             }
         }
-        Text {width:parent.width;textFormat:Text.PlainText;text:root.selectedProgram?(root.selectedProgram.title+" · "+root.timeLabel(root.selectedProgram.displayStartUtc)+"–"+root.timeLabel(root.selectedProgram.displayEndUtc)):"Select a channel · Add creates local channels or connects sources";color:root.appearance.textColor;font.pixelSize:root.fontSize;elide:Text.ElideRight}
-        Item {width:parent.width;height:root.fontSize*1.4
-            Repeater {model:4;delegate:Text {required property int index;x:root.channelWidth+(parent.width-root.channelWidth)*index/4;text:root.timeLabel(root.fromUtc+root.minutes*60*index/4);color:root.appearance.mutedColor;font.pixelSize:root.fontSize*.8}}
+        Text {visible:!root.headerFocused && !!root.selectedProgram;width:parent.width;textFormat:Text.PlainText;text:root.selectedProgram?(root.selectedProgram.title+" · "+root.timeLabel(root.selectedProgram.displayStartUtc)+"–"+root.timeLabel(root.selectedProgram.displayEndUtc)):"";color:guidePalette.text;font.pixelSize:root.fontSize;elide:Text.ElideRight}
+        Item {visible:root.channels.length>0;width:parent.width;height:root.fontSize*1.6
+            Text {text:qsTr("Channels");color:guidePalette.muted;font.pixelSize:root.fontSize*.8;anchors.verticalCenter:parent.verticalCenter}
+            Repeater {model:4;delegate:Text {required property int index;x:root.channelWidth+(parent.width-root.channelWidth)*index/4;text:root.timeLabel(root.fromUtc+root.minutes*60*index/4);color:guidePalette.muted;font.pixelSize:root.fontSize*.8;anchors.verticalCenter:parent.verticalCenter}}
+            Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:guidePalette.outline;opacity:0.4}
         }
-        ListView {id:timeline;width:parent.width;height:Math.max(root.fontSize*3,parent.height-root.fontSize*12);clip:true;model:root.visibleRows;currentIndex:root.visibleRows.findIndex(c=>root.selectedChannel && c.id===root.selectedChannel.id);highlightMoveDuration:0;highlightRangeMode:ListView.ApplyRange
-            delegate:Item {required property var modelData;required property int index;width:timeline.width;height:timeline.height/root.rowCount
+        ListView {id:timeline;width:parent.width;height:Math.max(0,parent.height-y-(guideStatus.visible?guideStatus.height+root.gap:0));clip:true;model:root.visibleRows;currentIndex:root.visibleRows.findIndex(c=>root.selectedChannel && c.id===root.selectedChannel.id);highlightMoveDuration:0;highlightRangeMode:ListView.ApplyRange
+            delegate:Item {required property var modelData;required property int index;width:timeline.width;height:root.embedded?Math.max(root.fontSize*2.5+root.gap,timeline.height/root.rowCount):timeline.height/root.rowCount
                 objectName:"guideChannel-"+modelData.id
                 Accessible.role:Accessible.Button;Accessible.name:modelData.number+" · "+modelData.name;Accessible.description:modelData.sourceName+" · "+(modelData.current.title || "No current listings");Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && !root.headerFocused && !root.selectedProgram && root.selectedChannel && root.selectedChannel.id===modelData.id
                 Accessible.onPressAction:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.id));root.handleCommand(inputManager.confirm)}
@@ -610,21 +709,39 @@ Item {
                     property string sourceName:modelData.sourceName
                     Text {anchors.fill:parent;anchors.margins:root.gap;visible:!modelData.programs.length;textFormat:Text.PlainText;text:"No listings in this time window";color:root.appearance.mutedColor;font.pixelSize:root.fontSize}
                     Repeater {model:modelData.programs
-                        delegate:Rectangle {required property var modelData;x:(modelData.displayStartUtc-root.fromUtc)/(root.minutes*60)*parent.width;width:Math.max(1,(modelData.displayEndUtc-modelData.displayStartUtc)/(root.minutes*60)*parent.width-root.gap/2);height:parent.height-root.gap;radius:root.radius;color:root.appearance.surfaceColor;border.color:root.appearance.focusColor;border.width:!root.headerFocused && !root.mode && root.selectedProgram && root.selectedProgram.id===modelData.id?2:0
+                        delegate:Rectangle {required property var modelData;x:(modelData.displayStartUtc-root.fromUtc)/(root.minutes*60)*parent.width;width:Math.max(1,(modelData.displayEndUtc-modelData.displayStartUtc)/(root.minutes*60)*parent.width-root.gap/2);height:parent.height-root.gap;radius:root.radius;color:guidePalette.elevated;border.color:root.appearance.focusColor;border.width:!root.headerFocused && !root.mode && root.selectedProgram && root.selectedProgram.id===modelData.id?2:0
                             objectName:"guideProgram-"+modelData.id
                             Accessible.role:Accessible.Button;Accessible.name:modelData.title+" · "+root.timeLabel(modelData.displayStartUtc)+"–"+root.timeLabel(modelData.displayEndUtc);Accessible.description:parent.stationName+" · "+parent.sourceName+(modelData.status!=="ready"?" · Unavailable":"");Accessible.focusable:true;Accessible.focused:root.visible && !root.mode && !root.headerFocused && !!root.selectedProgram && root.selectedProgram.id===modelData.id
                             Accessible.onPressAction:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.channelId));root.anchorUtc=modelData.displayStartUtc;root.handleCommand(inputManager.confirm)}
-                            Text {anchors.fill:parent;anchors.margins:root.gap;visible:root.labels;textFormat:Text.PlainText;text:modelData.title+(modelData.status!=="ready"?" · Unavailable":"");color:root.appearance.textColor;font.pixelSize:root.fontSize;elide:Text.ElideRight;wrapMode:Text.WordWrap}
+                            Text {anchors.fill:parent;anchors.margins:root.gap;visible:root.labels;textFormat:Text.PlainText;text:modelData.title+(modelData.status!=="ready"?" · Unavailable":"");color:guidePalette.elevatedText;font.pixelSize:root.fontSize;elide:Text.ElideRight;wrapMode:Text.WordWrap}
                             MouseArea {anchors.fill:parent;onClicked:{root.headerFocused=false;root.pickChannel(root.channels.findIndex(c=>c.id===modelData.channelId));root.anchorUtc=modelData.displayStartUtc;root.handleCommand(inputManager.confirm)}}
                         }
                     }
                     Rectangle {x:(root.nowUtc-root.fromUtc)/(root.minutes*60)*parent.width;visible:x>=0 && x<parent.width;width:2;height:parent.height;color:root.appearance.focusColor}
                 }
             }
-            Text {anchors.centerIn:parent;width:parent.width;textFormat:Text.PlainText;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WordWrap;visible:!root.channels.length;text:root.controller.ready?(root.channelQuery || root.favoritesOnly || root.sourceFilter!=="all"?"No channels match. Use Find / time to clear filters.":"No visible channels. Add a local channel or use Manage to restore hidden channels."):root.controller.errorString || "Opening saved guide…";color:root.appearance.textColor;font.pixelSize:root.fontSize}
+            Column {
+                anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top
+                anchors.topMargin:root.gap*3
+                spacing:root.gap
+                visible:!root.channels.length
+                readonly property bool filtered: !!(root.channelQuery || root.favoritesOnly || root.sourceFilter!=="all" || root.groupFilter || root.authoredChannelIds.length || root.presentation.guideGroup || (root.presentation.guideFilter && root.presentation.guideFilter!=="all"))
+                Text {width:parent.width;textFormat:Text.PlainText;wrapMode:Text.WordWrap;text:!root.controller.ready?qsTr("Opening guide…"):parent.filtered?qsTr("No matching channels"):qsTr("No channels to show");color:guidePalette.text;font.pixelSize:root.fontSize*1.3;font.weight:Font.DemiBold}
+                Text {
+                    width:parent.width;textFormat:Text.PlainText;wrapMode:Text.WordWrap
+                    text:!root.controller.ready?"":parent.filtered?qsTr("Review your channel filters.")
+                        :root.toolbarButtons.some(button=>button.id==="manage")
+                            ?qsTr("Use Manage channels to create a channel or connect a source.")
+                            :qsTr("Press Menu to manage channels and sources.")
+                    color:guidePalette.muted;font.pixelSize:root.fontSize
+                }
+            }
         }
         Text {
+            id:guideStatus
             objectName: "guideStatusText"
+            visible:!root.embedded || root.tuning || !!root.controller.errorString || root.controller.busy
+                || root.playbackState==="failed" || !!(root.selectedRow && root.selectedRow.listingsTruncated)
             width: parent.width; textFormat: Text.PlainText
             text: root.tuning ? qsTr("Buffering channel… · Back cancels")
                 : root.controller.errorString ? root.controller.errorString

@@ -315,7 +315,7 @@ constexpr int MaxHomeLayoutColumns = 2;
 
 // Page composition bounds.
 constexpr int MaxNavigationTabs = 64;
-constexpr int MaxHeaderControls = 4;
+constexpr int MaxHeaderControls = 5;
 constexpr int MinDesignHeight = 480;
 constexpr int MaxDesignHeight = 1440;
 } // namespace
@@ -573,6 +573,7 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"guideFilter", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideGroup", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideChannels", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
+        {"guideToolbar", [](const QVariantMap& m, bool, bool) { return validPresentationGuideFields(m); }},
         {"styleId", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationStyleId(m); }},
         {"guideSurface", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideStart", [](const QVariantMap& m, bool, bool) { return validPresentationGuideFields(m); }},
@@ -1052,6 +1053,26 @@ ComponentSchema::validPresentationGuideFields(const QVariantMap& v)
 bool
 ComponentSchema::validPresentationGuideField(const QString& key, const QVariant& val)
 {
+    // Preserve the authored action order while bounding it to known Guide controls.
+    if (key == "guideToolbar")
+    {
+        // Old layouts may still carry Add and Sources; the toolbar folds them into Manage.
+        static const QSet<QString> supported{"now", "add", "manage", "sources", "browse", "close"};
+        if (val.metaType().id() != QMetaType::QVariantList)
+            return false;
+        const auto buttons = val.toList();
+        if (buttons.size() > supported.size())
+            return false;
+        QSet<QString> seen;
+        for (const auto& button : buttons)
+        {
+            const auto id = button.toString();
+            if (button.metaType().id() != QMetaType::QString || !supported.contains(id) || seen.contains(id))
+                return false;
+            seen.insert(id);
+        }
+        return true;
+    }
     if (val.metaType().id() != QMetaType::QString)
         return false;
     if (key == "guideArtSource")
@@ -1081,7 +1102,7 @@ bool
 ComponentSchema::validPresentationGuideVariant(const QVariant& val)
 {
     return QStringList{"mini", "now-playing", "on-now", "favorites", "preview", "upcoming",
-                       "guide"}.contains(val.toString());
+                       "guide", "timeline"}.contains(val.toString());
 }
 
 bool
@@ -1576,6 +1597,7 @@ ComponentSchema::validCompositionKeys(const QVariantMap& header)
                                     "sectionHeight",
                                     "background",
                                     "verticalScrolling",
+                                    "navigationWrap",
                                     "header",
                                     "designLibrary",
                                     "appGallery",
@@ -2063,7 +2085,7 @@ ComponentSchema::validCompositionHeaderControls(const QVariantMap& value)
     for (const auto& control : controls)
     {
         const auto id = control.toString();
-        if (!QStringList{"sources", "search", "settings", "edit"}.contains(id) || unique.contains(id))
+        if (!QStringList{"sources", "search", "settings", "edit", "manage-tv"}.contains(id) || unique.contains(id))
             return false;
         unique.insert(id);
     }
@@ -2080,7 +2102,7 @@ ComponentSchema::validCompositionVerticalScrolling(const QVariantMap& value)
 bool
 ComponentSchema::validCompositionBoolKeys(const QVariantMap& value)
 {
-    for (const auto& key : {"enabled", "fit", "showProfile", "showClock", "verticalScrolling"})
+    for (const auto& key : {"enabled", "fit", "showProfile", "showClock", "verticalScrolling", "navigationWrap"})
         if (value.contains(key) && value[key].metaType().id() != QMetaType::Bool)
             return false;
     return true;
@@ -2617,7 +2639,7 @@ ComponentSchema::validateInspectorField(const QVariantMap& field, QString* error
                                           "repair", "section", "visibility", "lock", "order",
                                           "typography", "historyApps", "editorColorsReset",
                                           "responsive", "sourcePolicy", "grid", "editableMenu",
-                                          "header", "headerEditor"};
+                                          "header", "headerEditor", "buttonList"};
     if (!field.contains("schemaVersion") || !versionOne(field))
     {
         reject(error, "Inspector field requires schemaVersion 1.");
@@ -3018,6 +3040,37 @@ ComponentSchema::editorActionCaptureArtworkApply(const QVariantMap& input, QStri
     return result;
 }
 
+// Keep receiver identity data bounded and outside declarative layout actions.
+bool
+ComponentSchema::validDirectCaptureRoutes(const QVariant& value)
+{
+    if (value.metaType().id() != QMetaType::QVariantMap)
+        return false;
+    const auto routes = value.toMap();
+    if (routes.size() > static_cast<qsizetype>(MaxHdmiInput))
+        return false;
+    for (auto it = routes.cbegin(); it != routes.cend(); ++it)
+    {
+        const int input = it.key().toInt();
+        if (input < MinHdmiInput || input > MaxHdmiInput || QString::number(input) != it.key() ||
+            it.value().metaType().id() != QMetaType::QVariantMap)
+            return false;
+        const auto route = it.value().toMap();
+        if (route.keys() != QStringList{"audioDeviceId", "captureDeviceId", "videoFormatKey"})
+            return false;
+        for (auto field = route.cbegin(); field != route.cend(); ++field)
+        {
+            if (field.value().metaType().id() != QMetaType::QString ||
+                field.value().toString().size() > (field.key() == "videoFormatKey" ? 256 : 512) ||
+                field.value().toString().contains(QChar::Null))
+                return false;
+        }
+        if (route.value("captureDeviceId").toString().isEmpty())
+            return false;
+    }
+    return true;
+}
+
 QVariantMap
 ComponentSchema::normalizeConfiguration(const QVariant& value, QString* error)
 {
@@ -3027,9 +3080,21 @@ ComponentSchema::normalizeConfiguration(const QVariant& value, QString* error)
         return {};
     }
     const auto configuration = value.toMap();
-    const QStringList keys{"audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate", "inputLabels",
+    QStringList keys{"audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate", "inputLabels",
                            "selectedInput", "serialPortName", "sessionReturn", "sessionTransition",
                            "transitionDuration", "videoFormatKey"};
+    if (configuration.contains("directCapture"))
+    {
+        if (configuration.value("directCapture").metaType().id() != QMetaType::Bool)
+            return reject(error, "Choose direct capture or an RS-232 switch.");
+        keys.append("directCapture");
+    }
+    if (configuration.contains("directRoutes"))
+    {
+        if (!validDirectCaptureRoutes(configuration.value("directRoutes")))
+            return reject(error, "Choose valid direct receiver mappings for HDMI inputs 1 to 8.");
+        keys.append("directRoutes");
+    }
     if (configuration.size() != keys.size())
         return reject(error, "Capture settings must include every staged field exactly once.");
     for (const auto& key : keys)

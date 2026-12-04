@@ -58,6 +58,8 @@ bool validCompositionAppGallerySort(const QVariant& val);
 bool validCompositionAppGalleryField(const QString& key, const QVariant& val);
 
 QVariantMap normalizeConfiguration(const QVariant& value, QString* error);
+// Validate the bounded direct receiver overrides shared by Settings and profile storage.
+bool validDirectCaptureRoutes(const QVariant& value);
 
 bool validSurfaceThemes(const QVariant& value);
 bool readableSurfaceThemes(const QVariantMap& home, const QVariantMap& origin);
@@ -695,9 +697,9 @@ bool validCompositionWallpaper(const QVariantMap& value);
  */
 bool validCompositionHeaderModeIdentity(const QVariantMap& value);
 
-/** Validates composition headerControls (unique, includes settings+edit).
- * @brief Validates composition headerControls (unique, includes settings+edit).
- * @details Checks that headerControls is a QVariantList, non-empty, size at most MaxHeaderControls, contains only known control IDs ("sources", "search", "settings", "edit"), no duplicates, and contains both "settings" and "edit".
+/** Validates the ordered composition header controls.
+ * @brief Keeps recovery reachable while allowing authored shortcuts.
+ * @details Requires a bounded, non-empty list of unique supported controls with Settings or Edit.
  * @param value The composition map.
  * @return true if headerControls is valid, false otherwise.
  */

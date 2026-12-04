@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "FocusNavigation.js" as FocusNavigation
 
 Item {
     id: root
@@ -288,8 +289,12 @@ Item {
         else if (open) mediaSearchTimer.restart()
     }
 
-    onResultsChanged: selectedIndex = Math.max(0, Math.min(selectedIndex, results.length - 1))
+    onResultsChanged: {
+        selectedIndex = Math.max(0, Math.min(selectedIndex, results.length - 1))
+        if (!results.length && focusArea === "results") focusArea = lastHeader
+    }
 
+    // Keep search focus on the same available entries that can receive Confirm.
     function handleCommand(command) {
         if (!open)
             return
@@ -306,13 +311,13 @@ Item {
             return
         }
         if(focusArea!=="results"){
-            if(command===inputManager.navigateRight && focusArea==="query"){focusArea="linguist";lastHeader="linguist"}
-            else if(command===inputManager.navigateRight && focusArea==="linguist" && searchSettings){focusArea="region";lastHeader="region"}
-            else if(command===inputManager.navigateRight && focusArea==="region" && searchSettings){focusArea="web";lastHeader="web"}
-            else if(command===inputManager.navigateLeft && focusArea==="web"){focusArea="region";lastHeader="region"}
-            else if(command===inputManager.navigateLeft && focusArea==="region"){focusArea="linguist";lastHeader="linguist"}
-            else if(command===inputManager.navigateLeft){focusArea="query";lastHeader="query"}
-            else if(command===inputManager.navigateDown)focusArea="results"
+            if(command===inputManager.navigateLeft || command===inputManager.navigateRight) {
+                const controls = searchSettings ? ["query","linguist","region","web"] : ["query","linguist"]
+                const next = FocusNavigation.step(controls.indexOf(focusArea), controls.length,
+                    command===inputManager.navigateRight ? 1 : -1)
+                if (next >= 0) { focusArea = controls[next]; lastHeader = focusArea }
+            }
+            else if(command===inputManager.navigateDown && results.length)focusArea="results"
             else if(command===inputManager.confirm){
                 if(focusArea==="web"){if(searchSettings)searchSettings.toggleWebEnabled()}
                 else if(focusArea==="linguist"){linguistRequested()}
@@ -404,7 +409,7 @@ Item {
                 Text {font.family:shell.fontFamily;anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter; text: "Search"; color: root.ink; font.pixelSize: 34*(root.appearance.typographyScale || 1); font.weight: Font.DemiBold}
                 Button {
                     id:linguistButton;objectName:"searchLinguistOpen"
-                    anchors.right:regionChoice.left;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter
+                    anchors.right:root.searchSettings ? regionChoice.left : parent.right;anchors.rightMargin:10;anchors.verticalCenter:parent.verticalCenter
                     text:"Linguist";Accessible.name:"Open Isolde Linguist subtitle queue"
                     background:Rectangle {color:"transparent";radius:8;border.width:root.focusArea==="linguist"?2:0;border.color:root.searchFocusInk}
                     contentItem:Text {font.family:shell.fontFamily;text:linguistButton.text;color:root.ink;font.pixelSize:18*(root.appearance.typographyScale || 1);verticalAlignment:Text.AlignVCenter}
@@ -424,6 +429,7 @@ Item {
                 }
                 Button {
                     id:regionChoice;objectName:"searchDiscoveryRegion"
+                    visible:!!root.searchSettings
                     anchors.right:webSwitch.left;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
                     width:112;height:42
                     text:root.searchSettings?root.searchSettings.discoveryRegion:"US"

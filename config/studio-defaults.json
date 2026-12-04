@@ -60,13 +60,29 @@
     ]
   },
   "headerLabels": {
-    "sources": "Sources"
+    "sources": "Sources",
+    "manage-tv": "Manage TV channels"
   },
+  "headerIcons": {
+    "manage-tv": "tv"
+  },
+  "headerButtonChoices": [
+    {"id":"search","label":"Search"},
+    {"id":"settings","label":"Settings"},
+    {"id":"edit","label":"Edit Home"},
+    {"id":"sources","label":"Sources"},
+    {"id":"manage-tv","label":"Manage TV channels"}
+  ],
   "headerActions": {
     "sources": {
       "schemaVersion": 1,
       "type": "settings",
       "section": 2
+    },
+    "manage-tv": {
+      "schemaVersion": 1,
+      "type": "open-guide",
+      "presentation": {"guideStart": "manage"}
     }
   },
   "sourcePolicyFields": [
@@ -291,6 +307,7 @@
       "clock"
     ],
     "basicPageLayout": [
+      "navigationWrap",
       "verticalScrolling",
       "grid",
       "pageNavigation",
@@ -314,7 +331,8 @@
       "action",
       "historyApps",
       "addChild",
-      "guideFilter"
+      "guideFilter",
+      "guideToolbar"
     ],
     "basicAppearance": [
       "surfaceColor",
@@ -421,6 +439,8 @@
         "settingsVisible",
         "editVisible",
         "sourcesVisible",
+        "manageTvVisible",
+        "headerControls",
         "sourcePolicy"
       ]
     },
@@ -512,11 +532,10 @@
     "overlayPosition": "bottom-center",
     "sourceBadges": true,
     "labels": true,
+    "toolbarAliases": {"add": "manage", "sources": "manage"},
     "toolbar": [
       { "id": "now", "label": "Now" },
-      { "id": "add", "label": "Add" },
       { "id": "manage", "label": "Manage channels" },
-      { "id": "sources", "label": "Sources" },
       { "id": "browse", "label": "Find / time" },
       { "id": "close", "label": "Back" }
     ],
@@ -1248,7 +1267,7 @@
         "cardGap": 8,
         "focusWidth": 2,
         "surfaceOpacity": 1,
-        "guideVariant": "mini",
+        "guideVariant": "timeline",
         "guideArtSource": "program",
         "guideFilter": "all",
         "guideGroup": "",
@@ -1258,7 +1277,6 @@
         "guideChannelWidth": 220,
         "guideLabels": true,
         "guideSourceBadges": true,
-        "guideSurface": "full",
         "guideOverlayWidth": 95,
         "guideOverlayHeight": 72,
         "guideOverlayRows": 3,
@@ -3117,7 +3135,7 @@
         "tab": "Layout",
         "scope": "presentation",
         "key": "guideVariant",
-        "label": "Channel widget",
+        "label": "Guide display",
         "type": "choice",
         "types": [
           "library"
@@ -3132,9 +3150,20 @@
           "favorites",
           "preview",
           "upcoming",
-          "guide"
+          "guide",
+          "timeline"
         ],
-        "fallback": "mini",
+        "fallback": "timeline",
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "guideToolbar",
+        "label": "Guide toolbar buttons",
+        "type": "buttonList",
+        "types": ["library"],
+        "families": ["tv-guide"],
         "schemaVersion": 1
       },
       {
@@ -3184,25 +3213,6 @@
         "families": [
           "tv-guide"
         ],
-        "schemaVersion": 1
-      },
-      {
-        "tab": "Layout",
-        "scope": "presentation",
-        "key": "guideSurface",
-        "label": "Open guide as",
-        "type": "choice",
-        "types": [
-          "library"
-        ],
-        "families": [
-          "tv-guide"
-        ],
-        "choices": [
-          "full",
-          "overlay"
-        ],
-        "fallback": "full",
         "schemaVersion": 1
       },
       {
@@ -4450,6 +4460,7 @@
       },
       { "tab": "Background", "scope": "background", "key": "crop", "label": "Crop / focal point", "type": "crop" },
       { "tab": "Layout", "scope": "composition", "key": "verticalScrolling", "label": "Allow vertical scrolling", "type": "scrolling", "fallback": false },
+      { "tab": "Layout", "scope": "composition", "key": "navigationWrap", "label": "Wrap navigation at page edges", "type": "toggle", "fallback": false },
       { "tab": "Layout", "scope": "composition", "key": "grid", "label": "Grid / scrolling sections", "type": "grid" },
       {
         "tab": "Layout",
@@ -4625,11 +4636,12 @@
         ],
         "fallback": "ddd, MMM d"
       },
-      { "tab": "Header", "scope": "composition", "key": "headerControls", "label": "Search and Settings", "type": "header", "needsComposition": true },
+      { "tab": "Header", "scope": "composition", "key": "headerControls", "label": "Header buttons", "type": "buttonList", "needsComposition": true },
       { "tab": "Header", "scope": "headerVisibility", "key": "searchVisible", "controlId": "search", "label": "Show Search", "type": "toggle", "needsComposition": true },
       { "tab": "Header", "scope": "headerVisibility", "key": "settingsVisible", "controlId": "settings", "label": "Show Settings", "type": "toggle", "needsComposition": true },
       { "tab": "Header", "scope": "headerVisibility", "key": "editVisible", "controlId": "edit", "label": "Show Edit Home", "type": "toggle", "needsComposition": true },
       { "tab": "Header", "scope": "headerVisibility", "key": "sourcesVisible", "controlId": "sources", "label": "Show Sources", "type": "toggle", "needsComposition": true },
+      { "tab": "Header", "scope": "headerVisibility", "key": "manageTvVisible", "controlId": "manage-tv", "label": "Show Manage TV channels", "type": "toggle", "needsComposition": true },
       {
         "tab": "Header",
         "scope": "headerStyle",

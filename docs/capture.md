@@ -1,6 +1,12 @@
 # HDMI capture and input switching
 
-Isolde's capture path uses one USB/UVC video capture card and an optional RS-232-controlled HDMI switch. The switch chooses which upstream HDMI source reaches the card. Isolde previews the card's video inside its own interface; it does not open a desktop capture application.
+Isolde's capture path uses one USB/UVC video capture card. Connect a source directly to the card or use an RS-232-controlled HDMI switch to choose among upstream sources. Isolde previews the card's video inside its own interface.
+
+For direct capture, connect the HDMI source to the card and the card to Isolde by USB. In **Settings → System → HDMI Inputs**, use **Receiver mapping for** to choose a numbered HDMI card, then select **Direct receiver**, optional **Direct video format**, and optional **Direct audio input**. **Preview direct receiver** tests the staged route. Apply the draft, then open the numbered card from Home or a compatible custom page. Back returns to the launch location by default.
+
+Each numbered card can have its own direct receiver. Choose **Use connection type** under **Direct receiver** to remove an override. With **RS-232 switch** selected as the connection type, unassigned cards use the shared switched receiver. The existing **Direct capture · HDMI 1** setting still provides a direct HDMI 1 route for profiles using that setup. Isolde opens one receiver at a time. A saved receiver that disconnects retains its mapping and becomes unavailable until it returns with the same identity and format, or you remap it.
+
+Capture settings are saved per profile. Existing installations use their old capture settings as defaults until a profile saves its own settings.
 
 ## Before setup
 
@@ -30,11 +36,11 @@ The editor submits versioned `capture-apply`, `capture-switch-input`, preview, c
 
 **Suggest connected devices** stages a video card, audio input, or serial port only where exactly one of that kind is present. It does not identify whether the device belongs to the switch or capture card and never saves or sends a command; review the selections before applying.
 
-On the default Home screen, HDMI 1 through HDMI 8 are visible but unavailable until a capture card, connected serial port, and valid switch command are configured. To add or rename a shortcut, use **Customize Home → Add tile → HDMI input**. Enter an input number from 1 to 8 with the on-screen keyboard.
+In RS-232 mode, the default HDMI 1 through HDMI 8 cards become available after a capture card, connected serial port, and valid switch command are configured. To add or rename a shortcut, use **Customize Home → Add tile → HDMI input**. Enter an input number from 1 to 8 with the on-screen keyboard.
 
 ## Session controls and status
 
-From an available Home input tile, Isolde sends the configured command and opens the full-screen preview. Apps declared as capture surfaces open the same eight-input picker first, without guessing which physical input the app uses. Left/Right chooses another input in a direct session; OK sends that input's command. After a switch, the heading remains **Verifying input** until video frames arrive and the user confirms the visible picture with OK. Back stops capture and returns to the launch location by default; **Back returns to** can instead choose Home. Home always returns to Home.
+An available Home input tile opens full-screen. A direct route opens its receiver immediately. A switched route sends the configured command and shows **Verifying input** until video frames arrive and the user confirms the picture with OK. Apps declared as capture surfaces open the eight-input picker when choosing among routes. Left/Right highlights another input, and OK opens it. Back stops capture and returns to the launch location by default. **Back returns to** can instead choose Home, and the Home command always returns to Home.
 
 Choose Instant, Fade, Slide, or Expand and a 200–350 ms duration in HDMI Inputs; the global Reduced Motion setting makes these transitions instant. Expand is the default and uses the visible originating Home or page tile bounds when available, falling back to a centered expansion otherwise. While the picture is masked, an HDMI shortcut's existing managed custom tile artwork can be shown for its matching input; the originating shortcut takes priority, then matching shortcuts on the current page or Home. Otherwise a neutral background is shown. Switching to another input never reuses artwork belonging to the original input.
 
@@ -50,7 +56,7 @@ The switch protocol is model-specific. Isolde does not guess a protocol, infer t
 
 The current software foundation discovers devices, previews via Qt Multimedia's GStreamer-backed camera path, routes audio where the installed Qt version supports it, sends bounded asynchronous RS-232 commands, and reports frame arrival/loss. No capture card or switch is available in the development environment, so device compatibility, input mapping, actual signal detection, latency, resolution changes, frame pacing, audio sync, hotplug, and long-duration operation remain unqualified. Test these on the intended hardware before advertising the inputs as supported.
 
-Video capture and audio monitoring use independently injectable adapters; the supplied Qt adapters share a Qt capture-session bridge, and Qt versions before 6.8 are explicitly video-only. Native and installed virtual-device journeys have not validated these paths.
+Video capture and audio monitoring use independently injectable adapters; the supplied Qt adapters share a Qt capture-session bridge, and Qt versions before 6.8 are explicitly video-only. The exact current VM candidate validates these paths through bounded virtual capture, serial, audio and editor fixtures, including cancellation, reconnect, preview, route confirmation and honest failure states. These software passes do not qualify physical capture models, switches, timings or HDMI output.
 
 ## H04 hardware matrix and numeric procedure
 

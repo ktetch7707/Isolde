@@ -236,6 +236,11 @@ Window {
         if (setupState.complete && ambientSettings.enabled && !ambientActive) idleTimer.restart()
     }
 
+    Connections {
+        target: typeof localCast === "undefined" ? null : localCast
+        function onRemoteCommand(command) { window.handleCommand(command) }
+    }
+
     function handleCommand(command) {
         if (sessionManager.active && sessionManager.currentAppType === "settings" && settings.remoteEditing) {
             settings.handleCommand(command); return
@@ -685,6 +690,7 @@ Window {
     property var linguistSearchReturn:null
     GuideView {
         id:tvGuide
+        overlayOnly:true
         readonly property real availableWidth:Math.max(1,(parent.width-2*window.safeAreaPixels)/window.uiScaleFactor)
         readonly property real availableHeight:Math.max(1,(parent.height-2*window.safeAreaPixels)/window.uiScaleFactor)
         x:window.safeAreaPixels+(availableWidth-width)*window.uiScaleFactor*overlayHorizontal
@@ -733,7 +739,7 @@ Window {
             open = false
             if (window.searchFromGallery) {
                 window.searchFromGallery = false
-                allApps.resumeAfterApp()
+                allApps.resumeAfterApp(true)
             }
         }
         onLinguistRequested: {
@@ -929,7 +935,8 @@ Window {
             allApps.showForOrigin(originId)
         }
         function onSearchRequested(originId) { window.openSearchFromPage() }
-        function onGuideRequested(origin,presentation,focusChannelId){window.guideSearchReturn=window.pendingGuideSearchReturn;commandCenter.open=false;if((presentation.guideSurface || homeLayout.studioOptions.guide.surface)!=="overlay")kodiLibrary.open=false;tvGuide.showFocused(origin,presentation,focusChannelId)}
+        // Existing shortcuts and search results open over the surface they came from.
+        function onGuideRequested(origin,presentation,focusChannelId){window.guideSearchReturn=window.pendingGuideSearchReturn;commandCenter.open=false;tvGuide.showFocused(origin,presentation,focusChannelId)}
         function onRestoreFocusRequested(originId) {
             if(tvGuide.open)return
             if (kodiLibrary.returnToSearchAfterPlayback) return

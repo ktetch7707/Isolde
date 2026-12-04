@@ -19,6 +19,7 @@ Item {
     property var sampleItems:[]
     readonly property bool games:!samplePreview && style.libraryKind==="games"
     readonly property bool unifiedGuide:!samplePreview && style.libraryKind==="channels" && typeof guideController!=="undefined" && !!guideController
+    readonly property bool retainEngagedFocus:unifiedGuide && guideLoader.item && guideLoader.item.timelineOpen
     property var heldClient:null
     property var frozenItems:[]
     property int frozenIndex:-1

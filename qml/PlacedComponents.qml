@@ -12,6 +12,7 @@ Item {
     // geometry or provider clients in the underlying page.
     property bool previewOverlay:false
     property bool runtimeFocusEnabled:true
+    property string runtimeFocusId:host.focusedItemId || ""
     property var shelfStyle:null
     property string editorSelectionId:host.editSelection || ""
     signal activated(var item)
@@ -32,7 +33,9 @@ Item {
             readonly property bool sources:modelData.item.family==="detected-sources" || modelData.item.family==="source-notice"
             readonly property bool group:modelData.item.componentType==="container" && !apps && !pageMenu && !pagePanel && !sources
             readonly property bool library:modelData.item.componentType==="library"
-            readonly property bool selected:surface.host.editMode ? surface.editorSelectionId===modelData.item.id : surface.runtimeFocusEnabled && !surface.host.recoveryFocused && surface.host.focusedIndex===surface.host.itemIndex(modelData.item.id)
+            readonly property bool selected:surface.host.editMode ? surface.editorSelectionId===modelData.item.id : surface.runtimeFocusEnabled && !surface.host.recoveryFocused && surface.runtimeFocusId===modelData.item.id
+            // A focus stop must stay visible when authors allow overlapping placements.
+            z: selected && !surface.host.editMode ? 1 : 0
             readonly property var baseStyle:surface.shelfStyle?Object.assign({},surface.shelfStyle,modelData.item.presentation || {}):modelData.item.presentation || ({})
             readonly property var style:Object.assign({},baseStyle,(baseStyle.states || {}).normal || {},(baseStyle.states || {})[modelData.item.designState || (modelData.item.unavailableReason?"unavailable":node.selected?"focused":"normal")] || {})
             readonly property var layout:style.layout || ({})
@@ -108,7 +111,8 @@ Item {
                     items:Qt.binding(()=>node.childEntries),metrics:Qt.binding(()=>node.localMetrics),host:surface.host,
                     unit:Qt.binding(()=>surface.unit),catalog:Qt.binding(()=>surface.catalog),previewOverlay:surface.previewOverlay,
                     shelfStyle:Qt.binding(()=>node.modelData.item.family==="carousel"?node.style:null),
-                    editorSelectionId:Qt.binding(()=>surface.editorSelectionId),runtimeFocusEnabled:Qt.binding(()=>surface.runtimeFocusEnabled)
+                    editorSelectionId:Qt.binding(()=>surface.editorSelectionId),runtimeFocusEnabled:Qt.binding(()=>surface.runtimeFocusEnabled),
+                    runtimeFocusId:Qt.binding(()=>surface.runtimeFocusId)
                 })
                 onLoaded:if(!surface.previewOverlay && surface.host.registerGroupSurface)surface.host.registerGroupSurface(node.modelData.item.id,contents,false)
                 Component.onDestruction:if(!surface.previewOverlay && node.group && surface.host.registerGroupSurface)surface.host.registerGroupSurface(node.modelData.item.id,contents,true)

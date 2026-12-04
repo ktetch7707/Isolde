@@ -1,6 +1,7 @@
 #include "CaptureController.h"
 #include "QtAudioCaptureAdapter.h"
 #include "QtVideoCaptureAdapter.h"
+#include "home/ComponentSchema.h"
 
 #include <QMetaType>
 #include <QScopedValueRollback>
@@ -32,14 +33,23 @@ isCaptureConfigReady(const QString& captureDeviceId, const QString& serialPortNa
     return !captureDeviceId.isEmpty() && !serialPortName.isEmpty() && serialPortNames.contains(serialPortName);
 }
 
+// Keep legacy settings readable while profile runtimes write to their own store.
 QSettings
-captureSettings()
+captureSettings(const QString& profilePath = {})
 {
+    if (!profilePath.isEmpty())
+        return QSettings(profilePath, QSettings::IniFormat);
     return QSettings(QSettings::defaultFormat(), QSettings::UserScope, "Isolde", "Capture");
 }
 } // namespace
 
 CaptureController::CaptureController(QObject* parent) : CaptureController(nullptr, nullptr, parent) {}
+
+// An application profile owns a distinct capture configuration and session.
+CaptureController::CaptureController(const QString& profileSettingsPath, QObject* parent)
+    : CaptureController(nullptr, nullptr, parent, profileSettingsPath)
+{
+}
 
 CaptureController::CaptureController(AudioCaptureAdapter* audioAdapter, QObject* parent)
     : CaptureController(nullptr, audioAdapter, parent)
@@ -48,9 +58,11 @@ CaptureController::CaptureController(AudioCaptureAdapter* audioAdapter, QObject*
 
 CaptureController::CaptureController(VideoCaptureAdapter* videoAdapter,
                                      AudioCaptureAdapter* audioAdapter,
-                                     QObject* parent)
+                                     QObject* parent,
+                                     const QString& profileSettingsPath)
     : QObject(parent), m_videoAdapter(videoAdapter ? videoAdapter : new QtVideoCaptureAdapter(this)),
-      m_audioAdapter(audioAdapter ? audioAdapter : new QtAudioCaptureAdapter(this))
+      m_audioAdapter(audioAdapter ? audioAdapter : new QtAudioCaptureAdapter(this)),
+      m_profileSettingsPath(profileSettingsPath)
 {
     loadSettings();
     m_frameWatchdog.setInterval(1000);
@@ -199,22 +211,31 @@ CaptureController::~CaptureController()
 void
 CaptureController::loadSettings()
 {
-    auto settings = captureSettings();
-    m_captureDeviceId = settings.value("capture/device").toString();
-    m_videoFormatKey = settings.value("capture/format").toString();
-    m_audioDeviceId = settings.value("capture/audio").toString();
-    m_serialPortName = settings.value("switch/port").toString();
-    m_baudRate = settings.value("switch/baud", 9600).toInt();
+    auto settings = captureSettings(m_profileSettingsPath);
+    auto legacy = captureSettings();
+    const auto value = [&](const QString& key, const QVariant& fallback = {})
+    {
+        return settings.contains(key) ? settings.value(key) : legacy.value(key, fallback);
+    };
+    m_captureDeviceId = value("capture/device").toString();
+    m_videoFormatKey = value("capture/format").toString();
+    m_audioDeviceId = value("capture/audio").toString();
+    m_directCapture = value("capture/direct", false).toBool();
+    const auto routes = settings.value("capture/directRoutes", QVariantMap{});
+    if (ComponentSchema::validDirectCaptureRoutes(routes))
+        m_directRoutes = routes.toMap();
+    m_serialPortName = value("switch/port").toString();
+    m_baudRate = value("switch/baud", 9600).toInt();
     if (!SupportedBaudRates.contains(m_baudRate))
         m_baudRate = 9600;
-    m_commandTemplate = settings.value("switch/commandTemplate").toString();
-    const auto transition = settings.value("session/transition", "expand").toString();
+    m_commandTemplate = value("switch/commandTemplate").toString();
+    const auto transition = value("session/transition", "expand").toString();
     if (QStringList{"instant", "fade", "slide", "expand"}.contains(transition))
         m_sessionTransition = transition;
-    const auto duration = settings.value("session/duration", 250).toInt();
+    const auto duration = value("session/duration", 250).toInt();
     if (QList<int>{200, 250, 300, 350}.contains(duration))
         m_transitionDuration = duration;
-    const auto returnPolicy = settings.value("session/return", "origin").toString();
+    const auto returnPolicy = value("session/return", "origin").toString();
     if (QStringList{"origin", "home"}.contains(returnPolicy))
         m_sessionReturn = returnPolicy;
     m_switchStatus = m_commandTemplate.isEmpty()
@@ -223,10 +244,10 @@ CaptureController::loadSettings()
     for (int input = 1; input <= 8; ++input)
     {
         const auto key = QString("inputs/%1/name").arg(input);
-        const auto stored = settings.value(key).toString().trimmed();
+        const auto stored = value(key).toString().trimmed();
         m_inputLabels.insert(input, stored.isEmpty() || stored.size() > 40 ? QString("HDMI %1").arg(input) : stored);
     }
-    m_selectedInput = qBound(1, settings.value("inputs/selected", 1).toInt(), 8);
+    m_selectedInput = qBound(1, value("inputs/selected", 1).toInt(), 8);
 }
 
 bool
@@ -238,7 +259,7 @@ CaptureController::saveValue(const QString& key, const QVariant& value)
 bool
 CaptureController::saveValues(const QMap<QString, QVariant>& values)
 {
-    auto settings = captureSettings();
+    auto settings = captureSettings(m_profileSettingsPath);
     settings.setAtomicSyncRequired(true);
     for (auto it = values.cbegin(); it != values.cend(); ++it)
         settings.setValue(it.key(), it.value());
@@ -318,7 +339,8 @@ CaptureController::inputs() const
     QVariantList result;
     for (int input = 1; input <= 8; ++input)
         result.append(
-            QVariantMap{{"number", input}, {"name", inputLabel(input)}, {"selected", input == m_selectedInput}});
+            QVariantMap{{"number", input}, {"name", inputLabel(input)}, {"selected", input == m_selectedInput},
+                        {"available", canOpenInput(input)}});
     return result;
 }
 
@@ -403,6 +425,8 @@ CaptureController::updateStatusForConfiguration()
     else if (!formatPresent)
         setStatus("format-missing",
                   "The saved video format is no longer supported. Choose another format or use the card default.");
+    else if (m_directCapture)
+        setStatus("ready", "Direct capture is available from HDMI input 1.");
     else if (m_serialPortName.isEmpty())
         setStatus("needs-switch", "Capture card found. Choose the RS-232 switch or preview the card directly.");
     else if (!m_serialPortNames.contains(m_serialPortName))
@@ -742,11 +766,13 @@ CaptureController::validateCaptureDevices(const QVariantMap& configuration, bool
     const auto format = configuration.value("videoFormatKey").toString();
     const auto audioId = configuration.value("audioDeviceId").toString();
     const auto portName = configuration.value("serialPortName").toString();
-    captureFound = hasDevice(m_videoDevices, captureId);
-    formatFound = hasVideoFormat(captureId, format);
-    audioFound = hasDevice(m_audioDevices, audioId);
-    portFound = portName.isEmpty();
-    portFound |= m_serialPortNames.contains(portName);
+    // A disconnected saved endpoint must not prevent edits to an independent route.
+    captureFound = captureId == m_captureDeviceId || hasDevice(m_videoDevices, captureId);
+    formatFound = (captureId == m_captureDeviceId && format == m_videoFormatKey) ||
+                  hasVideoFormat(captureId, format);
+    audioFound = audioId == m_audioDeviceId || hasDevice(m_audioDevices, audioId);
+    portFound = portName.isEmpty() || portName == m_serialPortName;
+    portFound |= m_serialPortNames.contains(portName) || configuration.value("directCapture", m_directCapture).toBool();
     return true;
 }
 
@@ -791,7 +817,7 @@ bool
 CaptureController::configurationIsValid(const QVariantMap& configuration, bool captureFound, bool formatFound,
                                         bool audioFound, bool portFound, bool commandValid, bool labelsValid)
 {
-    const QStringList expectedKeys{"audioDeviceId",
+    QStringList expectedKeys{"audioDeviceId",
                                    "baudRate",
                                    "captureDeviceId",
                                    "commandTemplate",
@@ -802,6 +828,31 @@ CaptureController::configurationIsValid(const QVariantMap& configuration, bool c
                                    "sessionTransition",
                                    "transitionDuration",
                                    "videoFormatKey"};
+    if (configuration.contains("directCapture"))
+    {
+        if (configuration.value("directCapture").metaType().id() != QMetaType::Bool)
+            return false;
+        expectedKeys.insert(4, "directCapture");
+    }
+    if (configuration.contains("directRoutes"))
+    {
+        const auto routes = configuration.value("directRoutes");
+        if (!ComponentSchema::validDirectCaptureRoutes(routes))
+            return false;
+        expectedKeys.insert(configuration.contains("directCapture") ? 5 : 4, "directRoutes");
+        const auto mapped = routes.toMap();
+        for (auto it = mapped.cbegin(); it != mapped.cend(); ++it)
+        {
+            if (m_directRoutes.value(it.key()) == it.value())
+                continue;
+            const auto route = it.value().toMap();
+            const auto device = route.value("captureDeviceId").toString();
+            if (!hasDevice(m_videoDevices, device) ||
+                !hasVideoFormat(device, route.value("videoFormatKey").toString()) ||
+                !hasDevice(m_audioDevices, route.value("audioDeviceId").toString()))
+                return false;
+        }
+    }
     return configuration.keys() == expectedKeys && captureFound && formatFound && audioFound && portFound &&
            SupportedBaudRates.contains(configuration.value("baudRate").toInt()) &&
            configuration.value("selectedInput").toInt() >= 1 &&
@@ -831,10 +882,13 @@ CaptureController::applyCaptureConfigurationValues(const QVariantMap& configurat
                                                    const QString& commandTemplate, const QString& transition,
                                                    const QString& returnPolicy, const QVariantMap& labels)
 {
-    Q_UNUSED(configuration);
+    const bool direct = configuration.value("directCapture", m_directCapture).toBool();
+    const auto routes = configuration.value("directRoutes", m_directRoutes).toMap();
     QMap<QString, QVariant> values{{"capture/device", captureId},
                                    {"capture/format", format},
                                    {"capture/audio", audioId},
+                                   {"capture/direct", direct},
+                                   {"capture/directRoutes", routes},
                                    {"switch/port", portName},
                                    {"switch/baud", baud},
                                    {"switch/commandTemplate", commandTemplate},
@@ -848,11 +902,13 @@ CaptureController::applyCaptureConfigurationValues(const QVariantMap& configurat
         return false;
 
     if (m_previewRequested &&
-        (m_previewCaptureId != captureId || m_previewFormatKey != format || m_previewAudioId != audioId))
+        (m_previewCaptureId != captureId || m_previewFormatKey != format || m_previewAudioId != audioId ||
+         direct != m_directCapture || routes != m_directRoutes))
         stopPreview();
-    if (m_serial.isOpen())
-        m_serial.close();
+    cancelSwitch();
     m_captureDeviceId = captureId;
+    m_directCapture = direct;
+    m_directRoutes = routes;
     m_videoFormatKey = format;
     m_audioDeviceId = audioId;
     m_serialPortName = portName;
@@ -896,7 +952,7 @@ CaptureController::exactIntValue(const QVariant& value, int* result)
 bool
 CaptureController::canSwitchInput(int input) const
 {
-    if (!isValidInput(input))
+    if (m_directCapture || isDirectInput(input) || !isValidInput(input))
         return false;
     const bool videoPresent = hasDevice(m_videoDevices, m_captureDeviceId);
     const bool formatPresent = hasVideoFormat(m_captureDeviceId, m_videoFormatKey);
@@ -904,6 +960,62 @@ CaptureController::canSwitchInput(int input) const
         return false;
     const auto command = commandForInput(m_commandTemplate, input);
     return isValidCommand(command);
+}
+
+// Preserve the original profile's direct HDMI 1 binding while allowing explicit overrides.
+bool
+CaptureController::isDirectInput(int input) const
+{
+    return m_directRoutes.contains(QString::number(input)) || (m_directCapture && input == 1);
+}
+
+// Direct and switched routes have different readiness checks.
+bool
+CaptureController::canOpenInput(int input) const
+{
+    if (!isDirectInput(input))
+        return canSwitchInput(input);
+    const auto route = m_directRoutes.value(QString::number(input)).toMap();
+    const auto device = route.value("captureDeviceId", m_captureDeviceId).toString();
+    const auto format = route.value("videoFormatKey", m_videoFormatKey).toString();
+    return !device.isEmpty() && hasDevice(m_videoDevices, device) && hasVideoFormat(device, format);
+}
+
+// Keep the renderer's availability model in sync with discovery and configuration.
+QSet<int>
+CaptureController::availableInputs() const
+{
+    QSet<int> ready;
+    for (int input = 1; input <= 8; ++input)
+        if (canOpenInput(input))
+            ready.insert(input);
+    return ready;
+}
+
+// A directly wired receiver starts preview without touching the serial transport.
+bool
+CaptureController::openInput(int input)
+{
+    if (!isDirectInput(input))
+        return switchInput(input);
+    if (m_serialWriter.isSending())
+        return false;
+    if (m_previewRequested && m_activeInput != input)
+        stopPreview();
+    m_selectedInput = input;
+    m_activeInput = input;
+    const auto route = m_directRoutes.value(QString::number(input)).toMap();
+    return startPreviewFor(route.value("captureDeviceId", m_captureDeviceId).toString(),
+                           route.value("videoFormatKey", m_videoFormatKey).toString(),
+                           route.value("audioDeviceId", m_audioDeviceId).toString());
+}
+
+// Retry the active receiver even if the picker has changed the highlighted slot.
+bool
+CaptureController::retryInput()
+{
+    stopPreview();
+    return isDirectInput(m_activeInput) ? openInput(m_activeInput) : startPreview();
 }
 
 bool
@@ -1056,6 +1168,8 @@ CaptureController::switchInput(int input)
         emit changed();
         return false;
     };
+    if (m_directCapture || isDirectInput(input))
+        return fail("Direct capture does not send switch commands.");
     if (input < 1 || input > 8)
         return fail("Choose an HDMI input from 1 to 8.");
     if (!isCaptureConfigReady(m_captureDeviceId, m_serialPortName, m_serialPortNames))
@@ -1078,6 +1192,8 @@ CaptureController::switchInput(int input)
         emit changed();
         return false;
     }
+    if (isDirectInput(m_activeInput))
+        stopPreview();
     m_serial.setPortName(m_serialPortName);
     m_serial.setBaudRate(m_baudRate);
     m_serial.setDataBits(QSerialPort::Data8);

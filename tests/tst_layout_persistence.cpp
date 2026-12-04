@@ -449,15 +449,11 @@ LayoutPersistenceTests::starterPageUpdatesPreserveDesignAndRollback()
     QVERIFY(guide);
     QCOMPARE(guide->composition().value("pageNavigation").toString(), QString("none"));
     const auto guideItems = guide->items();
-    const auto menu = std::find_if(guideItems.cbegin(), guideItems.cend(), [](const QVariant& item) {
-        return item.toMap().value("family") == "page-menu";
-    });
-    QVERIFY(menu != guideItems.cend());
-    const auto manage = std::find_if(guideItems.cbegin(), guideItems.cend(), [](const QVariant& item) {
-        return item.toMap().value("id") == "manage-tv";
-    });
-    QVERIFY(manage != guideItems.cend());
-    const auto action = manage->toMap().value("actions").toList().value(0).toMap();
+    QCOMPARE(guideItems.size(), 1);
+    QCOMPARE(guideItems.first().toMap().value("id").toString(), QString("tv-channels"));
+    const QVariantList controls{"search", "settings", "manage-tv", "edit"};
+    QCOMPARE(guide->composition().value("headerControls").toList(), controls);
+    const auto action = layout.studioOptions().value("headerActions").toMap().value("manage-tv").toMap();
     QCOMPARE(action.value("type").toString(), QString("open-guide"));
     QCOMPARE(action.value("presentation").toMap().value("guideStart").toString(), QString("manage"));
     auto document = QJsonDocument::fromJson(layout.committedDocument()).object();

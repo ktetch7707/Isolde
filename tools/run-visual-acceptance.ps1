@@ -48,7 +48,7 @@ if ($GuestRunner) {
     }
     if($WaitSeconds){$command += " --wait-seconds $WaitSeconds"}
     if ($FeatureHelperDigest) {
-        if ($Case -ne 'guide-features' -or $FeatureHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid Guide feature helper identity.' }
+        if ($Case -notin @('guide-features','games','emulators') -or $FeatureHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid feature helper identity.' }
         $command += " --feature-helper-digest $FeatureHelperDigest"
     }
     if ($StudioHelperDigest) {
@@ -137,9 +137,9 @@ $captureLine = {
             if (!(Test-Path -LiteralPath $windowCapture) -or !(Get-Item -LiteralPath $windowCapture).Length) { throw 'Owned-window capture missing.' }
         }
         $vpnInput = $Case -eq 'vpn' -and $phase -in @('vpnnavigation','vpnpermission','vpnprovider','vpnsettings','vpnprotocol','vpnprotocolconfirm','vpnconnection','vpnproviderstate','vpnassign','vpnuspermission','vpnusprovider','vpnussearch','vpnusconnect','cbcvpnpermission')
-        $shellInput = $Case -eq 'shell' -and $phase -in @('shellnavigation','shellgallery','shellstore','shellreturn','shellambient','shellwake')
+        $shellInput = $false
         $androidInput = $Case -eq 'androidapps' -and $phase -in @('androidnavigation','androidgallery','androidlaunch','androidpermission','androidopen','androidremote','androidreturn')
-        $gamesInput = ($Case -eq 'games' -and $phase -in @('gamespermission','gamesmenu')) -or ($Case -eq 'emulators' -and $phase -in @('emulatorspermission','emulatorsmenu','emulatorsplay'))
+        $gamesInput = ($Case -eq 'games' -and $phase -in @('gamespermission','gamesmenu','gamesplay')) -or ($Case -eq 'emulators' -and $phase -in @('emulatorspermission','emulatorsmenu','emulatorsplay'))
         $guideInput = $Case -in @('guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen') -and $phase -in @('guidestartup','guideorigin','guidehome','guideempty','guidesource','guidepvr','guidevideo','guidereturn','guidelocaldraft','guidelocalpreview','guidelocalreview','guidelocalcreated','guidelocalvideo','guidelocalosd','guidelocalreturn','guideduplicatedraft','guidelineup','guidewidgetentry','guidecompact','guideoverlay','guideexpanded','guideoverlayreturn','guidecompactreturn','guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired','guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeedbuffering','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedreconnect','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed','guidesoakhome','guidesoakguide','guidesoakvideo','guidesoakreturn','guidesoaksearch','guidesoakresults','guidesoakrecovery')
         $nativePermission = $gamesInput -or $androidInput -or ($Case -in @('apps','clients') -and $phase -in @('steampermission','freetubepermission','streamingpermission')) -or $vpnInput -or $shellInput -or $guideInput
         $storeReturn = ($Case -in @('store','store-web') -and $phase -in @('storeandroidopen','storechromiumopen')) -or ($Case -eq 'store-offline' -and $phase -eq 'offlinewebopen')

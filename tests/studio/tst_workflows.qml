@@ -453,6 +453,65 @@ Item {
             verify(editor.session.undo())
             compare(document(), before)
         }
+        // Verify the shared editor applies toolbar order atomically and rejects a page with no recovery button.
+        function test_header_and_guide_button_lists_apply_and_undo() {
+            givenPage(false, false)
+            editor.openInspector(true)
+            const inspector = findChild(editor, "studioInspector")
+            const options = homeLayout.studioOptions
+            const header = options.inspector.pageFields.find(field => field.tab === "Header" && field.type === "buttonList")
+            const original = document()
+            inspector.activateField(header)
+            compare(inspector.view, "buttonList")
+            const initialOrder = inspector.buttonDraft.slice()
+            inspector.selected = 1
+            command(inputManager.navigateLeft)
+            compare(inspector.buttonDraft[0], initialOrder[1])
+            compare(document(), original)
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(editor.page.composition.headerControls[0], initialOrder[1])
+            verify(editor.session.undo())
+            compare(document(), original)
+
+            inspector.activateField(header)
+            for (const id of ["settings", "edit"]) {
+                if (!inspector.buttonDraft.includes(id)) continue
+                inspector.selected = inspector.buttonRows.findIndex(button => button.id === id)
+                command(inputManager.confirm)
+            }
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(inspector.view, "buttonList")
+            compare(document(), original)
+            command(inputManager.back)
+
+            verify(editor.command("addResolved", {type:"tv-guide",placement:{x:0,y:1,width:4,height:2}}), editor.session.errorString)
+            editor.selectedId = editor.items.find(item => item.family === "tv-guide").id
+            editor.openInspector(false)
+            const guide = options.inspector.fields.find(field => field.key === "guideToolbar")
+            const before = document()
+            inspector.activateField(guide)
+            inspector.selected = 2
+            command(inputManager.navigateLeft)
+            compare(inspector.buttonDraft[1], "browse")
+            command(inputManager.confirm)
+            compare(document(), before)
+            command(inputManager.back)
+            compare(document(), before)
+            inspector.activateField(guide)
+            inspector.selected = 1
+            command(inputManager.navigateLeft)
+            inspector.selected = inspector.buttonRows.findIndex(button => button.id === "browse")
+            command(inputManager.confirm)
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(editor.current.presentation.guideToolbar[0], "manage")
+            verify(!editor.current.presentation.guideToolbar.includes("browse"))
+            compare(studioFixture.disk(), diskBaseline)
+            verify(editor.session.undo())
+            compare(document(), before)
+        }
         // Exercise the live renderer with two draft pages and verify that an embedded shortcut still dispatches.
         function test_page_panel_switches_and_dispatches_embedded_action() {
             givenPage(false, false)

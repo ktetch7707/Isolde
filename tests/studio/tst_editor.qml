@@ -217,6 +217,26 @@ Item {
             command(inputManager.back);compare(editor.mode,"pageContext");compare(editor.choice,8)
             compare(studioFixture.disk(),diskBaseline)
         }
+        // Confirm edits the selected page's draft without changing the saved profile.
+        function test_page_wrapping_is_remote_editable_and_undoable() {
+            givenPage(false,false)
+            editor.mode="pageContext";editor.choice=1
+            command(inputManager.confirm)
+            compare(editor.mode,"inspector")
+            const inspector=findChild(editor,"studioInspector")
+            verify(inspector!==null)
+            inspector.selected=3
+            command(inputManager.confirm)
+            compare(inspector.tabs[inspector.tab],"Layout")
+            const row=inspector.fields.findIndex(field=>field.key==="navigationWrap")
+            verify(row>=0)
+            inspector.selected=row
+            command(inputManager.confirm)
+            compare(editor.page.composition.navigationWrap,true)
+            compare(studioFixture.disk(),diskBaseline)
+            verify(editor.session.undo())
+            verify(editor.page.composition.navigationWrap!==true)
+        }
         function test_all_apps_remote_presentation_preview_discard_apply_and_reopen() {
             scenario("gallery-presentation",()=>{
                 givenPage(false,false)

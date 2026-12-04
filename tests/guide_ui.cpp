@@ -114,6 +114,8 @@ class GuideUiTests final : public QObject
     void
     compactPvrProgressAndAccessiblePressUseTheSameActions();
     void
+    timelineWidgetBrowsesInPlace();
+    void
     remoteSelectedSlotRepairRequiresReviewAndHonorsCancelAndStaleRevision();
     void
     overlayAndFocusedEntryPreserveGuideStateWithoutSaving();
@@ -696,7 +698,7 @@ GuideUiTests::remoteCreatePreviewSaveAndFutureSelection()
         view.data(), "show", Q_ARG(QVariant, QString("guide-tile")), Q_ARG(QVariant, QVariantMap())));
     command(view.data(), InputManager::NavigateRight);
     command(view.data(), InputManager::Confirm);
-    QCOMPARE(view->property("mode").toString(), QString("add"));
+    QCOMPARE(view->property("mode").toString(), QString("manage"));
     command(view.data(), InputManager::Confirm);
     QCOMPARE(view->property("mode").toString(), QString("create"));
     command(view.data(), InputManager::Back);
@@ -1275,6 +1277,89 @@ GuideUiTests::compactPvrProgressAndAccessiblePressUseTheSameActions()
     QCOMPARE(unavailableProgress.toDouble(), 0.25);
 }
 void
+GuideUiTests::timelineWidgetBrowsesInPlace()
+{
+    // Use the actual controller so entering the component exercises its cached listing window.
+    QTemporaryDir dir;
+    GuideController controller(dir.filePath("guide.sqlite"), "timeline", nullptr, dir.path());
+    InputManager input;
+    GuideDispatchProbe dispatch;
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("inputManager", &input);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QFileInfo(GUIDE_VIEW_QML).dir().filePath("GuideWidget.qml")));
+    QScopedPointer<QObject> widget(component.createWithInitialProperties(
+        {{"controller", QVariant::fromValue(&controller)},
+         {"dispatcher", QVariant::fromValue(&dispatch)},
+         {"options", options()},
+         {"appearance", appearance()},
+         {"originId", "placed-guide"},
+         {"style", QVariantMap{{"guideVariant", "timeline"}, {"guideRows", 4}, {"guideMinutes", 60}}},
+         {"engaged", true},
+         {"width", 960},
+         {"height", 460}}));
+    QVERIFY2(widget, qPrintable(component.errorString()));
+    auto* timeline = visualItem(qobject_cast<QQuickItem*>(widget.data()), "embeddedGuideView");
+    QVERIFY(timeline);
+    QVERIFY(!timeline->isVisible());
+    command(widget.data(), InputManager::Confirm);
+    QTRY_VERIFY(controller.ready() && !controller.busy());
+    QVERIFY(timeline->isVisible());
+    QCOMPARE(timeline->size(), QSizeF(960, 460));
+    QCOMPARE(timeline->property("originId").toString(), QString("placed-guide"));
+    QCOMPARE(timeline->property("rowCount").toInt(), 4);
+    QCOMPARE(timeline->property("minutes").toInt(), 60);
+    command(widget.data(), InputManager::NavigateRight);
+    QCOMPARE(timeline->property("headerIndex").toInt(), 1);
+    command(widget.data(), InputManager::Confirm);
+    QCOMPARE(timeline->property("mode").toString(), QString("manage"));
+    command(widget.data(), InputManager::NavigateDown);
+    command(widget.data(), InputManager::Confirm);
+    QCOMPARE(timeline->property("mode").toString(), QString("sources"));
+    command(widget.data(), InputManager::Back);
+    QCOMPARE(timeline->property("mode").toString(), QString("manage"));
+    QCOMPARE(timeline->property("menuIndex").toInt(), 1);
+    command(widget.data(), InputManager::Back);
+    QVERIFY(timeline->isVisible());
+    command(widget.data(), InputManager::Back);
+    QVERIFY(!timeline->isVisible());
+    QVERIFY(dispatch.last.isEmpty());
+
+    // Existing layouts with both management shortcuts open one combined menu.
+    widget->setProperty("style", QVariantMap{{"guideVariant", "timeline"},
+                                            {"guideToolbar", QVariantList{"add", "manage", "sources"}}});
+    command(widget.data(), InputManager::Confirm);
+    QVERIFY(timeline->isVisible());
+    QTRY_VERIFY(!controller.busy());
+    command(widget.data(), InputManager::Confirm);
+    QCOMPARE(timeline->property("mode").toString(), QString("manage"));
+    const auto value = timeline->property("toolbarButtons");
+    const auto toolbar = value.metaType() == QMetaType::fromType<QJSValue>()
+                             ? value.value<QJSValue>().toVariant().toList()
+                             : value.toList();
+    QCOMPARE(toolbar.size(), 1);
+    QCOMPARE(toolbar.first().toMap().value("id").toString(), QString("manage"));
+    command(widget.data(), InputManager::Confirm);
+    QCOMPARE(timeline->property("mode").toString(), QString("create"));
+    command(widget.data(), InputManager::Back);
+    command(widget.data(), InputManager::NavigateDown);
+    command(widget.data(), InputManager::Confirm);
+    QCOMPARE(timeline->property("mode").toString(), QString("manage"));
+    command(widget.data(), InputManager::Back);
+    command(widget.data(), InputManager::Back);
+
+    // A fully hidden toolbar retains remote Menu and Back as entry and recovery commands.
+    widget->setProperty("style", QVariantMap{{"guideVariant", "timeline"}, {"guideToolbar", QVariantList{}}});
+    command(widget.data(), InputManager::Confirm);
+    QTRY_VERIFY(!controller.busy());
+    QVERIFY(!timeline->property("headerFocused").toBool());
+    command(widget.data(), InputManager::Menu);
+    QCOMPARE(timeline->property("mode").toString(), QString("manage"));
+    command(widget.data(), InputManager::Back);
+    command(widget.data(), InputManager::Back);
+    QVERIFY(!timeline->isVisible());
+}
+
+void
 GuideUiTests::overlayAndFocusedEntryPreserveGuideStateWithoutSaving()
 {
     QTemporaryDir dir;
@@ -1355,7 +1440,7 @@ GuideUiTests::overlayAndFocusedEntryPreserveGuideStateWithoutSaving()
     QVERIFY(view->property("inOverlay").toBool());
     command(view.data(), InputManager::NavigateRight);
     command(view.data(), InputManager::Confirm);
-    QCOMPARE(view->property("mode").toString(), QString("add"));
+    QCOMPARE(view->property("mode").toString(), QString("manage"));
     QVERIFY(!view->property("inOverlay").toBool());
     command(view.data(), InputManager::Back);
     QVERIFY(view->property("inOverlay").toBool());
@@ -1511,9 +1596,10 @@ GuideUiTests::remoteReorderPreviewCancelAndApply()
         view.data(), "show", Q_ARG(QVariant, QString("guide")), Q_ARG(QVariant, QVariantMap())));
     QTRY_VERIFY(!controller.busy());
     command(view.data(), InputManager::NavigateRight);
-    command(view.data(), InputManager::NavigateRight);
     command(view.data(), InputManager::Confirm);
     QCOMPARE(view->property("mode").toString(), QString("manage"));
+    command(view.data(), InputManager::NavigateDown);
+    command(view.data(), InputManager::NavigateDown);
     command(view.data(), InputManager::Confirm);
     for (int i = 0; i < 3; ++i)
         command(view.data(), InputManager::NavigateDown);
@@ -2044,8 +2130,9 @@ GuideUiTests::pvrPreviewMappingImportAndFailedRefreshPreserveCache()
         QVERIFY(QMetaObject::invokeMethod(
             view.data(), "show", Q_ARG(QVariant, QString("source-origin")), Q_ARG(QVariant, QVariantMap())));
         QTRY_VERIFY(!controller.busy());
-        for (int i = 0; i < 3; ++i)
-            command(view.data(), InputManager::NavigateRight);
+        command(view.data(), InputManager::NavigateRight);
+        command(view.data(), InputManager::Confirm);
+        command(view.data(), InputManager::NavigateDown);
         command(view.data(), InputManager::Confirm);
         command(view.data(), InputManager::NavigateDown);
         server.setProperty("omitUniqueId", true);

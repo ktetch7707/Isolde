@@ -112,10 +112,21 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
     def text(value):remote_text(key,str(value))
     def channels():return definitions(database)
     def channel():return next(item for item in channels() if item['id']==local['id'])
+    def open_management():
+        """Reach the management shortcut from any channel or Guide toolbar button."""
+        for _ in range(len(channels())+1):key('Up')
+        for _ in range(4):key('Left')
+        keys('Right','Return')
+    def open_sources():
+        """Use the same management entry for source setup and maintenance."""
+        open_management()
+        keys('Down','Return')
     before=slots(database)
     try:
         # Start at the compact widget's local-channel row, retained by the base journey.
-        keys('Down','Menu','Up','Right','Right','Right','Return','Down','Return')
+        keys('Down','Menu')
+        open_sources()
+        keys('Down','Return')
         capture('guidefeedsetup')
         key('Return');text('t11-feed');keys('Down','Return');text(playlist);keys('Down','Return');text(xml);down(3);key('Return')
         capture('guidefeedpreview');assert len(channels())==3,'Feed preview wrote channels'
@@ -130,7 +141,7 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         source_times=[(program.findtext('title'),int(datetime.strptime(program.attrib['start'],'%Y%m%d%H%M%S %z').timestamp()),int(datetime.strptime(program.attrib['stop'],'%Y%m%d%H%M%S %z').timestamp())) for program in ElementTree.parse(xml).getroot().findall('programme')]
         assert broadcasts==source_times,'Native import shifted source broadcast times'
         capture('guidefeedimported')
-        # Sources was the focused header; current local row remains index one.
+        # The current local row remains index one after source import.
         down(4);key('Return')
         try:
             wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='starting','Kodi reports pending stream playback')
@@ -168,12 +179,12 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','Reconnected stream Stop returned')
         wait(shell_active,'Reconnect restores exact shell focus',seconds=8)
         # Return to Sources, then disable only this newly imported source.
-        for _ in range(6):key('Up')
-        key('Return');down(5);keys('Return','Down','Return','Down','Down','Return')
+        open_sources()
+        down(5);keys('Return','Down','Return','Down','Down','Return')
         wait(lambda:all(item.get('sourceEnabled') is False for item in channels() if item.get('owner')=='guide-feed'),'Native source OFF committed')
         request_count=len(requests);cached=slots(database);capture('guidefeedoff');assert slots(database)==cached and len(requests)==request_count,'OFF browsing requested source data or changed cached listings'
         keys('Down','Return','Down','Return');wait(lambda:all(item.get('sourceEnabled',True) for item in channels() if item.get('owner')=='guide-feed'),'Native source explicitly enabled')
-        keys('Escape','Escape','Down');
+        keys('Escape','Escape','Escape','Down')
         for _ in range(4):key('Up')
         capture('guidestationselect')
         key('Menu');down(15);key('Return');text(poster)
@@ -188,7 +199,9 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         exported=json.loads(package.read_text());logo=channel()['logo'];assert logo in exported['assets'] and exported.get('slots')
         assert str(media) not in package.read_text() and '://' not in package.read_text(),'Export leaked media paths or provider URLs'
         original_ids={item['id'] for item in channels()};old_slots=slots(database)
-        keys('Down','Return');down(6);keys('Return','Return');text(package);keys('Down','Return','Down','Return')
+        keys('Down','Return')
+        for _ in range(len(channels())+2):key('Up')
+        down(len(channels())+2);keys('Return','Return');text(package);keys('Down','Return','Down','Return')
         capture('guideimportdraft');assert {item['id'] for item in channels()}==original_ids
         down(6);key('Return');capture('guideimportpreview')
         wait(lambda:len(channels())==7,'Imported channel preview saved once')
@@ -199,8 +212,8 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         template_dir=database.parent/'guide-templates';wait(lambda:template_dir.exists() and len(list(template_dir.glob('*.json')))==1,'Remote rule template saved')
         capture('guidetemplatesaved');keys('Escape','Down','Return')
         # Open a fresh channel and choose the saved template; cancellation writes nothing.
-        for _ in range(8):key('Up')
-        keys('Left','Left','Return','Return');down(10);key('Return');capture('guidetemplatereuse');key('Return')
+        open_management()
+        key('Return');down(10);key('Return');capture('guidetemplatereuse');key('Return')
         key('Return');text('Cartoon Network');down(3);key('Return');key('Down')
         keys('Right','Right','Right','Right','Down','Right','Right','Down','Return');text('Cartoon Network');key('Down')
         capture('guidecartoonrules');down(5);key('Return');down(4);key('Return');down(5);key('Return')
@@ -226,8 +239,8 @@ def exercise(evidence,media,database,directory,local,poster,rpc,capture,wait,she
         capture('guidemixedcreated')
         # Independently configure the direct-URL/no-XMLTV route, through the
         # same visible source form. Keep Kodi's original PVR fixture untouched.
-        for _ in range(10):key('Up')
-        keys('Left','Left','Left','Left','Left','Right','Right','Right','Return','Down','Return')
+        open_sources()
+        keys('Down','Return')
         capture('guidedirectdraft')
         key('Return');text('t11-direct');keys('Down','Return');text('');keys('Down','Return');text('')
         keys('Down','Return');text(url+'/stream.ogv');keys('Down','Return');text('Direct Live');keys('Down','Return')

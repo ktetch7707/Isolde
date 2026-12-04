@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import "FocusNavigation.js" as FocusNavigation
 
 Item {
     id: root
@@ -12,6 +13,14 @@ Item {
     property string activeTabId: config.initialTab || (tabs[0] ? tabs[0].id : "")
     readonly property int activeTab: Math.max(0,tabs.findIndex(t => t.id === activeTabId))
     property int focusedTab: activeTab
+    property var previousTabs: []
+    onTabsChanged: {
+        const old = previousTabs[focusedTab]
+        const retained = old ? tabs.findIndex(tab => tab.id === old.id) : -1
+        previousTabs = tabs
+        focusedTab = retained >= 0 ? retained : activeTab
+        if (navigationFocused && !hasVisibleTabs) focusHeaderAtEdge(bottomNavigation)
+    }
     onFocusedTabChanged: Qt.callLater(() => {
         const item = navigationTabs.itemAt(focusedTab); if (!item) return
         const left = navigationRow.x + item.x
@@ -21,11 +30,24 @@ Item {
     })
     property bool navigationFocused: false
     property int navigationGeneration: 0
+    property var previousFocusMove: null
+    readonly property string runtimeContentId: {
+        if (navigationFocused || host.recoveryFocused) return ""
+        const entry = currentFocusEntry(focusEntries())
+        return entry ? entry.id : ""
+    }
     function navigationState() {
         return {activeTabId:activeTabId, focusedTab:focusedTab, navigationFocused:navigationFocused}
     }
+    // Persist the highlighted target instead of substituting the last focused content card.
+    function navigationOrigin() {
+        if (host.recoveryFocused) return ""
+        if (navigationFocused && hasVisibleTabs && tabs[focusedTab]) return "tab-"+tabs[focusedTab].id
+        return sectionActionId
+    }
     function resetNavigationState(state) {
         ++navigationGeneration
+        previousFocusMove=null
         activeWidget="";activeGroup="";sectionActionId=""
         const saved=state || {}, initial=config.initialTab || (tabs[0] ? tabs[0].id : "")
         activeTabId=tabs.some(tab=>tab.id===saved.activeTabId)?saved.activeTabId:initial
@@ -46,6 +68,14 @@ Item {
         else if (event.key === Qt.Key_0) { zoom = 1.0; event.accepted = true }
     }
     readonly property var headerControls: host.visibleHeaderControls(config.headerControls || (config.headerMode === "identity" ? ["search", "settings"] : ["settings", "edit"]))
+    property var previousHeaderControls: []
+    onHeaderControlsChanged: {
+        const retained = headerControls.indexOf(previousHeaderControls[host.recoveryIndex])
+        previousHeaderControls = headerControls
+        if (retained >= 0) host.recoveryIndex = retained
+        else host.recoveryIndex = Math.max(0, Math.min(host.recoveryIndex, headerControls.length - 1))
+        if (host.recoveryFocused && !headerControls.length && hasVisibleTabs) selectHeaderTarget(true, focusedTab)
+    }
     readonly property bool identityHeader: config.headerMode === "identity"
     readonly property bool bottomNavigation:headerStyle.position==="bottom"
     property var focusedLibrary:null
@@ -224,6 +254,7 @@ Item {
     }
     function activatePlaced(item) {
         if(host.editMode){host.editSelected(item.id);return}
+        activeWidget="";previousFocusMove=null
         activeGroup=item.parentId || ""
         sectionActionId="";host.focusedIndex=host.itemIndex(item.id);navigationFocused=false;host.recoveryFocused=false
         handleCommand(inputManager.confirm)
@@ -252,7 +283,7 @@ Item {
         }
         return result
     }
-    onVisibleSectionsChanged: { activeWidget = ""; sectionActionId = "" }
+    onVisibleSectionsChanged: { activeWidget = ""; sectionActionId = ""; previousFocusMove = null }
     Timer { interval: 1000; repeat: true; running: root.visible && root.config.showClock === true; onTriggered: root.now = new Date() }
     readonly property real gap: (config.gap === undefined ? 20 : config.gap) * unit
     readonly property real margin: (config.margin === undefined ? 40 : config.margin) * unit
@@ -298,22 +329,27 @@ Item {
             const section = visibleSections[s], g = geometry.entries[s] || {row:s,column:0,span:columns}, style = section.presentation || {}
             const cards = style.columns || (style.variant === "banner" || style.variant === "summary" ? 1 : 4)
             const values = section.items || []
-            if (style.variant === "library") entries.push({id:"widget-"+section.id,widget:true,row:g.row*100,x:g.column+g.span/2})
+            if (style.variant === "library") entries.push({id:"widget-"+section.id,widget:true,row:g.row*100,x:g.column+g.span/2,sectionId:section.id})
             if(sectionMode && style.variant!=="library") {
-                for(const item of values)if(item.placement && host.focusable(item))entries.push({id:item.id,row:g.row*100+item.placement.y,x:item.placement.x+item.placement.width/2})
+                for(const item of values)if(item.placement && host.focusable(item))entries.push({id:item.id,row:g.row*100+item.placement.y,x:g.column+(item.placement.x+item.placement.width/2)*g.span/grid.columns,sectionId:section.id})
                 // The heading action is a separate row above the collection.
                 // Horizontal input inside a library belongs to its cards.
-                if(style.trailingAction)entries.push({id:"section-"+section.id,sectionAction:true,row:g.row*100-1,x:0})
+                if(style.trailingAction && style.trailingLabel && style.showHeading !== false)entries.push({id:"section-"+section.id,sectionAction:true,row:g.row*100-1,x:g.column+g.span,sectionId:section.id})
                 continue
             }
             const sectionWidth = (content.width - gap*(columns-1))*g.span/columns + (g.span-1)*gap
             const innerWidth = Math.min(sectionWidth,(style.contentWidth || 3840)*unit) - 2*(style.padding || 0)*unit
             const left = g.column*(content.width+gap)/columns + (sectionWidth-innerWidth)/2
-            for (let i = 0; i < values.length; i++) if(host.focusable(values[i]))entries.push({ id: values[i].id,
+            for (let i = 0; i < values.length; i++) if(host.focusable(values[i]))entries.push({ id: values[i].id, sectionId:section.id,
                 row: g.row * 100 + Math.floor(i/cards), x: (left + (i % cards + 0.5)*innerWidth/cards)/content.width*columns })
-            if (style.trailingAction) entries.push({id:"section-"+section.id, sectionAction:true, row:g.row*100+Math.floor(Math.max(0,values.length-1)/cards),x:g.column+g.span+0.5})
+            if (style.trailingAction && style.trailingLabel && style.showHeading !== false) entries.push({id:"section-"+section.id, sectionAction:true, sectionId:section.id,row:g.row*100+Math.floor(Math.max(0,values.length-1)/cards),x:g.column+g.span+0.5})
         }
         return entries
+    }
+    // Rendering and command routing resolve the same surviving content target.
+    function currentFocusEntry(entries) {
+        const remembered = sectionActionId || host.focusedItemId
+        return entries.find(entry => entry.id === remembered) || entries[0] || null
     }
     function activateTab(index) {
         const tab = tabs[index]; if (!tab) return
@@ -322,13 +358,23 @@ Item {
         else if (tab.action) host.actionActivated(tab.action, "tab-" + tab.id)
         else { activeTabId = tab.id; const first = focusEntries()[0]; if (first) host.focusedIndex = host.itemIndex(first.id) }
     }
+    // Defer collection state until the target is mounted, and discard callbacks from older pages.
     function restoreFocus(id) {
         const generation=navigationGeneration
         const entries=focusEntries()
         const original=entries.find(e=>e.id===id)
         const widget=root.widgets[id]
         const saved=(root.host.appCollectionFocus || {})[id]
-        if(widget && saved && widget.restoreFocusState){root.activeWidget=id;widget.restoreFocusState(saved)}
+        previousFocusMove = null
+        if (root.activeWidget === id && widget && widget.retainEngagedFocus) return
+        activeWidget = ""
+        if (widget && saved && widget.restoreFocusState) {
+            root.activeWidget = id
+            Qt.callLater(() => {
+                if (generation === navigationGeneration && root.activeWidget === id && root.widgets[id] === widget)
+                    widget.restoreFocusState(saved)
+            })
+        }
         else if(!widget && entries.length){
             // The focused item disappeared after a navigation generation. Fall back to
             // the nearest surviving row on the same horizontal band, then the parent
@@ -341,10 +387,12 @@ Item {
         }
         if(scrollingPage)Qt.callLater(()=>{if(root && generation===root.navigationGeneration)revealFocusedPlacement()})
         const component=(host.items || []).find(i=>i.id===id);activeGroup=component?component.parentId || "":""
-        sectionActionId = id.startsWith("section-") ? id : ""
+        sectionActionId = entries.some(entry => entry.id === id && (entry.sectionAction || entry.widget)) ? id : ""
         if(sectionActionId)activeWidget=""
-        navigationFocused = id.startsWith("tab-")
-        if (navigationFocused) { const i = tabs.findIndex(t => "tab-" + t.id === id); if (i >= 0) focusedTab = i }
+        const restoredTab = id.startsWith("tab-") && hasVisibleTabs ? tabs.findIndex(t => "tab-" + t.id === id) : -1
+        navigationFocused = restoredTab >= 0
+        if (navigationFocused) selectHeaderTarget(true, restoredTab)
+        else if (sectionActionId) host.recoveryFocused = false
         else if (!focusEntries().some(e => e.id === id)) {
             const tab = tabs.findIndex(t => !t.action && (!t.sections || host.sections.some(s => t.sections.indexOf(s.id) >= 0 && (s.items || []).some(i => i.id === id))))
             if (tab >= 0) activeTabId = tabs[tab].id
@@ -357,10 +405,9 @@ Item {
     }
     function activateControl(index) {
         const control = headerControls[index]
+        if (control === undefined) return
         if(host.editMode){host.editHeaderSelected(control);return}
-        if (control === "search") host.searchRequested()
-        else if (control === "sources") host.activateHeaderControl(control)
-        else host.settingsRequested(control === "edit" ? 1 : -1)
+        host.activateHeaderControl(control)
     }
     function focusEntry(entry) {
         if(!entry)return
@@ -372,29 +419,57 @@ Item {
         if (sectionMode && item && item.placement && (featuredMovie || item.presentation && item.presentation.libraryHero))
             Qt.callLater(()=>revealScope(item.categoryId || "",true))
     }
-    // Compare the full grid footprints so a control can neighbor any row of a tall component.
-    function directionalPlacement(entries, current, horizontal, forward) {
-        const axis = horizontal ? "x" : "y"
-        const length = horizontal ? "width" : "height"
-        const cross = horizontal ? "y" : "x"
-        const breadth = horizontal ? "height" : "width"
-        const origin = current.placement
-        const candidates = []
-        for (const entry of entries) {
-            const target = entry.placement
-            const distance = forward ? target[axis] - (origin[axis] + origin[length])
-                                     : origin[axis] - (target[axis] + target[length])
-            if (distance < 0) continue
-            const overlap = Math.min(origin[cross] + origin[breadth], target[cross] + target[breadth])
-                          - Math.max(origin[cross], target[cross])
-            const offset = Math.abs(origin[cross] + origin[breadth]/2 - target[cross] - target[breadth]/2)
-            candidates.push({entry:entry, offAxis:overlap <= 0, gap:Math.max(0,-overlap), distance:distance, offset:offset})
-        }
-        candidates.sort((a,b) => a.offAxis-b.offAxis || a.gap-b.gap || a.distance-b.distance || a.offset-b.offset)
-        return candidates.length ? candidates[0].entry : null
+    // Header order is authored. Tabs and controls are one horizontal sequence even across visual groups.
+    function moveAcrossHeader(delta) {
+        const tabCount = hasVisibleTabs ? tabs.length : 0
+        const tabsFirst = headerOrder.indexOf("title") < headerOrder.indexOf("controls")
+        const tabStart = tabsFirst ? 0 : headerControls.length
+        const controlStart = tabsFirst ? tabCount : 0
+        const index = host.recoveryFocused ? controlStart + host.recoveryIndex : tabStart + focusedTab
+        const count = tabCount + headerControls.length
+        let next = FocusNavigation.step(index, count, delta)
+        if (next < 0 && count > 1 && config.navigationWrap === true) next = delta > 0 ? 0 : count-1
+        if (next < 0) return
+        if (next >= tabStart && next < tabStart + tabCount) {
+            selectHeaderTarget(true, next - tabStart)
+        } else selectHeaderTarget(false, next - controlStart)
+    }
+    // Switch command ownership and the highlight together for both pointer and remote input.
+    function selectHeaderTarget(tab, index) {
+        activeWidget = ""
+        previousFocusMove = null
+        sectionActionId = ""
+        navigationFocused = tab
+        host.recoveryFocused = !tab
+        if (tab) focusedTab = index
+        else host.recoveryIndex = index
+    }
+    // Leave content only at the edge where the header is actually rendered.
+    function focusHeaderAtEdge(movingDown) {
+        if (movingDown !== bottomNavigation) return false
+        if (hasVisibleTabs) selectHeaderTarget(true, Math.min(focusedTab, tabs.length - 1))
+        else if (headerControls.length) {
+            host.focusRecoveryHeader()
+            selectHeaderTarget(false, host.recoveryIndex)
+        } else return false
+        return true
+    }
+    // The outer header edge reaches the far content row when page wrapping is enabled.
+    function wrapFromHeader(direction) {
+        if (config.navigationWrap !== true || direction !== (bottomNavigation ? "down" : "up")) return false
+        const entries = focusEntries()
+        const target = FocusNavigation.wrapTarget(entries, null, direction)
+        if (!target) return false
+        navigationFocused = false
+        host.recoveryFocused = false
+        focusEntry(target)
+        return true
     }
     // Let the focused widget handle its own entries before moving across components.
     function handleCommand(command) {
+        const direction = FocusNavigation.directionFor(command, inputManager)
+        if (!direction) previousFocusMove = null
+        if (host.recoveryFocused || navigationFocused) activeWidget = ""
         if (activeWidget) {
             const widget = widgets[activeWidget]
             if (widget && widget.handleCommand(command)) return
@@ -403,25 +478,20 @@ Item {
         }
         if(activeGroup && command===inputManager.back){const group=(host.items || []).find(i=>i.id===activeGroup);if(group){host.focusedIndex=host.itemIndex(group.id);activeGroup=group.parentId || ""}else activeGroup="";return}
         if (host.recoveryFocused) {
+            if (wrapFromHeader(direction)) return
             if (command === (bottomNavigation?inputManager.navigateUp:inputManager.navigateDown)) { host.recoveryFocused = false; navigationFocused = hasVisibleTabs }
-            else if (command === inputManager.navigateLeft) host.recoveryIndex = Math.max(0,host.recoveryIndex-1)
-            else if (command === inputManager.navigateRight) host.recoveryIndex = Math.min(headerControls.length-1,host.recoveryIndex+1)
+            else if (direction === "left" || direction === "right") moveAcrossHeader(direction === "left" ? -1 : 1)
             else if (command === inputManager.confirm) activateControl(host.recoveryIndex)
             return
         }
         if (navigationFocused) {
-            if (command === inputManager.navigateLeft) focusedTab = Math.max(0, focusedTab - 1)
-            else if (command === inputManager.navigateRight) {
-                if (focusedTab === tabs.length - 1 && headerControls.length > 0) {
-                    navigationFocused = false
-                    host.recoveryFocused = true
-                    host.recoveryIndex = 0
-                    return
-                }
-                focusedTab = Math.min(tabs.length - 1, focusedTab + 1)
-            }
+            if (wrapFromHeader(direction)) return
+            if (direction === "left" || direction === "right") moveAcrossHeader(direction === "left" ? -1 : 1)
             else if (command === inputManager.confirm) activateTab(focusedTab)
-            else if (command === (bottomNavigation?inputManager.navigateDown:inputManager.navigateUp)) host.focusRecoveryHeader()
+            else if (headerControls.length && command === (bottomNavigation?inputManager.navigateDown:inputManager.navigateUp)) {
+                host.focusRecoveryHeader()
+                selectHeaderTarget(false, host.recoveryIndex)
+            }
             else if (command === (bottomNavigation?inputManager.navigateUp:inputManager.navigateDown)) {
                 const entries=focusEntries(), current=entries.find(e=>host.itemIndex(e.id)===host.focusedIndex)
                 const target=bottomNavigation && current?current:entries[0]
@@ -429,8 +499,8 @@ Item {
             }
             return
         }
-        const entries = focusEntries(), current = entries.find(e => sectionActionId ? e.id === sectionActionId : !e.sectionAction && host.itemIndex(e.id) === host.focusedIndex) || entries[0]
-        if (!current) { host.focusRecoveryHeader(); return }
+        const entries = focusEntries(), current = currentFocusEntry(entries)
+        if (!current) { focusHeaderAtEdge(bottomNavigation); return }
         const focusedItem=(host.items || []).find(i=>i.id===current.id)
         const pageMenu=focusedItem && focusedItem.family==="page-menu"
         if((current.widget || focusedItem && (focusedItem.componentType==="library" || focusedItem.appCollection || ["page-menu","carousel","detected-sources","source-notice"].indexOf(focusedItem.family)>=0)) && widgets[current.id]
@@ -454,35 +524,18 @@ Item {
             else if (item.actions && item.actions.length>0) host.actionActivated({actions:item.actions}, item.id)
             return
         }
-        const horizontal = command === inputManager.navigateLeft || command === inputManager.navigateRight
-        const vertical = command === inputManager.navigateUp || command === inputManager.navigateDown
-        if (current.placement && (horizontal || vertical)) {
-            const forward = command === inputManager.navigateRight || command === inputManager.navigateDown
-            const target = directionalPlacement(entries, current, horizontal, forward)
-            if (target) { focusEntry(target); return }
-            if (vertical && !forward) {
-                navigationFocused = tabs.length > 0
-                if (!navigationFocused) host.focusRecoveryHeader()
-            }
-            if (!horizontal || !activeGroup) return
+        if (!direction) return
+        const group = activeGroup ? host.items.find(item => item.id === activeGroup) : null
+        const wrap = group && !!((group.presentation || {}).layout || {}).wrap
+        const vertical = direction === "up" || direction === "down"
+        let target = FocusNavigation.target(entries, current, direction, previousFocusMove, wrap)
+        if (!target && vertical && focusHeaderAtEdge(direction === "down")) return
+        if (!target && !activeGroup && config.navigationWrap === true)
+            target = FocusNavigation.wrapTarget(entries, current, direction)
+        if (target) {
+            previousFocusMove = {from:current.id, to:target.id, direction:direction}
+            focusEntry(target)
         }
-        let candidates = [], next
-        if (horizontal && !current.placement) {
-            const direction = command === inputManager.navigateLeft ? -1 : 1
-            candidates = entries.filter(e => e.row === current.row && (e.x - current.x)*direction > 0).sort((a,b) => Math.abs(a.x-current.x)-Math.abs(b.x-current.x))
-        } else if (command === inputManager.navigateUp || command === inputManager.navigateDown) {
-            const direction = command === inputManager.navigateUp ? -1 : 1
-            const rows = entries.filter(e => (e.row-current.row)*direction > 0).map(e => e.row)
-            if (!rows.length && (direction < 0 || bottomNavigation)) {
-                if(bottomNavigation && direction<0)host.focusRecoveryHeader()
-                else {navigationFocused=hasVisibleTabs;if(!hasVisibleTabs)host.focusRecoveryHeader()}
-                return
-            }
-            const row = direction < 0 ? Math.max(...rows) : Math.min(...rows)
-            candidates = entries.filter(e => e.row === row).sort((a,b) => Math.abs(a.x-current.x)-Math.abs(b.x-current.x))
-        }
-        if(!candidates.length && activeGroup && (command===inputManager.navigateLeft || command===inputManager.navigateRight)){const group=host.items.find(i=>i.id===activeGroup);if(group && (group.presentation.layout || {}).wrap)candidates=entries.slice().sort((a,b)=>command===inputManager.navigateRight?a.x-b.x:b.x-a.x)}
-        next = candidates[0]; if(next)focusEntry(next)
     }
     Rectangle {
         objectName:"focusedLibraryBackground"
@@ -562,7 +615,7 @@ Item {
                                 color:index === root.activeTab || (root.navigationFocused && index === root.focusedTab) ? host.appearance.textColor || "#EEEAF0" : host.appearance.mutedColor || "#AAA4B2"
                                 font.family:host.appearance.fontFamily || "DejaVu Sans"; font.pixelSize:21*root.unit*host.textScale; font.weight:index === root.activeTab ? Font.DemiBold : Font.Normal }
                             Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:2*root.unit; color:host.appearance.focusColor || "#BD8198"; visible:root.navigationFocused && index === root.focusedTab }
-                            MouseArea { anchors.fill:parent; onClicked:{if(host.editMode){host.editHeaderSelected("title");return}root.sectionActionId="";root.navigationFocused=true;root.activateTab(index)} }
+                            MouseArea { anchors.fill:parent; onClicked:{if(host.editMode){host.editHeaderSelected("title");return}root.selectHeaderTarget(true,index);root.activateTab(index)} }
                         }
                     }
                 }
@@ -580,15 +633,23 @@ Item {
                         delegate:Rectangle {
                             required property int index; required property string modelData
                             objectName:"pageHeader-"+modelData
-                            width:(root.headerStyle.controlWidth || (root.identityHeader ? 120 : 100))*root.unit; height:parent.height; radius:(root.headerStyle.radius===undefined?(root.identityHeader ? 26:12):root.headerStyle.radius)*root.unit
+                            readonly property string displayMode:root.headerStyle.controlDisplay || (root.identityHeader?"both":"label")
+                            readonly property real labelSpace:(displayMode==="both"?32+(root.headerStyle.iconSize || 23):16)*root.unit
+                            width:Math.max((root.headerStyle.controlWidth || (root.identityHeader ? 120 : 100))*root.unit,
+                                displayMode!=="icon" && host.headerControlIcons[modelData]?controlLabel.implicitWidth+labelSpace:0)
+                            height:parent.height; radius:(root.headerStyle.radius===undefined?(root.identityHeader ? 26:12):root.headerStyle.radius)*root.unit
                             color:root.identityHeader ? "transparent" : host.appearance.surfaceColor || "#28262F"
                             border.width:(!host.editMode && host.recoveryFocused && host.recoveryIndex === index || host.editMode && host.editHeaderSelection===modelData)?(root.headerStyle.focusWidth || 2)*root.unit:0; border.color:root.headerStyle.focusColor || host.appearance.focusColor || "#BD8198"
-                            LineIcon { visible:(root.headerStyle.controlDisplay || (root.identityHeader?"both":"label"))!=="label"; x:root.headerStyle.controlDisplay==="icon"?(parent.width-width)/2:16*root.unit; anchors.verticalCenter:parent.verticalCenter; width:(root.headerStyle.iconSize || 23)*root.unit; height:width; name:modelData === "search" ? "search" : "settings"; ink:root.headerInk }
+                            Accessible.role:Accessible.Button
+                            Accessible.name:controlLabel.text
+                            Accessible.focused:host.recoveryFocused && host.recoveryIndex===index
+                            Accessible.onPressAction:{root.selectHeaderTarget(false,index);root.activateControl(index)}
+                            LineIcon { visible:parent.displayMode!=="label"; x:parent.displayMode==="icon"?(parent.width-width)/2:16*root.unit; anchors.verticalCenter:parent.verticalCenter; width:(root.headerStyle.iconSize || 23)*root.unit; height:width; name:host.headerControlIcons[modelData] || (modelData==="search"?"search":"settings"); ink:root.headerInk }
                             SettingsUpdateBadge { anchors.top: parent.top; anchors.right: parent.right; z: 5; settingsTarget: modelData === "settings"; unit: root.unit }
-                            Text { visible:root.headerStyle.controlDisplay!=="icon";anchors.verticalCenter:parent.verticalCenter; x:(root.headerStyle.controlDisplay || (root.identityHeader?"both":"label"))==="both"?(24+(root.headerStyle.iconSize || 23))*root.unit:(parent.width-width)/2
+                            Text { id:controlLabel; visible:parent.displayMode!=="icon";anchors.verticalCenter:parent.verticalCenter; x:parent.displayMode==="both"?(24+(root.headerStyle.iconSize || 23))*root.unit:(parent.width-width)/2
                                 width:Math.min(implicitWidth,Math.max(0,parent.width-((root.headerStyle.controlDisplay || (root.identityHeader?"both":"label"))==="both"?32+(root.headerStyle.iconSize || 23):16)*root.unit));elide:Text.ElideRight
                                 text:host.headerControlLabel(modelData); color:root.headerInk; font.family:host.appearance.fontFamily || "DejaVu Sans"; font.pixelSize:(root.headerStyle.controlSize || (root.identityHeader ? 14 : 15))*root.unit }
-                            MouseArea { anchors.fill:parent; onClicked:root.activateControl(index) }
+                            MouseArea { anchors.fill:parent; onClicked:{if(!host.editMode)root.selectHeaderTarget(false,index);root.activateControl(index)} }
                         }
                     }
                 }
@@ -670,8 +731,8 @@ Item {
                                     font.weight:sectionView.style.headingBold === false ? Font.Normal : Font.DemiBold }
                                 Rectangle {
                                     id:trailing; visible:!!sectionView.style.trailingLabel; width:visible ? 90*root.unit : 0; height:parent.height; anchors.right:parent.right; radius:height/2
-                                    color:root.sectionActionId === "section-"+sectionView.modelData.id ? "#B0FFFFFF" : "#30FFFFFF"
-                                    border.width:root.sectionActionId === "section-"+sectionView.modelData.id ? 2 : 0; border.color:host.appearance.focusColor || "white"
+                                    color:root.runtimeContentId === "section-"+sectionView.modelData.id ? "#B0FFFFFF" : "#30FFFFFF"
+                                    border.width:root.runtimeContentId === "section-"+sectionView.modelData.id ? 2 : 0; border.color:host.appearance.focusColor || "white"
                                     Text { anchors.centerIn:parent; text:(sectionView.style.trailingLabel || "")+"  ›"; color:host.appearance.textColor || "#514B67"; font.family:host.appearance.fontFamily || "DejaVu Sans"; font.pixelSize:13*root.unit }
                                     MouseArea { anchors.fill:parent; enabled:!!sectionView.style.trailingAction; onClicked:root.activateSection(sectionView.modelData) }
                                 }
@@ -702,10 +763,10 @@ Item {
                                         width:sectionView.style.responsive?sectionView.fittedCardWidth:(parent.width-(parent.columns-1)*parent.spacing)/parent.columns
                                         height:sectionView.style.responsive?Math.max(sectionView.style.responsive.minimumHeight*root.unit,width/sectionView.style.responsive.aspect):Math.max(40,(sectionView.Layout.preferredHeight-2*sectionView.padding-(heading.visible ? heading.height+sectionBody.spacing : 0)-(subtitle.visible ? subtitle.height+sectionBody.spacing : 0)
                                             -(Math.ceil(sectionView.modelData.items.length/parent.columns)-1)*parent.spacing)/Math.max(1,Math.ceil(sectionView.modelData.items.length/parent.columns)))
-                                        selected:host.editMode ? host.editSelection===modelData.id : !root.sectionActionId && !root.navigationFocused && !host.recoveryFocused && host.focusedIndex === host.itemIndex(modelData.id)
+                                        selected:host.editMode ? host.editSelection===modelData.id : root.runtimeContentId === modelData.id
                                         outsideColor:host.backgroundEnd
                                         onSelectedChanged:if(selected){if(sectionScroll.interactive)sectionScroll.contentY=Math.max(0,Math.min(sectionScroll.contentHeight-sectionScroll.height,y+height-sectionScroll.height));Qt.callLater(root.revealCard,this)}
-                                        onActivated:{if(host.editMode){host.editSelected(modelData.id);return}root.sectionActionId="";host.focusedIndex=host.itemIndex(modelData.id);root.navigationFocused=false;host.recoveryFocused=false;root.handleCommand(inputManager.confirm)}
+                                        onActivated:root.activatePlaced(modelData)
                                         MouseArea {anchors.fill:parent;enabled:host.editMode;onClicked:host.editSelected(authoredCard.modelData.id)}
                                     }
                                 }
@@ -726,6 +787,7 @@ Item {
                                 items:visible?(sectionView.modelData.items || []).filter(i=>!!i.placement).map(i=>({item:Object.assign({},i,{presentation:Object.assign({},sectionView.style,i.presentation || {})}),placement:i.placement})):[]
                                 host:root.host;unit:root.unit
                                 runtimeFocusEnabled:!root.sectionActionId && !root.navigationFocused
+                                runtimeFocusId:root.runtimeContentId
                                 onActivated:item=>root.activatePlaced(item)
                                 onFocused:card=>root.revealCard(card)
                                 Component.onCompleted:{let surfaces=Object.assign({},root.sectionSurfaces);surfaces[sectionId]=sectionPlacement;root.sectionSurfaces=surfaces}
@@ -746,7 +808,7 @@ Item {
                                     readOnly:host.editMode || host.previewOnly;frozen:host.freezeData;samplePreview:host.samplePreview;sampleItems:host.sampleItems
                                     style:sectionView.style; appearance:host.appearance; unit:root.unit; sectionLabel:true
                                     engaged:root.activeWidget === "widget-"+sectionView.modelData.id
-                                    highlighted:!host.editMode && !host.recoveryFocused && !root.navigationFocused && (root.sectionActionId==="widget-"+sectionView.modelData.id || !root.sectionActionId && !!root.focusEntries()[0] && root.focusEntries()[0].id==="widget-"+sectionView.modelData.id)
+                                    highlighted:!host.editMode && root.runtimeContentId === "widget-"+sectionView.modelData.id
                                     onEngage: { root.activeWidget="widget-"+sectionView.modelData.id; root.sectionActionId=root.activeWidget; host.recoveryFocused=false; root.navigationFocused=false }
                                     Component.onCompleted:root.widgets["widget-"+sectionView.modelData.id]=this
                                     Component.onDestruction:delete root.widgets["widget-"+sectionView.modelData.id]
@@ -762,6 +824,7 @@ Item {
                 visible:root.placementMode && !root.sectionMode
                 width:content.width;height:content.height
                 items:visible?root.viewportItems:[];metrics:root.placementCell;host:root.host;unit:root.unit
+                runtimeFocusId:root.runtimeContentId
                 onActivated:item=>root.activatePlaced(item)
                 // Delegates can announce selection while the viewport's
                 // filtered model is being constructed, before their geometry

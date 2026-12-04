@@ -17,6 +17,11 @@ Item {
     property int artworkRow: 0
     property string artworkMessage: ""
     property int deviceListRevision: 0
+    property int mappingInput: 1
+    readonly property var mapping: (draft.directRoutes || {})[String(mappingInput)]
+        || ({captureDeviceId: "", videoFormatKey: "", audioDeviceId: ""})
+    readonly property var mappingFormats: deviceListRevision >= 0
+        ? captureController.videoFormatsFor(mapping.captureDeviceId) : []
     readonly property real leftColumnWidth: width * 0.46
     readonly property var baudRates: [9600, 19200, 38400, 57600, 115200]
     readonly property var formatOptions: {
@@ -33,7 +38,8 @@ Item {
         { name: "Command template", value: draft.commandTemplate || "Not set" },
         { name: "Input to test", value: inputName(draft.selectedInput) },
         { name: "Rename this input", value: draft.inputLabels ? draft.inputLabels[String(draft.selectedInput)] : "" },
-        { name: "Send test switch", value: "Switch to " + inputName(draft.selectedInput) },
+        { name: "Send test switch", value: draft.directCapture || (draft.directRoutes || {})[String(draft.selectedInput)]
+            ? "Available for switched inputs" : "Switch to " + inputName(draft.selectedInput) },
         { name: "Preview staged devices", value: captureController.previewActive ? "Update preview to staged devices" : "Preview only; no switch command" },
         { name: "Stop preview", value: captureController.previewActive ? "Release capture card" : "Already stopped" },
         { name: "Apply capture changes", value: draftDirty ? "Save all staged settings" : "No pending changes" },
@@ -43,7 +49,16 @@ Item {
         { name: "Transition duration", value: (draft.transitionDuration || 250) + " ms" },
         { name: "Input fallback artwork", value: "Choose profile images for each HDMI input" },
         { name: "Back returns to", value: draft.sessionReturn === "home" ? "Home" : "Launch location" },
-        { name: "Suggest connected devices", value: "Stage unambiguous single-device choices" }
+        { name: "Suggest connected devices", value: "Stage unambiguous single-device choices" },
+        { name: "Connection type", value: draft.directCapture ? "Direct capture · HDMI 1" : "RS-232 switch" },
+        { name: "Receiver mapping for", value: inputName(mappingInput) },
+        { name: "Direct receiver", value: deviceName(captureController.videoDevices, mapping.captureDeviceId,
+                                                     mapping.captureDeviceId ? "Receiver disconnected" : "Use connection type") },
+        { name: "Direct video format", value: deviceName(mappingFormats.map(format => ({id: format.key, name: format.name})),
+                                                        mapping.videoFormatKey, mapping.videoFormatKey ? "Format unavailable" : "Receiver default") },
+        { name: "Direct audio input", value: deviceName(captureController.audioDevices, mapping.audioDeviceId,
+                                                        mapping.audioDeviceId ? "Audio device disconnected" : "Silent") },
+        { name: "Preview direct receiver", value: mapping.captureDeviceId ? inputName(mappingInput) : "Choose a direct receiver first" }
     ]
 
     function setDraftValue(key, value) {
@@ -51,6 +66,17 @@ Item {
         next[key] = value
         draft = next
         draftDirty = true
+    }
+    // Keep one staged mapping per card and discard all receiver fields on removal.
+    function setMapping(key, value) {
+        const next = Object.assign({}, mapping)
+        if (key === "captureDeviceId" && value !== next.captureDeviceId)
+            next.videoFormatKey = ""
+        next[key] = value
+        const routes = Object.assign({}, draft.directRoutes)
+        if (next.captureDeviceId) routes[String(mappingInput)] = next
+        else delete routes[String(mappingInput)]
+        setDraftValue("directRoutes", routes)
     }
     function openArtworkEditor() {
         artworkDraft = Object.assign({}, homeLayout.composition.captureInputArtwork || {})
@@ -95,6 +121,8 @@ Item {
             labels[String(captureController.inputs[i].number)] = captureController.inputs[i].name
         draft = {
             captureDeviceId: captureController.captureDeviceId,
+            directCapture: captureController.directCapture,
+            directRoutes: captureController.directRoutes || ({}),
             videoFormatKey: captureController.videoFormatKey,
             audioDeviceId: captureController.audioDeviceId,
             serialPortName: captureController.serialPortName,
@@ -111,6 +139,8 @@ Item {
     function configurationDraft() {
         return {
             captureDeviceId: draft.captureDeviceId,
+            directCapture: draft.directCapture,
+            directRoutes: draft.directRoutes || ({}),
             videoFormatKey: draft.videoFormatKey,
             audioDeviceId: draft.audioDeviceId,
             serialPortName: draft.serialPortName,
@@ -181,6 +211,10 @@ Item {
         keyboard.value = mode === 1 ? draft.commandTemplate : inputName(draft.selectedInput)
     }
     function adjust(direction) {
+        if (selectedIndex === 20) {
+            setDraftValue("directCapture", !draft.directCapture)
+            return
+        }
         if (selectedIndex === 0) cycleDevice(captureController.videoDevices, draft.captureDeviceId, direction, id => {
             setDraftValue("captureDeviceId", id)
             const options = captureController.videoFormatsFor(id)
@@ -209,6 +243,14 @@ Item {
             setDraftValue(key, values[(index + direction + values.length) % values.length])
         } else if (selectedIndex === 18) {
             setDraftValue("sessionReturn", draft.sessionReturn === "home" ? "origin" : "home")
+        } else if (selectedIndex === 21) {
+            mappingInput = (mappingInput - 1 + direction + 8) % 8 + 1
+        } else if (selectedIndex === 22) {
+            cycleDevice(captureController.videoDevices, mapping.captureDeviceId, direction, id => setMapping("captureDeviceId", id))
+        } else if (selectedIndex === 23 && mapping.captureDeviceId) {
+            cycleDevice(mappingFormats, mapping.videoFormatKey, direction, key => setMapping("videoFormatKey", key), "key")
+        } else if (selectedIndex === 24 && mapping.captureDeviceId) {
+            cycleDevice(captureController.audioDevices, mapping.audioDeviceId, direction, id => setMapping("audioDeviceId", id))
         }
     }
     function suggestDevices() {
@@ -224,7 +266,7 @@ Item {
         else if (selectedIndex === 6) editKeyboard(1)
         else if (selectedIndex === 7) setDraftValue("selectedInput", draft.selectedInput % 8 + 1)
         else if (selectedIndex === 8) editKeyboard(2)
-        else if (selectedIndex === 9) {
+        else if (selectedIndex === 9 && !draft.directCapture && !(draft.directRoutes || {})[String(draft.selectedInput)]) {
             if (applyDraft()) actionDispatcher.dispatchEditorAction({
                 type: "capture-switch-input", input: draft.selectedInput
             })
@@ -239,6 +281,10 @@ Item {
         else if (selectedIndex === 14) actionDispatcher.dispatchEditorAction({type: "capture-refresh"})
         else if (selectedIndex === 17) openArtworkEditor()
         else if (selectedIndex === 19) suggestDevices()
+        else if (selectedIndex === 25 && mapping.captureDeviceId) actionDispatcher.dispatchEditorAction({
+            type: "capture-preview-draft", captureDeviceId: mapping.captureDeviceId,
+            videoFormatKey: mapping.videoFormatKey, audioDeviceId: mapping.audioDeviceId
+        })
         else adjust(1)
     }
     function handleCommand(command) {

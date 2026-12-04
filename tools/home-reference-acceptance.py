@@ -437,9 +437,18 @@ def main():
             # Review shared Settings with the actual themed application, including
             # the final System row after remote scrolling. Browsing writes nothing.
             settings_before=layout.read_bytes()
-            controls=json.loads(settings_before).get("composition",{}).get("headerControls",["settings","edit"])
+            composition=json.loads(settings_before).get("composition",{})
+            controls=composition.get("headerControls",["settings","edit"])
+            def open_home_settings():
+                """Choose Settings in the same ordered header the remote navigates."""
+                header=composition.get("header",{})
+                order=header.get("order",["title","controls","clock"])
+                tabs_before_controls=composition.get("headerMode")!="identity" and order.index("title")<order.index("controls")
+                tab_count=len(composition.get("navigation",[])) if tabs_before_controls else 0
+                key("Home"); key("Down" if header.get("position")=="bottom" else "Up",30)
+                key("Left",30); key("Right",tab_count+controls.index("settings")); key("Return")
             if "settings" in controls:
-                key("Home");key("Up",30);key("Left",30);key("Right",controls.index("settings"));key("Return")
+                open_home_settings()
                 captured("settingscategories")
                 settings_categories=json.loads((Path(__file__).resolve().parents[1]/"config/studio-defaults.json").read_text())["settingsNavigation"]["categories"]
                 system_index=next(i for i,c in enumerate(settings_categories) if c["id"]=="system")
@@ -496,18 +505,27 @@ def main():
                 guide_before=guide_cache_snapshot(config)
                 pvr_reads=sum(r["method"] in {"PVR.GetChannels","PVR.GetBroadcasts","Isolde.GuideCandidates"} for r in collection_provider.requests)
                 starter(0)
-                key("Return");key("Return")  # Enter the widget, then open its cached full guide.
+                key("Return")  # Open the placed timeline.
                 assert guide_cache_snapshot(config)==guide_before,"Opening the guide changed committed channels/programs"
                 assert sum(r["method"] in {"PVR.GetChannels","PVR.GetBroadcasts","Isolde.GuideCandidates"} for r in collection_provider.requests)==pvr_reads,"Opening the cached guide requested a source/catalog read"
                 captured("guide")
-                key("Escape");key("Home"); key("XF86Search")
+                key("Escape");key("Up");key("Right");key("Return")
+                captured("guidemanage")
+                key("Return")
+                captured("guidecreatefrommanage")
+                key("Escape");key("Down");key("Return")
+                key("Down");key("Return")
+                captured("guidesourcesfrommanage")
+                key("Escape")
+                key("Escape");key("Escape")
+                captured("guidemanagereturn")
+                assert guide_cache_snapshot(config)==guide_before,"Browsing management changed committed channels/programs"
+                key("Home"); key("XF86Search")
                 captured("search")
                 key("Escape"); key("Home")
                 assert layout.read_bytes() == original_bytes
             if args.skin_from_settings:
-                key("Up",30); key("Left",3)
-                if case.name == "home-pastel-reference": key("Right")
-                key("Return")  # Header Settings, with remembered Settings selection.
+                open_home_settings()
                 settings_categories=json.loads((Path(__file__).resolve().parents[1]/"config/studio-defaults.json").read_text())["settingsNavigation"]["categories"]
                 home_index=next(i for i,c in enumerate(settings_categories) if c["id"]=="home")
                 key("Up",30);key("Down",home_index);key("Return")

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "FocusNavigation.js" as FocusNavigation
 
 Item {
     id: root
@@ -122,14 +123,18 @@ Item {
         return {legacyY:sectionFlick.contentY,composed:composed.editorViewport(),groups:groups}
     }
     property int navigationGeneration: 0
+    // Snapshot the visible target independently of the remembered content row.
     function navigationState(origin) {
-        return {focus:origin || focusedItemId, viewport:editorViewport(),
+        const controls=composition.enabled?composed.headerControls:legacyHeaderControls
+        return {focus:origin || composed.navigationOrigin() || focusedItemId, viewport:editorViewport(),
             collections:JSON.parse(JSON.stringify(appCollectionFocus)),
             recoveryFocused:recoveryFocused, recoveryIndex:recoveryIndex,
+            recoveryControl:controls[recoveryIndex] || "",
             legacyMenuFocused:legacyMenuFocused || origin==="legacy-page-menu",
             legacyPageId:menuPages[legacyMenu.selectedPage]?menuPages[legacyMenu.selectedPage].id:"",
             composition:composed.navigationState()}
     }
+    // Restore by stable target identity after rebuilding the page's collection bindings.
     function resetNavigationState(state) {
         const saved=state || {}, generation=++navigationGeneration
         appCollectionFocus=saved.collections || ({})
@@ -140,8 +145,11 @@ Item {
         repairFocus()
         if(saved.focus || focusedItemId)restoreFocus(saved.focus || focusedItemId)
         if(saved.recoveryFocused)recoveryFocused=true
-        const count=composition.enabled?composed.headerControls.length:legacyHeaderControls.length
+        const controls=composition.enabled?composed.headerControls:legacyHeaderControls
+        const count=controls.length
         recoveryIndex=Number.isInteger(saved.recoveryIndex) && saved.recoveryIndex>=0 && saved.recoveryIndex<count?saved.recoveryIndex:0
+        const controlIndex=controls.indexOf(saved.recoveryControl)
+        if (controlIndex >= 0) recoveryIndex=controlIndex
         legacyMenuFocused=!!saved.legacyMenuFocused && legacyMenuEnabled
         if(legacyMenuFocused){legacyMenu.selectedPage=Math.max(0,menuPages.findIndex(page=>page.id===saved.legacyPageId));composed.navigationFocused=true;recoveryFocused=false}
         // Focus restoration can queue its own reveal. Restore authored scroll
@@ -168,11 +176,23 @@ Item {
     property var sourceProvider:typeof sourceManager!=="undefined"?sourceManager:null
     property var sourceWorkflow:({editing:editMode})
     readonly property var headerControlLabels:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerLabels || {}):({})
+    readonly property var headerControlIcons:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerIcons || {}):({})
     readonly property var headerControlActions:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerActions || {}):({})
     readonly property var legacyHeaderControls:visibleHeaderControls(composition.headerControls || ["settings","edit"])
     readonly property int headerSourceCount:{const revision=sourceProvider?sourceProvider.revision:0;return sourceProvider?sourceProvider.projected(menuActiveId,"header-sources",true,sourceWorkflow).length:0}
-    function headerControlLabel(control){return control==="sources"?(headerControlLabels.sources || "Sources")+(headerSourceCount?" · "+headerSourceCount:""):control==="edit"?editLabel:control==="search"?"Search":"Settings"}
-    function activateHeaderControl(control){if(control==="sources"){if(sourceProvider)sourceProvider.requestSource("");actionActivated(headerControlActions.sources || {},"header-sources")}else if(control==="search")searchRequested();else settingsRequested(control==="edit"?1:-1)}
+    // Use the packaged label for authored shortcuts and keep the Sources count live.
+    function headerControlLabel(control){
+        if(control==="sources")return (headerControlLabels.sources || "Sources")+(headerSourceCount?" · "+headerSourceCount:"")
+        return headerControlLabels[control] || (control==="edit"?editLabel:control==="search"?"Search":"Settings")
+    }
+    // Send configured shortcuts through the same action boundary as page buttons.
+    function activateHeaderControl(control){
+        if(control==="sources" && sourceProvider)sourceProvider.requestSource("")
+        const action=headerControlActions[control]
+        if(action)actionActivated(action,"header-"+control)
+        else if(control==="search")searchRequested()
+        else if(control==="settings" || control==="edit")settingsRequested(control==="edit"?1:-1)
+    }
     property var appProvider:typeof appRegistry!=="undefined"?appRegistry:null
     property var collectionDefaults:typeof homeLayout!=="undefined"?homeLayout.studioOptions.componentPresets || ({}):({})
     property bool previewOnly:false
@@ -333,6 +353,16 @@ Item {
         return next ? next.index : focusedIndex
     }
 
+    // Use the same edge policy for classic Home layouts and configured compositions.
+    function legacyWrap(direction, fromHeader) {
+        if (composition.navigationWrap !== true) return focusedIndex
+        const entries = visualEntries().map(entry => ({id:items[entry.index].id,index:entry.index,row:entry.row,x:entry.center}))
+        const current = fromHeader ? null : entries.find(entry => entry.index === focusedIndex)
+        const target = FocusNavigation.wrapTarget(entries, current, direction)
+        return target ? target.index : focusedIndex
+    }
+
+    // Route classic Home keys through its rendered rows and the configured edge policy.
     function handleCommand(command) {
         if(legacyMenuEnabled && !editMode) {
             if(legacyMenuFocused) {
@@ -354,21 +384,28 @@ Item {
             if (command === inputManager.navigateLeft) recoveryIndex = Math.max(0,recoveryIndex-1)
             else if (command === inputManager.navigateRight) recoveryIndex = Math.min(legacyHeaderControls.length-1,recoveryIndex+1)
             else if (command === inputManager.navigateDown && items.some(i=>focusable(i))) recoveryFocused = false
+            else if (command === inputManager.navigateUp && composition.navigationWrap === true && items.some(i=>focusable(i))) {
+                focusedIndex = legacyWrap("up", true)
+                recoveryFocused = false
+            }
             else if (command === inputManager.confirm) activateHeaderControl(legacyHeaderControls[recoveryIndex])
             return
         }
         let next = focusedIndex
-        if (command === inputManager.navigateLeft)
+        if (command === inputManager.navigateLeft) {
             next = moveHorizontal(-1)
-        else if (command === inputManager.navigateRight)
+            if (next === focusedIndex) next = legacyWrap("left", false)
+        } else if (command === inputManager.navigateRight) {
             next = moveHorizontal(1)
-        else if (command === inputManager.navigateUp) {
+            if (next === focusedIndex) next = legacyWrap("right", false)
+        } else if (command === inputManager.navigateUp) {
             next = moveVertical(-1)
             if (next === focusedIndex) focusRecoveryHeader()
         }
-        else if (command === inputManager.navigateDown)
+        else if (command === inputManager.navigateDown) {
             next = moveVertical(1)
-        else if (command === inputManager.confirm) {
+            if (next === focusedIndex) next = legacyWrap("down", false)
+        } else if (command === inputManager.confirm) {
             const item = items[focusedIndex]
             if (item.unavailableReason) settingsRequested(1)
             else if (hasAction(item) && unavailableReason(item) === "") actionActivated(item.actions && item.actions.length>0 ? {actions:item.actions} : item.action, item.id)
@@ -377,8 +414,19 @@ Item {
     }
 
     function restoreFocus(originId) {
+        const controls=composition.enabled?composed.headerControls:legacyHeaderControls
+        const controlIndex=originId && originId.startsWith("header-")?controls.indexOf(originId.slice(7)):-1
+        if(controlIndex>=0){
+            if(composition.enabled)composed.selectHeaderTarget(false,controlIndex)
+            else { recoveryIndex=controlIndex; recoveryFocused=true }
+            return
+        }
         if (composition.enabled && originId) composed.restoreFocus(originId)
         if (!originId) return
+        if (composition.enabled && composed.navigationOrigin() === originId) {
+            recoveryFocused = false
+            return
+        }
         const exact = itemIndex(originId)
         if (exact >= 0 && !focusable(items[exact])) { repairFocus(); return }
         if (exact >= 0) { focusedIndex = exact; focusedItemId = originId; recoveryFocused = false; return }

@@ -66,6 +66,69 @@ def remove_guest_index_cache(cache, home, mounts):
     return total
 
 
+def remove_guest_app_cache(cache, home, mounts):
+    """Remove an exact reproducible app cache so preflight never depends on product data loss."""
+    cache, home = Path(cache), Path(home)
+    if (home.resolve() != home.absolute() or cache not in {
+            home / ".cache/spotify", home / ".cache/thumbnails"} or
+            cache.resolve() != cache.absolute() or cache.is_symlink()):
+        raise RuntimeError("Unsafe guest application cache path")
+    if not cache.exists():
+        return 0
+    if not cache.is_dir() or cache.stat().st_uid != os.getuid():
+        raise RuntimeError("Unsafe guest application cache owner")
+    if any(Path(m) != Path("/") and
+           (Path(m) == cache or Path(m).is_relative_to(cache) or cache.is_relative_to(Path(m)))
+           for m in mounts):
+        raise RuntimeError("Mounted guest application cache")
+    total = 0
+    for directory, names, files in os.walk(cache, followlinks=False):
+        for name in names + files:
+            entry = Path(directory) / name
+            info = entry.lstat()
+            if info.st_uid != os.getuid():
+                raise RuntimeError("Unsafe guest application cache entry")
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    shutil.rmtree(cache)
+    return total
+
+
+def remove_guest_transient_caches(home, mounts, active, target_free=3*1024**3):
+    """Reclaim owned guest cache children without touching packaged runtimes or active paths."""
+    home=Path(home);root=home/'.cache'
+    if home.resolve()!=home.absolute() or root.resolve()!=root.absolute() or root.is_symlink():
+        raise RuntimeError('Unsafe guest transient cache root')
+    if not root.exists():
+        return []
+    removed=[]
+    for entry in sorted(root.iterdir(),key=lambda p:p.name):
+        if entry in {root/'isolde',root/'isolde-emulators'}:
+            continue
+        resolved=entry.resolve(strict=False)
+        if entry.is_symlink():
+            if entry.lstat().st_uid!=os.getuid():raise RuntimeError('Unsafe guest cache link owner')
+        elif not entry.is_dir() or entry.resolve()!=entry or entry.stat().st_uid!=os.getuid():
+            continue
+        if any(m!=Path('/') and (m==entry or m.is_relative_to(entry) or entry.is_relative_to(m)) for m in mounts):
+            raise RuntimeError('Mounted guest transient cache')
+        if any(p==entry or p.is_relative_to(entry) for p in active):
+            continue
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        if entry.is_symlink():
+            entry.unlink()
+        else:
+            for directory,names,files in os.walk(entry,followlinks=False):
+                for name in names+files:
+                    child=Path(directory)/name
+                    if child.lstat().st_uid!=os.getuid():
+                        raise RuntimeError('Unsafe guest transient cache entry owner')
+            shutil.rmtree(entry)
+        removed.append(str(entry))
+    return removed
+
+
 def repository_dns_probe(host):
     if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
         raise ValueError("Invalid Android repository hostname")
@@ -169,7 +232,7 @@ def guide_backend_probe(home):
 
 REPAIR_TESTS = {"studio_shell","games_remote_ui","component_contracts","home_component_navigation","studio_navigation","studio_behavior","audio_backend","games_provisioning","steam_games","optical_exec_adapter","native_profile_isolation","isolde_tests"}
 RUNTIME_TESTS = {"games_provisioning","steam_games","portable_game_installer","optical_exec_adapter","native_profile_isolation"}
-SUITES = {"all": None, "remote_bindings":("isolde_remote_binding_tests","isolde_studio_quick_tests","isolde"), "runtime_contracts":"isolde_native_sandbox_tests", "campaign_repairs": ("isolde_studio_quick_tests","isolde_games_ui_tests","isolde_component_tests","isolde_home_navigation_tests","isolde_audio_tests","isolde_native_sandbox_tests","isolde_tests"), "component_contracts": "isolde_component_tests", "layout_persistence_contracts": "isolde_layout_persistence_tests", "studio_session_contracts": "isolde_studio_session_tests", "game_library_contracts": "isolde_game_library_tests", "settings_power_contracts": "isolde_settings_power_tests",
+SUITES = {"all": None, "capture_protocol": ("isolde_capture_tests", "isolde_serial_writer_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde"), "remote_bindings":("isolde_remote_binding_tests","isolde_studio_quick_tests","isolde"), "runtime_contracts":"isolde_native_sandbox_tests", "campaign_repairs": ("isolde_studio_quick_tests","isolde_games_ui_tests","isolde_component_tests","isolde_home_navigation_tests","isolde_audio_tests","isolde_native_sandbox_tests","isolde_tests"), "component_contracts": "isolde_component_tests", "layout_persistence_contracts": "isolde_layout_persistence_tests", "studio_session_contracts": "isolde_studio_session_tests", "game_library_contracts": "isolde_game_library_tests", "settings_power_contracts": "isolde_settings_power_tests",
           "sources": ("isolde_tests", "isolde_component_tests", "isolde_studio_quick_tests", "isolde_home_navigation_tests"),
           "guide_contracts": "isolde_guide_tests",
           "guide_remote_ui": "isolde_guide_ui_tests",
@@ -185,6 +248,7 @@ SUITES = {"all": None, "remote_bindings":("isolde_remote_binding_tests","isolde_
           "home_component_navigation": "isolde_home_navigation_tests",
           "studio_navigation": "isolde_home_navigation_tests",
           "kodi_media_client": ("isolde_kodi_media_tests","isolde"),
+          "t14_discovery_subtitles": "isolde_t14_tests",
           "desktop_mode": "isolde_desktop_mode_tests",
           "vpn": "isolde_vpn_tests",
           "studio_quick": "isolde_studio_quick_tests",
@@ -259,6 +323,8 @@ def suite_selection(suite):
         pattern = "^(home_component_navigation|studio_navigation|kodi_media_client|kodi_local_bridge|kodi_cached_artwork|kodi_playback|kodi_import_contracts|native_profile_isolation)$"
     if suite == "campaign_repairs":
         pattern = "^(" + "|".join(sorted(REPAIR_TESTS)) + ")$"
+    if suite == "capture_protocol":
+        pattern = "^(capture_protocol|capture_serial_writer|component_contracts|home_component_navigation)$"
     if suite == "runtime_contracts":
         pattern = "^(" + "|".join(sorted(RUNTIME_TESTS)) + ")$"
     if suite == "games":
@@ -493,7 +559,7 @@ def visual_result_passed(case, result):
                 and result.get("captures")==["guidestartup","guideorigin","guidehome","guideempty","guidesource","guidepvr","guidevideo","guidereturn"])
     if case == "emulators":
         return (all(result.get(key) is True for key in ("passed","freshProfile","remoteRuntimeSetup","remoteRegistration","nativeGameStarted","returned","sourceUnchanged"))
-                and result.get("runtime")=="ppsspp" and result.get("gameplayVerified") is False
+                and result.get("runtime")=="ppsspp" and result.get("gameplayVerified") is True
                 and result.get("physicalControllerVerified") is False and result.get("captures")==[
                     "emulatorsempty","emulatorssetup","emulatorsinstallreview","emulatorsready","emulatorsadd","emulatorsreview",
                     "emulatorsdetails","emulatorspermission","emulatorsmenu","emulatorsplay","emulatorsaction","emulatorsreturn","emulatorsrestored"])
@@ -512,7 +578,7 @@ def visual_result_passed(case, result):
                 and result.get("artworkBytes",0)>4096)
     if case == "games":
         return (all(result.get(key) is True for key in ("passed","freshProfile","remoteRegistration","nativeGameStarted","returned"))
-                and result.get("gameplayVerified") is False and result.get("physicalControllerVerified") is False and len(result.get("captures",[]))==9)
+                and result.get("gameplayVerified") is True and result.get("physicalControllerVerified") is False and len(result.get("captures",[]))==9)
     if case == "store":
         return (all(result.get(k) is True for k in ("passed","androidLifecycle","chromiumLifecycle","androidPackageRemovalVerified","freshProfile"))
                 and result.get("normalProfileUsed") is False and result.get("playbackVerified") is False
@@ -702,17 +768,24 @@ def verified_gallery_evidence(run, result):
     return path,record['sha256']
 
 
-def history_helper_command(source, helper, executable, pages=False, playlists=False, game_case=None, local_search=False, movie_art=False, music_transport=False, kodi_import=False, playlist_playback=False, playlist_shelf=False, focused_journey=None):
+def history_helper_command(source, helper, executable, pages=False, playlists=False, game_case=None, local_search=False, movie_art=False, music_transport=False, kodi_import=False, playlist_playback=False, playlist_shelf=False, focused_journey=None, feature_helper=None):
     """Launch only the named library replay with the verified candidate and helper."""
     if (sum(map(bool,(pages,playlists,game_case,local_search,movie_art,music_transport,kodi_import,playlist_playback,playlist_shelf,focused_journey)))>1
             or game_case not in (None,'games','emulators') or focused_journey not in (None,'audio-display','episode-return','guide-lifecycle')):
         raise ValueError("Select one library journey")
-    bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
+    if feature_helper:
+        bootstrap="import sys,importlib.util;from pathlib import Path;tools=sys.argv.pop(1);sys.path.insert(0,tools);helper=sys.argv.pop(1);feature=sys.argv.pop(1);"
+        bootstrap+="spec=importlib.util.spec_from_file_location('guide_features',feature);module=importlib.util.module_from_spec(spec);"
+        bootstrap+="module.__file__=str(Path(tools)/'guide_features.py');spec.loader.exec_module(module);sys.modules['guide_features']=module;"
+        bootstrap+="frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
+    else:
+        bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
     frozen='games-acceptance.py' if game_case else 'tv-library-acceptance.py'
     flags=(['--emulator'] if game_case=='emulators' else []) if game_case else ['--local-search' if local_search else '--pages' if pages else '--playlists' if playlists else '--movie-art' if movie_art else '--music-transport' if music_transport else '--kodi-import' if kodi_import else '--playlist-playback' if playlist_playback else '--playlist-shelf' if playlist_shelf else '--history','--inspect']
     if focused_journey:
         flags=['--'+focused_journey,'--inspect']
-    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools'/frozen),str(executable)]+flags
+    dependencies=[str(feature_helper)] if feature_helper else []
+    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),*dependencies,str(source/'tools'/frozen),str(executable)]+flags
 
 
 def store_helper_command(source, helper, executable, flags):
@@ -864,6 +937,36 @@ def remove_guest_source_snapshot(candidate, runs, mounts):
             if path.suffix != ".pyc" or path.parent.name != "__pycache__":
                 raise RuntimeError("Unrecorded extracted source file; preserve for inspection")
     shutil.rmtree(source)
+
+def verify_guest_source_archive(candidate):
+    """Verify a bounded archived source tree before treating its transport as removable."""
+    candidate=Path(candidate);archive_path=candidate/'source.tar.gz'
+    for name in ('source.tar.gz','archive.sha256','files.sha256'):
+        path=candidate/name
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('Missing regular source recovery archive or manifest')
+    if archive_path.stat().st_size>256*1024**2:
+        raise RuntimeError('Recovery archive exceeds maintenance bounds')
+    expected=(candidate/'archive.sha256').read_text().split()
+    if not expected or not re.fullmatch(r'[0-9a-f]{64}',expected[0]) or digest(archive_path)!=expected[0]:
+        raise RuntimeError('Recovery archive checksum mismatch')
+    entries=manifest(candidate/'files.sha256')
+    if len(entries)>10000:
+        raise RuntimeError('Recovery manifest exceeds maintenance bounds')
+    seen,total=set(),0
+    with tarfile.open(archive_path,'r:gz') as archive:
+        for member in archive:
+            name=str(safe_relative(member.name));total+=member.size
+            if name not in entries or name in seen or not member.isfile() or total>1024**3:
+                raise RuntimeError('Invalid bounded recovery archive entry')
+            with archive.extractfile(member) as incoming:
+                actual=hashlib.file_digest(incoming,'sha256').hexdigest()
+            if actual!=entries[name]:
+                raise RuntimeError('Recovery archive member checksum mismatch')
+            seen.add(name)
+    if seen!=set(entries):
+        raise RuntimeError('Recovery archive and manifest disagree')
+    return archive_path
 
 def restore_source_archive(candidate, bins):
     record=candidate/'archive.sha256';target=candidate/'source.tar.gz'
@@ -1135,7 +1238,7 @@ def retained_storage_runs(root, current, extra=()):
     runs=root/'runs'
     candidates=sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
     staged=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
-    retained={current,*staged[:1],*extra}
+    retained={current,*extra}
     pending=list(retained)
     while pending:
         candidate=pending.pop();record=candidate/'test-result.json'
@@ -1221,7 +1324,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
         if any(path==payload or path.is_relative_to(payload) for path in active):continue
         if any(m!=Path('/') and (m==payload or m.is_relative_to(payload) or payload.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted obsolete staged payload')
         deployment=candidate/'deploy-result.json'
-        if candidate in retained and deployment.is_file() and not deployment.is_symlink():
+        if deployment.is_file() and not deployment.is_symlink():
             deployed=json.loads(deployment.read_text()).get('release')
             try:
                 deployed_binary=Path(deployed)/'bin/isolde' if deployed else None
@@ -1238,6 +1341,15 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
                 plan['refused'].append(dict(path=str(payload),reason='obsolete staged payload identity mismatch'));continue
             if result.get('passed') is True:
                 plan['payloads'].append(dict(path=str(payload),hashes=result['payload']))
+                continue
+        diagnostic=candidate/'diagnostic-payload.json'
+        if diagnostic.is_file() and not diagnostic.is_symlink():
+            diagnostic_result=json.loads(diagnostic.read_text())
+            if (diagnostic_result.get('passed') is False and
+                    diagnostic_result.get('fullSuite') is False and
+                    diagnostic_result.get('acceptance') is False):
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),
+                                             diagnosticCandidate=True))
                 continue
         if status.is_file() and not status.is_symlink():
             try:state=json.loads(status.read_text()).get('state')
@@ -1648,6 +1760,8 @@ class Oracle:
             if suite == "shell_appearance":expected={"studio_selection","studio_shell","surface_appearance_contracts","home_component_navigation"}
             if suite == "campaign_repairs":expected=REPAIR_TESTS
             if suite == "runtime_contracts":expected=RUNTIME_TESTS
+            if suite == "capture_protocol":
+                expected = {"capture_protocol", "capture_serial_writer", "component_contracts", "home_component_navigation"}
             if suite == "studio_visuals":expected={"studio_quick","studio_artwork","studio_shell","home_component_navigation","studio_navigation"}
             if suite == "app_icons":expected={"isolde_tests","component_contracts","studio_artwork","studio_selection","home_component_navigation","studio_navigation"}
             if suite == "studio_remaining":expected={"studio_quick","studio_performance","studio_design_contracts","component_contracts"}
@@ -1889,7 +2003,8 @@ class Oracle:
                     for item in (process/'environ').read_bytes().split(b'\0'):
                         if item.startswith(b'XDG_CACHE_HOME='):active.append(Path(os.fsdecode(item.split(b'=',1)[1])))
                 except OSError:pass
-            removed=remove_fixture_caches(Path('/tmp'),mounts,active)
+            removed=remove_fixture_caches(Path('/tmp'),mounts,active,
+                                          preserve_recent=1 if shutil.disk_usage(self.root).free<2*1024**3 else 3)
             if shutil.disk_usage(self.root).free<2*1024**3:
                 # Recent completed caches are reproducible too; active
                 # fixtures and all config/media/evidence remain protected.
@@ -1899,7 +2014,11 @@ class Oracle:
                 records=deduplicate_fixture_media(Path.home()/'Videos/Isolde-Acceptance',mounts,active)
                 atomic_json(self.run/'guest-fixture-media-dedup.json',{'guest':'isolde-test','files':records,'allPathsAndBytesPreserved':True})
         if shutil.disk_usage(self.root).free<3*1024**3:
-            removed=remove_runner_test_bundles(self.root,Path(__file__),mounts)
+            removed=remove_runner_drivers(self.root,Path(__file__),mounts,active)
+            removed+=remove_runner_recovery_archives(self.root,mounts,active)
+            atomic_json(self.run/'guest-driver-cache-cleanup.json',{
+                'guest':'isolde-test','targets':removed,'liveDriverPreserved':True})
+            removed+=remove_runner_test_bundles(self.root,Path(__file__),mounts)
             atomic_json(self.run/'guest-runner-cache-cleanup.json',{'guest':'isolde-test','targets':removed,'sourceEvidencePreserved':True})
         if shutil.disk_usage(self.root).free<2*1024**3:
             removed=remove_linked_test_executables(self.root,mounts,active,getattr(self,'maintenance_build_targets',()))
@@ -1907,6 +2026,17 @@ class Oracle:
         if shutil.disk_usage(self.root).free<3*1024**3:
             records=deduplicate_tested_payloads(self.root,mounts)
             atomic_json(self.run/'guest-payload-dedup.json',{'guest':'isolde-test','files':records,'allPathsAndBytesPreserved':True})
+        if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
+            mounts=[Path(line.split()[4].replace('\\040',' ')) for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+            reclaimed=remove_guest_app_cache(Path.home()/'.cache/spotify',Path.home(),mounts)
+            reclaimed+=remove_guest_app_cache(Path.home()/'.cache/thumbnails',Path.home(),mounts)
+            atomic_json(self.run/'guest-application-cache-cleanup.json',{
+                'guest':'isolde-test','reclaimedBytes':reclaimed,
+                'profilesAndPlaybackDataPreserved':True})
+            targets=remove_guest_transient_caches(Path.home(),mounts,active,minimum_gib*1024**3)
+            atomic_json(self.run/'guest-transient-cache-cleanup.json',{
+                'guest':'isolde-test','targets':targets,
+                'packagedRuntimesAndActivePathsPreserved':True})
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             reports=self.run/'host-report-backups.json'
             if reports.exists():
@@ -2407,7 +2537,7 @@ class Oracle:
         if reference_collections_digest and (not reference_helper_digest or case not in ('lounge','pastel')):raise RuntimeError('Reference collections helper is Lounge/Pastel-only')
         if reference_helper_digest and case not in ('lounge','pastel'):raise RuntimeError('Reference helper is Lounge/Pastel-only')
         if history_helper_digest and case not in ('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle','guide-features'):raise RuntimeError('Unsupported library helper case')
-        if feature_helper_digest and case!='guide-features':raise RuntimeError('Feature helper is guide-features-only')
+        if feature_helper_digest and case not in ('guide-features','games','emulators'):raise RuntimeError('Feature helper is unsupported for this journey')
         if studio_helper_digest and case not in ('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog'):raise RuntimeError('Studio helper requires a Studio/desktop case')
         if case in ("repairs", "apps", "clients", "vpn", "shell", "androidapps") and not installed:
             raise RuntimeError("The explicit Studio Demo repair journey requires the verified installed release")
@@ -2444,7 +2574,8 @@ class Oracle:
             self.update(acceptanceHelperSha256=reference_helper_digest)
         if case in ('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle') and history_helper_digest:
             helper=verified_studio_helper(self.root,history_helper_digest,'history')
-            command=history_helper_command(source,helper,executable,local_search=case=='local-search',pages=case=='pages',playlists=case=='playlists',movie_art=case=='movieart',music_transport=case=='music-transport',kodi_import=case=='kodi-import',playlist_playback=case=='playlist-playback',playlist_shelf=case=='playlist-shelf',game_case=case if case in ('games','emulators') else None,focused_journey=case if case in ('audio-display','episode-return','guide-lifecycle') else None)
+            feature_helper=verified_guide_helper(self.root,feature_helper_digest,'features') if feature_helper_digest else None
+            command=history_helper_command(source,helper,executable,local_search=case=='local-search',pages=case=='pages',playlists=case=='playlists',movie_art=case=='movieart',music_transport=case=='music-transport',kodi_import=case=='kodi-import',playlist_playback=case=='playlist-playback',playlist_shelf=case=='playlist-shelf',game_case=case if case in ('games','emulators') else None,focused_journey=case if case in ('audio-display','episode-return','guide-lifecycle') else None,feature_helper=feature_helper)
             self.update(acceptanceHelperSha256=history_helper_digest)
         if case in ('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog') and studio_helper_digest:
             helper=verified_studio_helper(self.root,studio_helper_digest)
@@ -3072,14 +3203,13 @@ def remove_unselected_test_objects(root,mounts=(),active=(),keep=(),target_free=
 
 
 def remove_runner_test_bundles(root, driver, mounts=(), target_free=3*1024**3):
-    """Only obsolete, checksum-addressed self-test copies; retain all drivers/evidence."""
+    """Remove checksum-addressed self-test copies while retaining the actual driver and evidence."""
     bins=root/'bin'
     if root.resolve()!=root or bins.resolve()!=bins:raise RuntimeError('Redirected runner cache')
     bundles=sorted((p for p in bins.iterdir() if re.fullmatch(r'maintenance-[a-f0-9]{64}-[a-f0-9]{64}',p.name)),key=lambda p:p.stat().st_mtime,reverse=True)
-    removed=[]
-    for bundle in bundles[3:]:
-        if shutil.disk_usage(root).free>=target_free:break
-        if driver.resolve().is_relative_to(bundle) or bundle.name.startswith('maintenance-'+digest(driver)+'-'):continue
+    verified=[]
+    for bundle in bundles:
+        if driver.resolve().is_relative_to(bundle):continue
         if bundle.resolve()!=bundle or not bundle.is_dir():raise RuntimeError('Unsafe runner test bundle')
         if any(m!=Path('/') and (m==bundle or m.is_relative_to(bundle) or bundle.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted runner test bundle')
         hashes=bundle/'files.sha256'
@@ -3095,7 +3225,64 @@ def remove_runner_test_bundles(root, driver, mounts=(), target_free=3*1024**3):
                 match=re.fullmatch(r'([A-Za-z0-9_-]+)\.cpython-[0-9]{2,3}\.pyc',path.name)
                 original=path.parent.parent/(match[1]+'.py') if match and path.parent.name=='__pycache__' else None
                 if original is None or original.relative_to(bundle).as_posix() not in entries or path.stat().st_size>1024**2:raise RuntimeError('Unknown runner test bundle file')
+        verified.append(bundle)
+    removed=[]
+    for bundle in verified:
+        if shutil.disk_usage(root).free>=target_free:break
         shutil.rmtree(bundle);removed.append(str(bundle))
+    return removed
+
+
+def remove_runner_drivers(root, driver, mounts=(), active=(), target_free=3*1024**3):
+    """Discard verified generated runner scripts while preserving the live executable and active paths."""
+    bins=root/'bin';driver=Path(driver)
+    if (root.resolve()!=root or bins.resolve()!=bins or driver.resolve()!=driver or
+            not driver.is_file() or driver.parent!=bins):
+        raise RuntimeError('Unsafe runner driver cache')
+    candidates=[]
+    for path in sorted(bins.glob('*.py')):
+        if path==driver or path in active:
+            continue
+        match=re.fullmatch(r'[A-Za-z0-9_-]+-([a-f0-9]{64})\.py',path.name)
+        if not match:
+            continue
+        if path.is_symlink() or path.stat().st_uid!=os.getuid() or path.stat().st_size>1024**2:
+            raise RuntimeError('Unsafe runner script copy')
+        if digest(path)!=match[1] or any(
+                m!=Path('/') and (m==path or path.is_relative_to(m) or m.is_relative_to(path))
+                for m in mounts):
+            raise RuntimeError('Runner driver checksum or mount mismatch')
+        candidates.append(path)
+    removed=[]
+    for path in sorted(candidates,key=lambda p:p.stat().st_mtime):
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        path.unlink();removed.append(str(path))
+    return removed
+
+
+def remove_runner_recovery_archives(root, mounts=(), active=(), target_free=3*1024**3):
+    """Remove duplicate recovery transports only when their archive content matches the address."""
+    bins=root/'bin'
+    if root.resolve()!=root or bins.resolve()!=bins:
+        raise RuntimeError('Unsafe runner recovery cache')
+    candidates=[]
+    for path in sorted(bins.glob('recovery-*.tar.gz')):
+        match=re.fullmatch(r'recovery-([a-f0-9]{64})\.tar\.gz',path.name)
+        if (not match or path.is_symlink() or not path.is_file() or
+                path.stat().st_uid!=os.getuid() or path.stat().st_size>64*1024**2):
+            raise RuntimeError('Unsafe runner recovery archive')
+        if digest(path)!=match[1]:
+            raise RuntimeError('Runner recovery archive checksum mismatch')
+        if any(m!=Path('/') and (m==path or path.is_relative_to(m) or m.is_relative_to(path)) for m in mounts):
+            raise RuntimeError('Mounted runner recovery archive')
+        if path not in active:
+            candidates.append(path)
+    removed=[]
+    for path in sorted(candidates,key=lambda p:p.stat().st_mtime):
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        path.unlink();removed.append(str(path))
     return removed
 
 
@@ -3174,21 +3361,29 @@ def remove_backed_up_reports(root, backups, mounts=(), protected=(), target_free
 
 
 def remove_failed_source_copies(root, current, mounts=(), active=(), protected=(), target_free=2*1024**3):
-    """Drop only archived copies from ended, untested failures, never their evidence."""
+    """Drop checksum-verified source transports from ended untested failures, never evidence."""
     runs=root/'runs'
     if root.resolve()!=root or runs.resolve()!=runs or current.parent!=runs:raise RuntimeError('Unsafe failed source root')
     removed=[]
     for candidate in sorted(runs.iterdir(),key=lambda p:p.stat().st_mtime)[:1024]:
         if shutil.disk_usage(root).free>=target_free:break
         source=candidate/'source';state=candidate/'status.json'
-        if candidate==current or candidate in protected or not source.is_dir():continue
+        if candidate==current or candidate in protected:continue
         if any((candidate/name).exists() or (candidate/name).is_symlink() for name in ('payload','test-result.json','guide-soak-receipt.json')):continue
         if any(p==candidate or p==source or p.is_relative_to(source) for p in active):continue
-        if state.resolve()!=state or not state.is_file():raise RuntimeError('Unsafe failed source state')
+        if state.is_symlink() or not state.is_file() or state.resolve()!=state:continue
         if json.loads(state.read_text()).get('state') not in {'failed','cancelled'}:continue
         if any(not (candidate/name).is_file() for name in ('source.tar.gz','archive.sha256','files.sha256')):continue
-        remove_guest_source_snapshot(candidate,runs,mounts)
-        removed.append(str(source))
+        if source.is_dir():
+            remove_guest_source_snapshot(candidate,runs,mounts)
+            archive=candidate/'source.tar.gz'
+            removed.append(str(source))
+        elif source.exists() or source.is_symlink():
+            continue
+        else:
+            archive=verify_guest_source_archive(candidate)
+        archive.unlink()
+        removed.append(str(archive))
     return removed
 
 
@@ -3196,7 +3391,7 @@ def remove_fixture_caches(root, mounts, active, target_free=3*1024**3, preserve_
     if root.resolve()!=root or root.is_symlink():raise RuntimeError("Redirected fixture cache root")
     fixtures=sorted((p for p in root.iterdir() if re.fullmatch(r"isolde-(?:tv-acceptance|components-acceptance|reference-config)-[A-Za-z0-9_-]+",p.name) and p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
     removed=[]
-    if preserve_recent not in (0,3):raise RuntimeError('Unsupported fixture cache retention')
+    if preserve_recent not in (0,1,3):raise RuntimeError('Unsupported fixture cache retention')
     for fixture in fixtures[preserve_recent:]:
         if shutil.disk_usage(root).free>=target_free:break
         cache=fixture/'cache'
@@ -3333,7 +3528,16 @@ def oracle_storage_inventory(root):
     for line in usage.stdout.splitlines():
         size,sep,path=line.partition("\t")
         if sep and size.isdigit():directories.append({"path":path,"bytes":int(size)*1024})
-    return {"topology":topology,"managedKodiPaths":dependency,"freeGiB":round(shutil.disk_usage(root).free/1024**3,2),"stagedPayloads":sorted(records,key=lambda r:r["modified"],reverse=True)[:64],"sourceCopies":source_copies,"emulatorCacheEntries":[{"name":p.name,"children":[c.name for c in list(p.iterdir())[:20]] if p.is_dir() and not p.is_symlink() else []} for p in list((Path.home()/".cache/isolde-emulators").iterdir())[:32]] if (Path.home()/".cache/isolde-emulators").is_dir() else [],"sourceRecoveryCandidates":recovery,"largestTestDirectories":sorted(directories,key=lambda r:r["bytes"],reverse=True)[:32]}
+    runner_cache=[]
+    bin_children=sorted((root/'bin').iterdir(),key=lambda p:p.name) if (root/'bin').is_dir() else []
+    for child in bin_children[:128]:
+        if child.is_symlink():continue
+        observed=subprocess.run(['du','-sk','--',str(child)],capture_output=True,text=True,timeout=10)
+        if observed.returncode==0:
+            fields=observed.stdout.split(None,1)
+            if len(fields)==2 and fields[0].isdigit():
+                runner_cache.append({'path':str(child),'bytes':int(fields[0])*1024,'directory':child.is_dir()})
+    return {"topology":topology,"managedKodiPaths":dependency,"freeGiB":round(shutil.disk_usage(root).free/1024**3,2),"stagedPayloads":sorted(records,key=lambda r:r["modified"],reverse=True)[:64],"sourceCopies":source_copies,"emulatorCacheEntries":[{"name":p.name,"children":[c.name for c in list(p.iterdir())[:20]] if p.is_dir() and not p.is_symlink() else []} for p in list((Path.home()/".cache/isolde-emulators").iterdir())[:32]] if (Path.home()/".cache/isolde-emulators").is_dir() else [],"sourceRecoveryCandidates":recovery,"largestTestDirectories":sorted(directories,key=lambda r:r["bytes"],reverse=True)[:32],"runnerCacheEntries":sorted(runner_cache,key=lambda r:r['bytes'],reverse=True)[:32]}
 
 
 def main():

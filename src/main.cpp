@@ -26,6 +26,7 @@
 #include "settings/DisplaySettings.h"
 #include "settings/InterfaceSounds.h"
 #include "settings/NetworkSettings.h"
+#include "settings/LocalCast.h"
 #include "settings/PowerSettings.h"
 #include "settings/ProfileManager.h"
 #include "settings/RemoteSettings.h"
@@ -76,10 +77,11 @@ struct ProfileRuntime
     PowerSettings powerSettings;
     AudioSettings& audioSettings;
     std::unique_ptr<InterfaceSounds> interfaceSounds;
-    CaptureController& captureController;
+    CaptureController captureController;
     RemoteSettings remoteSettings;
     AmbientSettings ambientSettings;
     NetworkSettings networkSettings;
+    LocalCast localCast;
     VpnSettings vpnSettings{qApp->property("isoldeProfile").toString()};
     AppVpn appVpn;
     SearchSettings searchSettings;
@@ -118,11 +120,9 @@ struct ProfileRuntime
     QQmlApplicationEngine engine;
     QPointer<QProcess> kodiWindowRequest;
 
-    explicit ProfileRuntime(ProfileManager& profiles,
-                            bool initialLaunch,
-                            AudioSettings& audio,
-                            CaptureController& capture)
-        : profileManager(profiles), launchAtStartup(initialLaunch), audioSettings(audio), captureController(capture),
+    explicit ProfileRuntime(ProfileManager& profiles, bool initialLaunch, AudioSettings& audio)
+        : profileManager(profiles), launchAtStartup(initialLaunch), audioSettings(audio),
+          captureController(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("capture.ini")),
           appVpn(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("app-vpn.json"), profiles.activeId()),
           input(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("remote-bindings.json"))
     {
@@ -292,6 +292,7 @@ setupQmlContextProperties()
     engine.rootContext()->setContextProperty(QStringLiteral("remoteSettings"), &remoteSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("ambientSettings"), &ambientSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("networkSettings"), &networkSettings);
+    engine.rootContext()->setContextProperty(QStringLiteral("localCast"), &localCast);
     engine.rootContext()->setContextProperty(QStringLiteral("vpnSettings"), &vpnSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("appVpn"), &appVpn);
     engine.rootContext()->setContextProperty(QStringLiteral("sourceManager"), &sourceManager);
@@ -359,13 +360,13 @@ setupKodiShelvesConnections()
 void
 setupCaptureInputs()
 {
-    homeLayout.setCaptureInputsReady(captureController.canSwitchInput(1));
+    homeLayout.setCaptureInputsReady(captureController.availableInputs());
     QObject::connect(&captureController,
                      &CaptureController::changed,
                      &homeLayout,
                      [this]
                      {
-                         homeLayout.setCaptureInputsReady(captureController.canSwitchInput(1));
+                         homeLayout.setCaptureInputsReady(captureController.availableInputs());
                      });
 }
 
@@ -794,9 +795,8 @@ main(int argc, char* argv[])
     switchCover.setFlags(Qt::Window | Qt::FramelessWindowHint);
     ProfileManager profiles;
     AudioSettings audio;
-    CaptureController captureController;
     audio.initialize();
-    auto runtime = std::make_unique<ProfileRuntime>(profiles, true, audio, captureController);
+    auto runtime = std::make_unique<ProfileRuntime>(profiles, true, audio);
     QObject::connect(&app,
                      &QGuiApplication::lastWindowClosed,
                      &app,
@@ -822,7 +822,7 @@ main(int argc, char* argv[])
                              [&, onceQueued]
                              {
                                  runtime.reset();
-                                 runtime = std::make_unique<ProfileRuntime>(profiles, false, audio, captureController);
+                                 runtime = std::make_unique<ProfileRuntime>(profiles, false, audio);
                                  auto* window = qobject_cast<QQuickWindow*>(runtime->engine.rootObjects().first());
                                  QObject::connect(
                                      window,

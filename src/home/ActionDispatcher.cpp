@@ -518,8 +518,9 @@ ActionDispatcher::dispatchSingleAction(const QVariantMap& value, const QString& 
         const auto input = value.value("input").toInt();
         if (!m_capture)
             emit rejected("Capture input support is not installed.");
-        else if (!m_capture->canSwitchInput(input))
-            emit rejected(m_capture->switchStatus());
+        else if (!m_capture->canOpenInput(input))
+            emit rejected(m_capture->isDirectInput(input) ? tr("The mapped HDMI receiver or format is unavailable.")
+                                                        : m_capture->switchStatus());
         else
         {
             emit captureSessionRequested(input, originId);

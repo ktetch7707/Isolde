@@ -355,7 +355,7 @@ Item {
     function openHeader(part) {
         headerSelection=part || "title"
         openInspector(true);inspector.openBasicTab("Header");inspector.controlsShown=true
-        const key=({title:"showTitle",clock:"showClock",search:"searchVisible",settings:"settingsVisible",edit:"editVisible",sources:"sourcesVisible"})[headerSelection] || "headerMode"
+        const key=({title:"showTitle",clock:"showClock",search:"searchVisible",settings:"settingsVisible",edit:"editVisible",sources:"sourcesVisible","manage-tv":"manageTvVisible"})[headerSelection] || "headerMode"
         inspector.headerGroup=inspector.headerGroups.findIndex(group=>group.keys.includes(key))
         if(inspector.headerGroup<0)return
         inspector.view="headerFields";inspector.fieldReturnView="headerFields"

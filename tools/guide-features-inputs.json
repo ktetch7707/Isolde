@@ -7,8 +7,8 @@
     ],
     "guideempty": [
       "Right",
-      "Right",
-      "Right",
+      "Return",
+      "Down",
       "Return",
       "Return"
     ],
@@ -105,8 +105,6 @@
     ],
     "guidereturn": [
       "Up",
-      "Left",
-      "Left",
       "Return",
       "Return"
     ],

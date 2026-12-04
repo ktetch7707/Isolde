@@ -62,6 +62,47 @@ Item {
         const composition=page.composition || {}
         return composition.headerControls || (composition.headerMode==="identity"?["search","settings"]:["settings","edit"])
     }
+    property var buttonDraft: []
+    readonly property var buttonCatalog: activeField.scope==="composition"
+        ? options.headerButtonChoices || [] : (options.guide || {}).toolbar || []
+    // Keep visible buttons in their authored order, followed by buttons available to add.
+    readonly property var buttonRows: buttonDraft.map(id=>buttonCatalog.find(button=>button.id===id))
+        .filter(Boolean).concat(buttonCatalog.filter(button=>!buttonDraft.includes(button.id)))
+    // Edit a private list so Back cancels the entire change and Apply produces one undo entry.
+    function beginButtonList() {
+        const currentIds=pageMode ? headerControlIds() : local(current,activeField)
+        const aliases=pageMode ? {} : (options.guide || {}).toolbarAliases || {}
+        buttonDraft=Array.isArray(currentIds)
+            ? Array.from(new Set(currentIds.map(id=>aliases[id] || id)))
+            : buttonCatalog.map(button=>button.id)
+        view="buttonList"
+        selected=0
+        message=""
+    }
+    // Preserve selection on the same button when toggling it moves the row between groups.
+    function toggleDraftButton(id) {
+        buttonDraft=buttonDraft.includes(id) ? buttonDraft.filter(button=>button!==id) : buttonDraft.concat(id)
+        selected=buttonRows.findIndex(button=>button.id===id)
+        message=""
+    }
+    // Move a visible button one position in the row the viewer will see.
+    function moveDraftButton(direction) {
+        const position=buttonDraft.indexOf(buttonRows[selected]?.id)
+        const destination=position+direction
+        if(position<0 || destination<0 || destination>=buttonDraft.length)return
+        const order=buttonDraft.slice()
+        order.splice(destination,0,order.splice(position,1)[0])
+        buttonDraft=order
+        selected=destination
+    }
+    // Keep a recovery control available on the page header before committing the draft.
+    function applyButtonList() {
+        if(pageMode && !buttonDraft.includes("settings") && !buttonDraft.includes("edit")){
+            message=qsTr("Keep Settings or Edit Home in the header.")
+            return
+        }
+        if(set(activeField,buttonDraft,false)){view=fieldReturnView;selected=returnSelection}
+    }
     function applyScheme(index){
         const scheme=(simpleSettings.schemes || [])[index];if(!scheme)return
         const value={colorTheme:{schemaVersion:1,colors:scheme.colors}}
@@ -194,7 +235,7 @@ Item {
         if(f.type==="lock")return current && current.locked?"Locked":"Unlocked"
         if(f.type==="action"){const av=Array.isArray(value)?(value.length>0?value[0]:{}):value;if(!av || !av.type)return "None";const named=actions.find(a=>Object.keys(a.action).every(k=>a.action[k]===av[k]));return named?named.name:"Unavailable link · choose a replacement"}
         if(f.type==="artwork")return value?"Managed image":"None"
-        if(["geometry","layout","children","apps","order","crop","grid","header","typography"].indexOf(f.type)>=0)return "Open…"
+        if(["geometry","layout","children","apps","order","crop","grid","header","typography","buttonList"].indexOf(f.type)>=0)return "Open…"
         if(f.type==="toggle" || f.type==="scrolling")return value?"On":"Off"
         if(f.type==="choice"){const named=(f.choices || []).find(entry=>entry && typeof entry==="object" && JSON.stringify(entry.value)===JSON.stringify(value));if(named)return named.name}
         if(f.type==="color")return local(current || {},f)===undefined?"Theme":"Custom"
@@ -354,8 +395,9 @@ Item {
     function acceptFraming(){if(message && message!=="Draft updated · nothing applied.")return;if(session.proposalModel && !session.acceptPreview()){message=session.errorString;return}framingTransactionActive=false;view=fieldReturnView;selected=returnSelection;message="Draft updated · nothing applied."}
     function pickArtwork(source){const relative=session.stageArtwork(source);if(!relative){message=session.errorString;return}if(set(activeField,relative,false)){view=fieldReturnView;selected=returnSelection;message="Artwork staged privately. Apply publishes it; cancel/discard leaves the applied profile unchanged."}}
     function activateField(f){
-        if(targets.length>1 && ["geometry","layout","children","apps","order","grid","replaceComponent"].indexOf(f.type)>=0){message="Choose one component for this structural operation. Shared appearance and links can edit all selected items.";return}
+        if(targets.length>1 && ["geometry","layout","children","apps","order","grid","replaceComponent","buttonList"].indexOf(f.type)>=0){message="Choose one component for this structural operation. Shared appearance and links can edit all selected items.";return}
         activeField=f;returnSelection=selected
+        if(f.type==="buttonList"){beginButtonList();return}
         if(f.type==="panelPage"){
             openChoices(panelPages.map(entry=>({name:entry.name,value:entry.id})))
             return
@@ -434,6 +476,9 @@ Item {
             return fields.map(f=>f.label+": "+summary(f)).concat([advanced?"Hide advanced controls":"Show advanced controls",...(tabs[tab]==="Appearance"?["Appearance state: "+editingState]:[]),"Back to property groups"])
         }
         if(view==="choices")return choices.map(c=>c.name)
+        if(view==="buttonList")return buttonRows.map(button=>
+            buttonDraft.includes(button.id)?qsTr("%1. %2").arg(buttonDraft.indexOf(button.id)+1).arg(button.label)
+                :qsTr("%1 · Hidden").arg(button.label)).concat([qsTr("Use these buttons")])
         if(view==="guideChannels")return [qsTr("All channels"),qsTr("Use %1 selected channels").arg(channelSelection.length)].concat(
             guideChannels.map(channel=>(channelSelection.includes(channel.id)?"✓ ":"□ ")
                 +(channel.number ? channel.number+" · " : "")+(channel.name || channel.label || qsTr("Unnamed channel"))))
@@ -448,6 +493,11 @@ if(view==="colorWheel")return ["Back"]
         return []
     }
     function activate(){
+        if(view==="buttonList"){
+            if(buttonRows[selected])toggleDraftButton(buttonRows[selected].id)
+            else applyButtonList()
+            return
+        }
         if(view==="guideChannels"){
             if(selected<2){
                 if(selected===1 && !channelSelection.length){message=qsTr("Select a channel or choose All channels.");return}
@@ -613,6 +663,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="theme" && selected<themeGroups.length && (command===inputManager.navigateLeft || command===inputManager.navigateRight)){simpleSwatch=command===inputManager.navigateRight;return}
         if(command===inputManager.confirm){activate();return}
         const direction=command===inputManager.navigateRight?1:command===inputManager.navigateLeft?-1:0
+        if(direction && view==="buttonList"){moveDraftButton(direction);return}
         if(direction && view==="fields" && fields[selected] && (fields[selected].control==="slider" || fields[selected].control==="stepper")){activeField=fields[selected];returnSelection=selected;beginScalar();scalarCommand(command);return}
         if(direction && view==="fields" && fields[selected] && ["number","toggle"].indexOf(fields[selected].type)>=0){adjust(fields[selected],direction);return}
         if(direction && view==="crop" && selected>0 && selected<4){adjust(cropField(selected),direction);return}
@@ -821,7 +872,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
                     MouseArea {anchors.fill:parent;enabled:!scrollCheckbox.visible && !propertySwitch.visible;onClicked:{root.selected=index;root.simpleSwatch=false;root.activate()}}
                 }
             }
-            Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";id:footerText;width:parent.width;text:root.collapseNeeded?"Confirm edits · Back returns":"Adjust · Menu resets · Back returns";color:root.appearance.mutedColor;font.pixelSize:14*root.unit;wrapMode:Text.Wrap}
+            Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";id:footerText;width:parent.width;text:root.view==="buttonList"?qsTr("Confirm shows or hides · Left/Right reorders · Back cancels"):root.collapseNeeded?"Confirm edits · Back returns":"Adjust · Menu resets · Back returns";color:root.appearance.mutedColor;font.pixelSize:14*root.unit;wrapMode:Text.Wrap}
         }
         Rectangle {visible:true;anchors.right:parent.right;anchors.top:parent.top;width:140*root.unit;height:34*root.unit;color:root.appearance.selectedColor;Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";anchors.centerIn:parent;text:"Hide controls";color:root.appearance.textColor;font.pixelSize:14*root.unit}MouseArea {anchors.fill:parent;onClicked:root.hiddenControls=true}}
 

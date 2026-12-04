@@ -9,6 +9,7 @@
 #include "../src/home/ComponentSchema.h"
 #include "../src/home/HomeLayout.h"
 #include "../src/settings/PowerSettings.h"
+#include "../src/settings/LocalCast.h"
 #include "../src/settings/ProfileManager.h"
 #include "../src/settings/SearchSettings.h"
 #include "tst_component_common.h"
@@ -73,6 +74,8 @@ class SettingsPowerTests : public QObject
     settingsRestrictionsCanBeCleared();
     void
     settingsRestrictionsPersistAfterReopen();
+    void localCastAllowsSharedPasswordsAndStartsClosed();
+    void localCastSelectsViewsIndependently();
 };
 
 int
@@ -84,6 +87,44 @@ main(int argc, char* argv[])
 }
 
 #include "tst_settings_power.moc"
+
+// Verify that password edits stay local and allow the same credential for both views.
+void SettingsPowerTests::localCastAllowsSharedPasswordsAndStartsClosed()
+{
+    LocalCast cast;
+    QVERIFY(!cast.isListening());
+    QVERIFY(cast.address().isEmpty());
+    QVERIFY(cast.tvPassword().size() >= 8);
+    QVERIFY(cast.remotePassword().size() >= 8);
+
+    const QString password = QStringLiteral("FamilyCast2026");
+    cast.setPassword(false, password);
+    cast.setPassword(true, password);
+    QCOMPARE(cast.tvPassword(), password);
+    QCOMPARE(cast.remotePassword(), password);
+    cast.setPassword(false, QStringLiteral("short"));
+    QVERIFY(!cast.error().isEmpty());
+    QCOMPARE(cast.tvPassword(), password);
+    QVERIFY(!cast.isListening());
+}
+
+// Changing one selection must preserve the other and leave the main switch off.
+void SettingsPowerTests::localCastSelectsViewsIndependently()
+{
+    LocalCast cast;
+    QVERIFY(cast.tvSelected());
+    QVERIFY(cast.remoteSelected());
+    cast.setViewEnabled(false, false);
+    QVERIFY(!cast.tvSelected());
+    QVERIFY(cast.remoteSelected());
+    cast.setViewEnabled(true, false);
+    QVERIFY(!cast.tvSelected());
+    QVERIFY(!cast.remoteSelected());
+    cast.setViewEnabled(false, true);
+    QVERIFY(cast.tvSelected());
+    QVERIFY(!cast.remoteSelected());
+    QVERIFY(!cast.isListening());
+}
 
 void SettingsPowerTests::powerCapabilitiesGuardAndActions()
 {

@@ -507,15 +507,17 @@ HomeLayout::unavailableReasonFromSchema(QVariantMap& item, const QVariantList& a
 void
 HomeLayout::unavailableReasonFromSwitchInput(QVariantMap& item, const QVariantList& actionList) const
 {
+    const auto action = actionList.isEmpty() ? QVariantMap{} : actionList.first().toMap();
     if (unavailableReasonValue(item).isEmpty() && !actionList.isEmpty() &&
-        actionList.first().toMap().value("type").toString() == "switch-input" && !m_captureInputsReady)
+        action.value("type").toString() == "switch-input" &&
+        !m_captureInputsReady.contains(action.value("input").toInt()))
         item["unavailableReason"] = "Configure Settings → System → HDMI Inputs";
 }
 
 void
 HomeLayout::unavailableReasonFromCapability(QVariantMap& item, const QJsonObject& object) const
 {
-    if (object.value("requiredCapability") == "capture-inputs" && !m_captureInputsReady)
+    if (object.value("requiredCapability") == "capture-inputs" && m_captureInputsReady.isEmpty())
         item["unavailableReason"] = tr("HDMI capture unavailable · configure inputs in Settings");
 }
 
@@ -550,7 +552,7 @@ HomeLayout::setCollections(const QVariantList& collections)
     emit layoutChanged();
 }
 void
-HomeLayout::setCaptureInputsReady(bool ready)
+HomeLayout::setCaptureInputsReady(const QSet<int>& ready)
 {
     if (m_captureInputsReady == ready)
         return;

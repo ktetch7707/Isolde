@@ -252,7 +252,7 @@ class HomeLayout final : public QObject
     void
     setCollections(const QVariantList& collections);
     void
-    setCaptureInputsReady(bool ready);
+    setCaptureInputsReady(const QSet<int>& ready);
     Q_INVOKABLE QVariantMap
     responsivePresentation(const QVariantMap& value, double width, double height, double unit = 1) const;
     Q_INVOKABLE QVariantList
@@ -638,7 +638,7 @@ class HomeLayout final : public QObject
     QString m_userPath;
     QString m_errorString;
     QVariantList m_collections;
-    bool m_captureInputsReady = false;
+    QSet<int> m_captureInputsReady;
     QString m_focusOrigin;
     bool m_draftOnly = false;
     QHash<QString, QString> m_assetPaths;

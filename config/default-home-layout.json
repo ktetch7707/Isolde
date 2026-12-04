@@ -3,6 +3,7 @@
   "composition": {
     "schemaVersion": 1,
     "enabled": false,
+    "navigationWrap": false,
     "headerControls": [
       "sources",
       "settings",

@@ -144,6 +144,9 @@ HomeNavigationTests::allAppsGalleryUsesLocalFilterAndRestoresOrigin()
     {
         return QMetaObject::invokeMethod(gallery.get(), "handleCommand", Q_ARG(QVariant, value));
     };
+    QVERIFY(command(InputManager::NavigateLeft));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     QVERIFY(command(InputManager::NavigateRight));
     QCOMPARE(gallery->property("selectedId").toString(), QString("beta"));
     QVERIFY(command(InputManager::Confirm));
@@ -223,7 +226,14 @@ HomeNavigationTests::allAppsListNavigationUsesSingleRowStep()
     QVERIFY(command(InputManager::NavigateUp));
     QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
+    QSignalSpy searchRequested(gallery.get(), SIGNAL(searchRequested()));
+    QVERIFY(searchRequested.isValid());
+    QVERIFY(command(InputManager::Confirm));
+    QCOMPARE(searchRequested.count(), 1);
+    QVERIFY(command(InputManager::NavigateDown));
     QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     auto* rows = gallery->findChild<QObject*>("allAppsGrid");
     QVERIFY(rows);
     const auto standardHeight = rows->property("cellHeight").toReal();
@@ -231,6 +241,9 @@ HomeNavigationTests::allAppsListNavigationUsesSingleRowStep()
     QTRY_VERIFY(rows->property("cellHeight").toReal() < standardHeight);
     gallery->setProperty("galleryPresentation", QVariantMap{{"layout", "list"}, {"density", "spacious"}});
     QTRY_VERIFY(rows->property("cellHeight").toReal() > standardHeight);
+    gallery->setProperty("entries", QVariantList{});
+    QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
 }
 void
 HomeNavigationTests::allAppsGridColumnsMatchRemoteNavigationStep()
@@ -281,6 +294,11 @@ HomeNavigationTests::allAppsGridColumnsMatchRemoteNavigationStep()
     QVERIFY(command(InputManager::NavigateDown));
     QCOMPARE(gallery->property("selectedId").toString(), QString("app-5"));
     QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("app-0"));
+    QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
+    QVERIFY(command(InputManager::NavigateDown));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
     QCOMPARE(gallery->property("selectedId").toString(), QString("app-0"));
     auto* surface = qobject_cast<QQuickItem*>(gallery.get());
     std::function<QQuickItem*(QQuickItem*, const std::function<bool(QQuickItem*)>&)> find;
@@ -1165,6 +1183,36 @@ HomeNavigationTests::retainsExactOriginAndRecoversWithoutHomeButton()
     const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     if (!artifacts.isEmpty())
         QVERIFY(window.grabWindow().save(artifacts + "/studio-test-home-settings-focus.png"));
+
+    // The header must return focus to Apps after moving right into Search.
+    root->setProperty("composition",
+                      QVariantMap{{"enabled", true},
+                                  {"headerControls", QVariantList{"search", "settings"}},
+                                  {"navigation", QVariantList{QVariantMap{{"id", "home"}, {"name", "Home"}},
+                                                              QVariantMap{{"id", "apps"}, {"name", "Apps"}}}}});
+    root->setProperty("recoveryFocused", false);
+    composed->setProperty("navigationFocused", true);
+    composed->setProperty("focusedTab", 0);
+    QVERIFY(command(InputManager::NavigateRight));
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
+    QVERIFY(command(InputManager::NavigateRight));
+    QVERIFY(root->property("recoveryFocused").toBool());
+    QCOMPARE(root->property("recoveryIndex").toInt(), 0);
+    QVERIFY(command(InputManager::NavigateRight));
+    QCOMPARE(root->property("recoveryIndex").toInt(), 1);
+    QVERIFY(command(InputManager::NavigateLeft));
+    QVERIFY(root->property("recoveryFocused").toBool());
+    QCOMPARE(root->property("recoveryIndex").toInt(), 0);
+    QVERIFY(command(InputManager::NavigateLeft));
+    QVERIFY(!root->property("recoveryFocused").toBool());
+    QVERIFY(composed->property("navigationFocused").toBool());
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
+    QVariant savedNavigation;
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "navigationState", Q_RETURN_ARG(QVariant, savedNavigation),
+                                      Q_ARG(QVariant, QString{})));
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "resetNavigationState", Q_ARG(QVariant, savedNavigation)));
+    QVERIFY(composed->property("navigationFocused").toBool());
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
 }
 void
 HomeNavigationTests::repairsSourceWithRemoteAndCanCancel()
@@ -2445,6 +2493,47 @@ void HomeNavigationTests::placedMenuReachesAdjacentControls()
     QVERIFY(command(InputManager::NavigateLeft));
     QCOMPARE(root->property("focusedItemId").toString(), QString("pages"));
     QCOMPARE(menu->property("selected").toInt(), 2);
+
+    // Repeated Up must stop at the top in both grid modes when Settings is below the content.
+    for (const auto& mode : {QStringLiteral("screen"), QStringLiteral("sections")})
+    {
+        auto navigationGrid = grid;
+        navigationGrid["mode"] = mode;
+        root->setProperty("grid", navigationGrid);
+        root->setProperty("sections",
+                          QVariantList{QVariantMap{{"id", "controls"}, {"items", items.mid(1)}}});
+        root->setProperty("composition",
+                          QVariantMap{{"enabled", true}, {"grid", navigationGrid},
+                                      {"header", QVariantMap{{"position", "bottom"}}},
+                                      {"headerControls", QVariantList{"settings"}}});
+        composed->setProperty("activeWidget", QString{});
+        root->setProperty("focusedIndex", 2);
+        QVERIFY(command(InputManager::NavigateUp));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+        for (int repeat = 0; repeat < 5; ++repeat)
+        {
+            QVERIFY(command(InputManager::NavigateUp));
+            QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+            QVERIFY(!root->property("recoveryFocused").toBool());
+            QVERIFY(!composed->property("navigationFocused").toBool());
+        }
+        QVERIFY(command(InputManager::NavigateDown));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("settings"));
+        QVERIFY(command(InputManager::NavigateDown));
+        QVERIFY(root->property("recoveryFocused").toBool());
+        QVERIFY(command(InputManager::NavigateUp));
+        QVERIFY(!root->property("recoveryFocused").toBool());
+
+        auto wrappingPage = root->property("composition").toMap();
+        wrappingPage["navigationWrap"] = true;
+        root->setProperty("composition", wrappingPage);
+        root->setProperty("focusedIndex", 1);
+        QVERIFY(command(InputManager::NavigateUp));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("settings"));
+        QVERIFY(!root->property("recoveryFocused").toBool());
+        QVERIFY(command(InputManager::NavigateDown));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+    }
 }
 
 void
@@ -3292,7 +3381,11 @@ HomeNavigationTests::studioNamedPageViewportMatchesRuntime()
         auto composition = page->composition();
         composition["pageNavigation"] = navigation;
         composition["sidebarWidth"] = 260;
+        composition["navigationWrap"] = QStringLiteral("true");
+        QVERIFY(!page->setComposition(composition));
+        composition["navigationWrap"] = true;
         QVERIFY(page->setComposition(composition));
+        QCOMPARE(page->composition().value("navigationWrap").toBool(), true);
         std::unique_ptr<QObject> live(
             runtime.createWithInitialProperties({{"layoutModel", QVariant::fromValue(&home)},
                                                  {"provider", QVariant::fromValue(static_cast<QObject*>(nullptr))},

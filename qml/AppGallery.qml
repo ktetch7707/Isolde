@@ -1,4 +1,5 @@
 import QtQuick
+import "FocusNavigation.js" as FocusNavigation
 
 Item {
     id: root
@@ -47,45 +48,6 @@ Item {
     readonly property int selectedIndex: visibleEntries.findIndex(app => app.id === selectedId)
     SurfacePalette { id: theme; appearance: root.appearance }
 
-    // Intercept remote/keyboard arrow keys at grid edges and from controls,
-    // so focus never leaks to Settings or other off-grid elements. GridView's
-    // native Up/Down/Left/Right within the grid is left untouched.
-    Keys.onPressed: function(event) {
-        const key = event.key
-        // From any control: arrow keys go through handleCommand (to grid, or between controls)
-        if (focusArea !== "grid") {
-            if (key === Qt.Key_Up) { root.handleCommand(inputManager.navigateUp); event.accepted = true; return }
-            if (key === Qt.Key_Down) { root.handleCommand(inputManager.navigateDown); event.accepted = true; return }
-            if (key === Qt.Key_Left) { root.handleCommand(inputManager.navigateLeft); event.accepted = true; return }
-            if (key === Qt.Key_Right) { root.handleCommand(inputManager.navigateRight); event.accepted = true; return }
-        }
-        // From grid edges: prevent focus leak to Settings/controls
-        if (focusArea === "grid" && visibleEntries.length > 0) {
-            const idx = visibleEntries.findIndex(app => app.id === selectedId)
-            const step = layoutMode === "list" ? 1 : columns
-            const lastIdx = visibleEntries.length - 1
-            if (key === Qt.Key_Right && idx === lastIdx) {
-                root.handleCommand(inputManager.navigateRight); event.accepted = true; return
-            }
-            if (key === Qt.Key_Left && idx === 0) {
-                root.handleCommand(inputManager.navigateLeft); event.accepted = true; return
-            }
-            if (key === Qt.Key_Down && idx >= visibleEntries.length - step) {
-                root.handleCommand(inputManager.navigateDown); event.accepted = true; return
-            }
-            if (key === Qt.Key_Up && idx < step) {
-                root.handleCommand(inputManager.navigateUp); event.accepted = true; return
-            }
-        }
-        // Confirm/Back from anywhere
-        if (key === Qt.Key_Select || key === Qt.Key_Return || key === Qt.Key_Enter) {
-            root.handleCommand(inputManager.confirm); event.accepted = true
-        }
-        else if (key === Qt.Key_Back) {
-            root.handleCommand(inputManager.back); event.accepted = true
-        }
-    }
-
     signal launchRequested(string appId)
     signal storeRequested()
     signal settingsRequested()
@@ -94,6 +56,7 @@ Item {
     signal favoriteChanged(string appId, bool favorite)
     signal folderEdited(var patch)
 
+    // Open a folder on its remembered tile, or on Search if the folder has no tiles.
     function showForOrigin(origin) {
         if (originId !== origin) {
             selectedId = ""
@@ -103,16 +66,17 @@ Item {
         originId = origin
         open = true
         keyboardOpen = false
-        focusArea = "grid"
+        focusArea = visibleEntries.length ? "grid" : "search"
         menuMode = ""
         if (visibleEntries.length && !visibleEntries.some(app => app.id === selectedId))
             selectedId = visibleEntries[0].id
     }
 
-    function resumeAfterApp() {
+    // Return from a launched app to its tile, or from Search to the control that opened it.
+    function resumeAfterApp(keepFocus) {
         open = true
         keyboardOpen = false
-        focusArea = "grid"
+        if (!keepFocus || !visibleEntries.length) focusArea = visibleEntries.length ? "grid" : "search"
         if (!visibleEntries.some(app => app.id === selectedId))
             selectedId = visibleEntries.length ? visibleEntries[0].id : ""
     }
@@ -234,6 +198,7 @@ Item {
         else if(["up","down","front","end"].includes(action.key))moveApp(action.key)
     }
 
+    // Route remote actions through the active control while preserving the selected app.
     function handleCommand(command) {
         if (!open) return false
         if (keyboardOpen) {
@@ -262,84 +227,30 @@ Item {
             searchRequested()
             return true
         }
+        if (command === inputManager.menu) {
+            menuMode = "app"
+            menuIndex = 0
+            return true
+        }
         if (focusArea === "search") {
-            if (command === inputManager.navigateLeft || command === inputManager.navigateDown) focusArea = "grid"
+            if (command === inputManager.navigateDown && visibleEntries.length) focusArea = "grid"
             else if (command === inputManager.confirm) searchRequested()
             return true
         }
-        if (focusArea === "filter" || focusArea === "favorites" || focusArea === "store" || focusArea === "settings") {
-        if (command === inputManager.navigateLeft || command === inputManager.navigateRight) {
-            const controls = (galleryPresentation.filterEnabled === false ? [] : ["filter"])
-                .concat(galleryPresentation.favoritesEnabled ? ["favorites"] : [], ["store", "settings"])
-            const index = controls.indexOf(focusArea)
-            focusArea = controls[Math.max(0, Math.min(controls.length - 1,
-                index + (command === inputManager.navigateRight ? 1 : -1)))]
-            return true
-        }
-        if (command === inputManager.navigateDown) {
-            focusArea = "grid"
-            if (!selectedId && visibleEntries.length) selectedId = visibleEntries[0].id
-            return true
-        }
-        if (command === inputManager.confirm) {
-            if (focusArea === "filter") {
-                keyboard.value = filterText
-                keyboard.selectedIndex = 0
-                keyboardOpen = true
-            } else if (focusArea === "favorites") {
-                favoritesOnly = !favoritesOnly
-                if (favoritesOnly && !visibleEntries.some(app => app.id === selectedId)) selectedId = visibleEntries.length ? visibleEntries[0].id : ""
-            } else if (focusArea === "store") {
-                storeRequested()
-            } else if (focusArea === "search") {
-                searchRequested()
-            } else {
-                settingsRequested()
-            }
-            return true
-        }
-        return true
-        }
-        if (command === inputManager.navigateUp) {
-            const index = selectedIndex
+        const direction = FocusNavigation.directionFor(command, inputManager)
+        if (direction) {
             const step = verticalStep()
-            if (index < 0 || index < step) return true
-            else selectAt(index - step)
-            return true
-        }
-        if (command === inputManager.navigateDown) {
-            if (!visibleEntries.length) {
-                menuMode = "app"; menuIndex = 0
-                return true
+            if (direction === "up" && selectedIndex < step) focusArea = "search"
+            else {
+                const target = FocusNavigation.gridTarget(selectedIndex, visibleEntries.length, step, direction)
+                if (target >= 0) selectAt(target)
             }
-            selectAt(Math.min(visibleEntries.length - 1, Math.max(0, selectedIndex) + verticalStep()))
-            return true
-        }
-        if (command === inputManager.navigateLeft || command === inputManager.navigateRight) {
-            if (!visibleEntries.length) return true
-            const controls = (galleryPresentation.filterEnabled === false ? [] : ["filter"])
-                .concat(galleryPresentation.favoritesEnabled ? ["favorites"] : [], ["store", "settings"])
-            const nextIndex = Math.max(0, selectedIndex) + (command === inputManager.navigateRight ? 1 : -1)
-            if (command === inputManager.navigateRight && nextIndex >= visibleEntries.length) {
-                focusArea = "search"
-                return true
-            }
-            if (command === inputManager.navigateLeft && nextIndex < 0) {
-                focusArea = controls[0]
-                return true
-            }
-            selectAt(Math.max(0, Math.min(visibleEntries.length - 1, nextIndex)))
             return true
         }
         if (command === inputManager.confirm) {
             const app = visibleEntries[selectedIndex]
             if (app) activateApp(app)
             else {menuMode = "app";menuIndex = 0}
-            return true
-        }
-        if (command === inputManager.menu) {
-            menuMode = "app"
-            menuIndex = 0
             return true
         }
         return true
@@ -371,7 +282,10 @@ Item {
         const index = visibleEntries.findIndex(app => app.id === selectedId)
         if (index >= 0) lastSelectedIndex = index
     }
-    onVisibleEntriesChanged: selectNearest(lastSelectedIndex)
+    onVisibleEntriesChanged: {
+        selectNearest(lastSelectedIndex)
+        if (!visibleEntries.length) focusArea = "search"
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -409,7 +323,7 @@ Item {
                 border.width: root.focusArea === "search" ? 2 : 0
                 border.color: theme.selectedFocus
                 Text { anchors.centerIn: parent; text: qsTr("Search"); color: theme.text; font.family: theme.fontFamily; font.pixelSize: 18 * theme.textScale }
-                MouseArea { anchors.fill: parent; onClicked: root.searchRequested() }
+                MouseArea { anchors.fill: parent; onClicked: { root.focusArea = "search"; root.searchRequested() } }
             }
         }
         Text {
@@ -555,7 +469,7 @@ Item {
         appearance: root.appearance
         value: root.filterText
         onValueChanged: if (root.keyboardOpen) root.filterText = value
-        onAccepted: text => { root.filterText = text; root.keyboardOpen = false; root.focusArea = "grid" }
-        onCanceled: { root.keyboardOpen = false; root.focusArea = "grid" }
+        onAccepted: text => { root.filterText = text; root.keyboardOpen = false; root.focusArea = root.visibleEntries.length ? "grid" : "search" }
+        onCanceled: { root.keyboardOpen = false }
     }
 }

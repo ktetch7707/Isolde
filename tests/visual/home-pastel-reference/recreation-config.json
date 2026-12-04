@@ -941,14 +941,16 @@
             "schemaVersion": 1,
             "kind": "widget",
             "placement": {
-              "x": 1,
-              "height": 3,
-              "width": 4,
+              "x": 0,
+              "height": 4,
+              "width": 5,
               "y": 0
             },
             "id": "tv-channels",
             "name": "TV channels",
             "presentation": {
+              "guideVariant": "timeline",
+              "guideToolbar": ["now", "browse", "close"],
               "libraryCardStyle": "summary",
               "subtitle": "Programme information unavailable",
               "icon": "tv",
@@ -961,53 +963,6 @@
             },
             "categoryId": "library",
             "family": "tv-guide"
-          },
-          {
-            "presentation": {
-              "radius": 16,
-              "icon": "tv",
-              "labelSize": 20,
-              "variant": "source"
-            },
-            "id": "manage-tv",
-            "placement": {
-              "y": 3,
-              "x": 1,
-              "width": 4,
-              "height": 1
-            },
-            "widgetType": "button",
-            "componentType": "button",
-            "source": {
-              "kind": "button",
-              "schemaVersion": 1,
-              "provider": "shell"
-            },
-            "name": "Manage TV channels",
-            "actions": [ {
-              "type": "open-guide",
-              "presentation": {"guideStart": "manage"}
-            } ],
-            "kind": "widget",
-            "schemaVersion": 1,
-            "categoryId": "library"
-          },
-          {
-            "id": "tv-page-menu",
-            "name": "Pages",
-            "kind": "widget",
-            "widgetType": "container",
-            "componentType": "container",
-            "family": "page-menu",
-            "schemaVersion": 1,
-            "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
-            "categoryId": "library",
-            "placement": {"x": 0, "y": 0, "width": 1, "height": 4},
-            "presentation": {
-              "radius": 12,
-              "labelSize": 20,
-              "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 8, "gap": 8, "padding": 8, "wrap": false}
-            }
           }
         ],
         "theme": {},
@@ -1032,6 +987,7 @@
           "headerControls": [
             "search",
             "settings",
+            "manage-tv",
             "edit"
           ],
           "fit": false,

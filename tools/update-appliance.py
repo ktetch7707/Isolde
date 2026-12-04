@@ -423,7 +423,7 @@ def main():
                     "installer", Path(__file__).with_name("install-appliance.py"))
                 installer = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(installer)
-                installer.install_startup(release, config)
+                installer.install_startup(prefix, config)
                 installer.enable_startup()
 
             print(f"Installed update {version} -> {release}. Restart Isolde to use it.")

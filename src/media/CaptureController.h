@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QSet>
+
 #include <QElapsedTimer>
 #include <QMap>
 #include <QObject>
@@ -39,6 +41,8 @@ class CaptureController final : public QObject
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(bool previewActive READ previewActive NOTIFY changed)
     Q_PROPERTY(int selectedInput READ selectedInput NOTIFY changed)
+    Q_PROPERTY(bool directCapture READ directCapture NOTIFY changed)
+    Q_PROPERTY(QVariantMap directRoutes READ directRoutes NOTIFY changed)
     Q_PROPERTY(int activeInput READ activeInput NOTIFY changed)
     Q_PROPERTY(int baudRate READ baudRate NOTIFY changed)
     Q_PROPERTY(QString sessionTransition READ sessionTransition NOTIFY changed)
@@ -46,9 +50,11 @@ class CaptureController final : public QObject
     Q_PROPERTY(QString sessionReturn READ sessionReturn NOTIFY changed)
   public:
     explicit CaptureController(QObject* parent = nullptr);
+    explicit CaptureController(const QString& profileSettingsPath, QObject* parent = nullptr);
     // Injected adapters must outlive the controller.
     CaptureController(AudioCaptureAdapter* audioAdapter, QObject* parent);
-    CaptureController(VideoCaptureAdapter* videoAdapter, AudioCaptureAdapter* audioAdapter, QObject* parent);
+    CaptureController(VideoCaptureAdapter* videoAdapter, AudioCaptureAdapter* audioAdapter, QObject* parent,
+                      const QString& profileSettingsPath = {});
     ~CaptureController() override;
 
     QVariantList
@@ -230,6 +236,20 @@ class CaptureController final : public QObject
     exactIntValue(const QVariant& value, int* result);
     Q_INVOKABLE bool
     canSwitchInput(int input) const;
+    // Expose the transport so the viewer can skip serial-only confirmation.
+    bool directCapture() const { return m_directCapture; }
+    // Supply the profile's direct overrides to the staged HDMI editor.
+    QVariantMap directRoutes() const { return m_directRoutes; }
+    // Determine confirmation requirements for a specific numbered route.
+    Q_INVOKABLE bool isDirectInput(int input) const;
+    // Gate card launch against the configured transport and discovered video endpoint.
+    Q_INVOKABLE bool canOpenInput(int input) const;
+    // Start the selected route through its configured transport.
+    Q_INVOKABLE bool openInput(int input);
+    // Reopen the current receiver without issuing another serial command.
+    Q_INVOKABLE bool retryInput();
+    // Publish per-card capabilities so available receivers can be launched independently.
+    QSet<int> availableInputs() const;
     Q_INVOKABLE bool
     startPreview();
     bool
@@ -313,6 +333,9 @@ class CaptureController final : public QObject
     int m_baudRate = 9600;
     int m_transitionDuration = 250;
     int m_selectedInput = 1;
+    bool m_directCapture = false;
+    QVariantMap m_directRoutes;
+    const QString m_profileSettingsPath;
     int m_activeInput = 0;
     qint64 m_serialWriteLatencyMs = -1;
     qint64 m_firstFrameCallbackLatencyMs = -1;

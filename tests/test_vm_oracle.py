@@ -263,7 +263,7 @@ class OracleTests(unittest.TestCase):
             self.assertEqual(set(removed),{str(objects[0]),str(objects[2]),str(objects[3])})
             self.assertTrue(all(p.exists() for p in [objects[1],objects[4],active,generated,listing]))
             with self.assertRaisesRegex(RuntimeError,'Invalid'):oracle.remove_unselected_test_objects(root,include_production='yes')
-    def test_runner_test_cache_preserves_recent_and_rejects_unknown_bytes(self):
+    def test_runner_test_cache_preserves_driver_and_rejects_unknown_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);bins=root/'bin';bins.mkdir();driver=bins/'driver.py';driver.write_text('current')
             bundles=[]
@@ -276,7 +276,65 @@ class OracleTests(unittest.TestCase):
             self.assertTrue(bundles[0].exists());self.assertTrue(bundles[4].exists())
             (bundles[0]/'unexpected').unlink();os.utime(bundles[0],(1,1))
             removed=oracle.remove_runner_test_bundles(root,driver,target_free=10**18)
-            self.assertIn(str(bundles[0]),removed);self.assertTrue(all(p.exists() for p in bundles[2:]))
+            self.assertIn(str(bundles[0]),removed);self.assertTrue(driver.exists())
+            self.assertTrue(all(not p.exists() for p in bundles))
+
+    @unittest.skipUnless(sys.platform=='linux','Guest runner cache ownership')
+    def test_runner_driver_cache_removes_only_exact_stale_copies(self):
+        """Generated content-addressed drivers are cache, while live and active drivers stay."""
+        root=Path(self.root);bins=root/'bin';bins.mkdir()
+        driver=bins/'driver-current.py';driver.write_text('live')
+        copies=[]
+        for index in range(3):
+            content=f'driver {index}'.encode()
+            path=bins/f'driver-{hashlib.sha256(content).hexdigest()}.py'
+            path.write_bytes(content);copies.append(path)
+        active=copies.pop()
+        removed=oracle.remove_runner_drivers(root,driver,active=[active],target_free=10**18)
+        self.assertEqual(set(map(Path,removed)),set(copies))
+        self.assertTrue(driver.exists());self.assertTrue(active.exists())
+        copies[0].write_text('changed')
+        with self.assertRaises(RuntimeError):
+            oracle.remove_runner_drivers(root,driver,target_free=10**18)
+
+    @unittest.skipUnless(sys.platform=='linux','Guest runner archive ownership')
+    def test_runner_recovery_cache_requires_exact_content_address(self):
+        """Recovery transports are disposable only when their content hash proves identity."""
+        root=Path(self.root);bins=root/'bin';bins.mkdir()
+        payload=b'recovery transport';checksum=hashlib.sha256(payload).hexdigest()
+        archive=bins/f'recovery-{checksum}.tar.gz';archive.write_bytes(payload)
+        self.assertEqual(oracle.remove_runner_recovery_archives(root,target_free=10**18),[str(archive)])
+        archive.write_bytes(b'changed')
+        with self.assertRaises(RuntimeError):
+            oracle.remove_runner_recovery_archives(root,target_free=10**18)
+
+    @unittest.skipUnless(sys.platform=='linux','Guest application cache ownership')
+    def test_guest_app_cache_cleanup_is_exact_bounded_and_owned(self):
+        """Disposable app cache cleanup must preserve mounted and unrelated profile data."""
+        home=self.root/'home';cache=home/'.cache/spotify';cache.mkdir(parents=True)
+        (cache/'storage.bin').write_bytes(b'disposable cache')
+        unrelated=home/'.config/spotify';unrelated.mkdir(parents=True)
+        (unrelated/'prefs.json').write_text('keep')
+        (cache/'external-link').symlink_to(unrelated,target_is_directory=True)
+        thumbnails=home/'.cache/thumbnails/large';thumbnails.mkdir(parents=True)
+        (thumbnails/'thumbnail.png').write_bytes(b'image cache')
+        with self.assertRaises(RuntimeError):oracle.remove_guest_app_cache(unrelated,home,[])
+        with self.assertRaises(RuntimeError):oracle.remove_guest_app_cache(cache,home,[home/'.cache'])
+        self.assertEqual(oracle.remove_guest_app_cache(cache,home,[]),len(b'disposable cache'))
+        self.assertEqual(oracle.remove_guest_app_cache(home/'.cache/thumbnails',home,[]),len(b'image cache'))
+        self.assertFalse(cache.exists());self.assertTrue((unrelated/'prefs.json').exists())
+
+    @unittest.skipUnless(sys.platform=='linux','Guest transient cache ownership')
+    def test_guest_transient_cache_cleanup_preserves_protected_and_active_paths(self):
+        """Transient guest caches may be reclaimed only outside active and packaged runtime paths."""
+        home=self.root/'home';root=home/'.cache';root.mkdir(parents=True)
+        for name in ('mesa','active-app'):
+            path=root/name;path.mkdir();(path/'cache.bin').write_bytes(name.encode())
+        runtime=root/'isolde-emulators/runtime';runtime.mkdir(parents=True)
+        removed=oracle.remove_guest_transient_caches(home,[],[root,root/'active-app'],target_free=10**18)
+        self.assertEqual(removed,[str(root/'mesa')])
+        self.assertTrue((root/'active-app/cache.bin').exists())
+        self.assertTrue(runtime.exists())
 
     def test_archive_pruning_requires_exact_host_backup_and_preserves_payload_or_source(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -632,12 +690,12 @@ class OracleTests(unittest.TestCase):
                 if name in ('old-focused','new-c'):receipt['coverageReuse']={'baseRunId':'old-base' if name=='old-focused' else 'live-base'}
                 oracle.atomic_json(run/'test-result.json',receipt);os.utime(run/'payload',(index,index));os.utime(run,(index,index))
             plan=oracle.storage_retention_plan(root,current)
-            self.assertIn('live-base',plan['retainedRuns']);self.assertNotIn('old-base',plan['retainedRuns'])
+            self.assertNotIn('live-base',plan['retainedRuns']);self.assertNotIn('old-base',plan['retainedRuns'])
             self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
-                             {'old-base','old-focused','new-a','new-b'})
+                             {'old-base','old-focused','live-base','new-a','new-b','new-c'})
             oracle.apply_storage_retention(root,plan)
             self.assertTrue((runs/'old-base/test-result.json').is_file());self.assertFalse((runs/'old-base/payload').exists())
-            self.assertTrue((runs/'live-base/payload/bin/isolde').is_file())
+            self.assertFalse((runs/'live-base/payload').exists())
 
     def test_storage_retention_does_not_pin_old_payload_for_guide_soak_receipt(self):
         """Keep long-running evidence but treat its generated executable as replaceable cache."""
@@ -683,6 +741,21 @@ class OracleTests(unittest.TestCase):
             self.assertFalse((candidate/'payload').exists())
             self.assertEqual(release_binary.read_bytes(),b'exact deployed application')
 
+    def test_storage_retention_removes_terminal_diagnostic_payload(self):
+        """Diagnostic staging remains evidence but its generated application tree is disposable."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            diagnostic=root/'runs/diagnostic';binary=diagnostic/'payload/bin/isolde'
+            binary.parent.mkdir(parents=True);binary.write_bytes(b'diagnostic only')
+            oracle.atomic_json(diagnostic/'status.json',{'state':'passed'})
+            oracle.atomic_json(diagnostic/'diagnostic-payload.json',{
+                'passed':False,'fullSuite':False,'acceptance':False})
+            plan=oracle.storage_retention_plan(root,current)
+            item=next(item for item in plan['payloads'] if Path(item['path']).parent.name=='diagnostic')
+            self.assertTrue(item['diagnosticCandidate'])
+            self.assertEqual(oracle.apply_storage_retention(root,plan),[str(diagnostic/'payload')])
+            self.assertTrue((diagnostic/'diagnostic-payload.json').exists())
+
     def test_storage_retention_reclaims_unpinned_failed_payloads(self):
         """Failed generated payloads are cache, not acceptance evidence, after an unchanged-tree audit."""
         with tempfile.TemporaryDirectory() as temporary:
@@ -700,13 +773,13 @@ class OracleTests(unittest.TestCase):
                 os.utime(run/'payload',(10+index,10+index));os.utime(run,(10+index,10+index))
             plan=oracle.storage_retention_plan(root,current)
             self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
-                             {'failed','cancelled','keep-0','keep-1'})
+                             {'failed','cancelled','keep-0','keep-1','keep-2'})
             self.assertTrue(all(
                 item.get('failedCandidate') is True
                 for item in plan['payloads'] if Path(item['path']).parent.name in {'failed','cancelled'}))
             removed=oracle.apply_storage_retention(root,plan)
             self.assertEqual({Path(path).parent.name for path in removed},
-                             {'failed','cancelled','keep-0','keep-1'})
+                             {'failed','cancelled','keep-0','keep-1','keep-2'})
             self.assertFalse((root/'runs/failed/payload').exists())
             self.assertTrue((root/'runs/running/payload').exists())
 
@@ -1766,18 +1839,19 @@ class OracleTests(unittest.TestCase):
         (candidates['payload']/'payload').mkdir()
         (candidates['tested']/'test-result.json').write_text('{}')
         (candidates['guide']/'guide-soak-receipt.json').write_text('{}')
+        tampered=runs/'tampered';oracle.shutil.copytree(eligible,tampered)
+        (tampered/'status.json').write_text(json.dumps({'state':'failed'}))
         with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
-            removed=oracle.remove_failed_source_copies(runs.parent,candidates['current'],active=[candidates['active']/'source/src/main.cpp'],protected=[candidates['pinned']])
-        self.assertEqual(removed,[str(eligible/'source')])
+            removed=oracle.remove_failed_source_copies(runs.parent,candidates['current'],active=[candidates['active']/'source/src/main.cpp'],protected=[candidates['pinned'],tampered])
+        self.assertEqual(removed,[str(eligible/'source'),str(eligible/'source.tar.gz')])
         for name,candidate in candidates.items():
             self.assertEqual((candidate/'source').exists(),name!='eligible')
-            self.assertTrue((candidate/'source.tar.gz').is_file())
+            self.assertEqual((candidate/'source.tar.gz').is_file(),name!='eligible')
             self.assertEqual((candidate/'evidence.log').read_text(),'keep evidence')
-        oracle.extract_snapshot(eligible)
-        (eligible/'source.tar.gz').write_bytes(b'tampered')
+        (tampered/'source.tar.gz').write_bytes(b'tampered')
         with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
             with self.assertRaises(RuntimeError):oracle.remove_failed_source_copies(runs.parent,candidates['current'],protected=list(candidates.values())[1:])
-        self.assertTrue((eligible/'source/src/main.cpp').is_file())
+        self.assertTrue((tampered/'source/src/main.cpp').is_file())
 
     @unittest.skipUnless(sys.platform=='linux','Guest source hardlinks')
     def test_source_dedup_preserves_paths_and_refuses_modified_or_mounted_source(self):
@@ -2093,14 +2167,14 @@ class OracleTests(unittest.TestCase):
         for elapsed in (True,43199,'43201'):
             self.assertFalse(oracle.visual_result_passed('guide-soak',dict(soak,elapsedOffSeconds=elapsed)))
         emulators=dict(passed=True,freshProfile=True,remoteRuntimeSetup=True,remoteRegistration=True,nativeGameStarted=True,
-            returned=True,sourceUnchanged=True,runtime="ppsspp",gameplayVerified=False,physicalControllerVerified=False,
+            returned=True,sourceUnchanged=True,runtime="ppsspp",gameplayVerified=True,physicalControllerVerified=False,
             captures=["emulatorsempty","emulatorssetup","emulatorsinstallreview","emulatorsready","emulatorsadd","emulatorsreview",
                 "emulatorsdetails","emulatorspermission","emulatorsmenu","emulatorsplay","emulatorsaction","emulatorsreturn","emulatorsrestored"])
         self.assertTrue(oracle.visual_result_passed("emulators",emulators))
         for key in emulators:
             incomplete=dict(emulators);incomplete.pop(key)
             self.assertFalse(oracle.visual_result_passed("emulators",incomplete))
-        claimed=dict(emulators,gameplayVerified=True)
+        claimed=dict(emulators,gameplayVerified=False)
         self.assertFalse(oracle.visual_result_passed("emulators",claimed))
         independent = {"passed": True, "native_clients": True, "steam_client_downloaded": False, "subscriptionPlaybackVerified": False, "household_unchanged": True}
         self.assertTrue(oracle.visual_result_passed("clients", independent))

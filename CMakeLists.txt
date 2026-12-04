@@ -114,6 +114,7 @@ add_library(isolde_core STATIC
     src/input/InputManager.cpp
     src/input/InputManager.h
     src/settings/NetworkSettings.cpp
+    src/settings/LocalCast.cpp
     src/settings/NetworkSettings.h
     src/settings/VpnSettings.cpp
     src/settings/VpnSettings.h
@@ -241,6 +242,7 @@ qt_add_qml_module(isolde
         qml/TMDBAttributionView.qml
         qml/CustomizeHomeView.qml
         qml/ComposedHome.qml
+        qml/FocusNavigation.js
         qml/HomeCard.qml
         qml/LineIcon.qml
         qml/SkinLibrary.qml

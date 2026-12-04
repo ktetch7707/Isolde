@@ -200,11 +200,19 @@ Item {
             verify(keyboard!==null);compare(keyboard.value,"secret fixture");verify(keyboard.passwordMode)
             if(studioFixture.artifacts)grabImage(keyboard).save(studioFixture.artifacts+"/studio-test-shell-keyboard-"+data.tag+".png")
         }
+        // Exercise visible result focus before checking that a theme update preserves it.
         function test_search_theme_change_preserves_query_focus_keyboard_and_requests(){
             const search=createTemporaryObject(searchComponent,parent,{appearance:palette(false)})
             verify(search!==null);search.query="films";search.open=true
             tryCompare(client,"requests",3)
-            search.focusArea="results";search.selectedIndex=0;search.keyboardOpen=true
+            compare(search.results.length,0)
+            search.handleCommand(inputManager.navigateDown)
+            compare(search.focusArea,"query")
+            search.apps=[{id:"films-fixture",name:"Local films",section:"Local",presentationMode:"native-tv",networkRequirement:"none"}]
+            tryVerify(() => search.results.length === 1)
+            search.handleCommand(inputManager.navigateDown)
+            compare(search.focusArea,"results")
+            search.keyboardOpen=true
             const requests=client.requests,invalidations=client.invalidations,query=search.query,index=search.selectedIndex
             search.appearance=palette(true);settle()
             compare(search.query,query);compare(search.selectedIndex,index);compare(search.focusArea,"results");verify(search.keyboardOpen)
