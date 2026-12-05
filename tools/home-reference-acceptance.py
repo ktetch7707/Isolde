@@ -451,6 +451,15 @@ def main():
                 open_home_settings()
                 captured("settingscategories")
                 settings_categories=json.loads((Path(__file__).resolve().parents[1]/"config/studio-defaults.json").read_text())["settingsNavigation"]["categories"]
+                if case.name == "home-pastel-reference":
+                    skin_index=next(i for i,entry in enumerate(settings_categories) if entry.get("route")=="skins")
+                    key("Up",30);key("Down",skin_index)
+                    captured("skinscategory")
+                    key("Right")
+                    captured("skinsfocused")
+                    key("Return");key("Down");key("Return")
+                    captured("screensaverpagepicker")
+                    key("Escape");key("Left")
                 system_index=next(i for i,c in enumerate(settings_categories) if c["id"]=="system")
                 key("Up",30);key("Down",system_index);key("Return");key("Up",30)
                 captured("settingssystem")

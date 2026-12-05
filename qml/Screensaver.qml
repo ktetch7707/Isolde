@@ -6,6 +6,8 @@ Item {
     id: root
     property var pageModel: null
     property bool reducedMotion: false
+    property bool ambientPlayback: false
+    property var libraryProvider: null
     property var artworkResolver: typeof homeLayout !== "undefined" ? homeLayout : null
     Loader {
         anchors.fill: parent
@@ -15,7 +17,9 @@ Item {
         visible: !!root.pageModel
         enabled: false
         previewOnly:true
+        ambientPlayback:root.ambientPlayback
         artworkResolver:root.artworkResolver
+        libraryProvider:root.libraryProvider
         headerDefaults:root.artworkResolver ? root.artworkResolver.studioOptions.headerDefaults || {} : ({})
         items: root.pageModel ? root.pageModel.items : []
         sections: root.pageModel ? root.pageModel.sections : []
@@ -28,7 +32,7 @@ Item {
         composition: root.pageModel ? root.pageModel.composition : ({})
         grid: root.pageModel ? root.pageModel.grid : ({})
         placements: root.pageModel ? root.pageModel.placements : []
-        freezeData: !!root.artworkResolver
+        freezeData: !!root.artworkResolver && !root.ambientPlayback
         artworkMotionAllowed: !root.reducedMotion
         internetAvailable: false
         localNetworkAvailable: false

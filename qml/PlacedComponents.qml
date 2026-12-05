@@ -22,7 +22,7 @@ Item {
         delegate:Item {
             id:node
             required property var modelData
-            Accessible.ignored:!node.group && !node.library
+            Accessible.ignored:!node.group && !node.library && !node.semantic
             Accessible.role:Accessible.Button
             Accessible.name:(modelData.item.accessibility || {}).name || modelData.item.name || "Component"
             Accessible.description:(modelData.item.accessibility || {}).hint || modelData.item.unavailableReason || ""
@@ -31,14 +31,73 @@ Item {
             readonly property bool pageMenu:modelData.item.family==="page-menu"
             readonly property bool pagePanel:modelData.item.family==="page-panel"
             readonly property bool sources:modelData.item.family==="detected-sources" || modelData.item.family==="source-notice"
-            readonly property bool group:modelData.item.componentType==="container" && !apps && !pageMenu && !pagePanel && !sources
+            readonly property bool semantic:["action-bar","filter-bar","featured-panel","details-panel","dialog","drawer",
+                "search-results","quick-settings","device-controls","adaptive-container","status-indicator"].includes(modelData.item.family)
+            readonly property bool group:modelData.item.componentType==="container" && !apps && !pageMenu && !pagePanel && !sources && !semantic
             readonly property bool library:modelData.item.componentType==="library"
+            readonly property bool ambientMedia:["slideshow","looping-video"].includes(modelData.item.family)
             readonly property bool selected:surface.host.editMode ? surface.editorSelectionId===modelData.item.id : surface.runtimeFocusEnabled && !surface.host.recoveryFocused && surface.runtimeFocusId===modelData.item.id
             // A focus stop must stay visible when authors allow overlapping placements.
             z: selected && !surface.host.editMode ? 1 : 0
             readonly property var baseStyle:surface.shelfStyle?Object.assign({},surface.shelfStyle,modelData.item.presentation || {}):modelData.item.presentation || ({})
-            readonly property var style:Object.assign({},baseStyle,(baseStyle.states || {}).normal || {},(baseStyle.states || {})[modelData.item.designState || (modelData.item.unavailableReason?"unavailable":node.selected?"focused":"normal")] || {})
-            readonly property var layout:style.layout || ({})
+            readonly property var stateTokens:["normal",node.selected?"focused":"",
+                surface.host.activeMediaWidgetId===modelData.item.id && ["dialog","drawer"].includes(modelData.item.family)?"open":"",
+                modelData.item.designState || (modelData.item.unavailableReason?"unavailable":"")].filter(Boolean)
+            readonly property var style:{
+                const result=Object.assign({},baseStyle,(baseStyle.states || {}).normal || {})
+                for(const token of stateTokens)Object.assign(result,(baseStyle.states || {})[token] || {})
+                const composed=stateTokens.slice(1).join("+")
+                if(composed)Object.assign(result,(baseStyle.states || {})[composed] || {})
+                return result
+            }
+            readonly property var bound:surface.host.boundContext?surface.host.boundContext(modelData.item):({})
+            readonly property var boundItem:(bound.focusedItem || bound.selectedItem || {}).item || null
+            readonly property var boundData:bound.focusedItem || bound.selectedItem || ({})
+            // Resolve the selected media or the component action through the shared dispatcher.
+            function activateSemantic(){
+                if(modelData.item.family==="filter-bar"){
+                    const target=(modelData.item.bindings || {}).appliedFilters || ""
+                    const first=Array.isArray(target)?target[0]:target
+                    const current=first && surface.host.componentFilters?surface.host.componentFilters[first] || {}:{}
+                    const views=["all","recent","favorites"],index=Math.max(0,views.indexOf(current.libraryView || "all"))
+                    if(surface.host.applyComponentFilter)surface.host.applyComponentFilter(modelData.item,views[(index+1)%views.length])
+                    return
+                }
+                if(node.boundItem && node.boundItem.mediaType && node.boundItem.mediaId){
+                    const mediaKind=node.boundItem.mediaType
+                    const action={schemaVersion:1,type:node.boundItem.resume && node.boundItem.resume.position>0?"media.resume":"media.play",
+                        mediaKind:mediaKind==="song"?"song":mediaKind,mediaId:node.boundItem.mediaId,
+                        viewGeneration:node.boundData.viewGeneration || ""}
+                    surface.host.actionActivated(action,node.modelData.item.id)
+                    return
+                }
+                surface.activated(node.modelData.item)
+            }
+            // Dialogs and drawers consume D-pad input until Back releases their focus scope.
+            function handleCommand(command){
+                if(["dialog","drawer"].includes(modelData.item.family)){
+                    if(command===inputManager.back)return false
+                    if(command===inputManager.confirm){activateSemantic();return true}
+                    return true
+                }
+                return false
+            }
+            // Report whether this surface owns a nested remote interaction scope.
+            function canEngage(){return ["dialog","drawer"].includes(modelData.item.family)}
+            // Registration itself is the engagement step for overlays.
+            function engage(){}
+            readonly property var layout:{
+                const base=style.layout || ({}),rule=style.responsive
+                if(!rule || modelData.item.family!=="adaptive-container")return base
+                const narrow=width<(rule.minimumWidth || 180)*surface.unit ||
+                    height<(rule.minimumHeight || 72)*surface.unit ||
+                    width/Math.max(1,height)<(rule.aspect || 1)
+                if(!narrow)return base
+                if(rule.policy==="stack")return Object.assign({},base,{mode:"column",columns:1,rows:Math.max(1,node.childEntries.length),visibleColumns:1})
+                if(rule.policy==="wrap")return Object.assign({},base,{mode:"grid",columns:Math.max(1,Math.min(base.columns || 3,2)),rows:Math.max(1,Math.ceil(node.childEntries.length/2))})
+                if(rule.policy==="scroll")return Object.assign({},base,{mode:"row",columns:Math.max(1,node.childEntries.length),rows:1,visibleColumns:1})
+                return Object.assign({},base,{mode:"grid",columns:Math.max(1,base.columns || 3),rows:Math.max(1,base.rows || 2),padding:Math.min(base.padding || 8,4)})
+            }
             readonly property real padding:(layout.padding || 0)*surface.unit
             readonly property real headingHeight:style.showHeading?(style.headingSize || 24)*surface.unit*(modelData.item.unavailableReason?2.6:1.5):0
             readonly property var localMetrics: {
@@ -60,7 +119,7 @@ Item {
             HomeCard {
                 id:card
                 objectName:"placedCard-"+node.modelData.item.id
-                visible:!node.group && !node.library && !node.apps && !node.pageMenu && !node.pagePanel && !node.sources
+                visible:!node.ambientMedia && !node.group && !node.library && !node.apps && !node.pageMenu && !node.pagePanel && !node.sources && !node.semantic
                 anchors.fill:parent;item:modelData.item;appearance:surface.host.appearance;unit:surface.unit
                 artworkResolver:surface.host.artworkResolver;artworkMotionAllowed:surface.host.artworkMotionAllowed!==false && !surface.host.editMode && !surface.host.freezeData
                 selectMode:surface.host.selectMode;selectTrigger:surface.host.selectTrigger
@@ -69,6 +128,21 @@ Item {
                 outsideColor:surface.host.backgroundEnd
                 onSelectedChanged:if(selected && !surface.host.editMode)surface.focused(node)
                 onActivated:surface.activated(modelData.item)
+            }
+            Component.onCompleted:if(node.semantic && ["dialog","drawer"].includes(modelData.item.family) && surface.host.registerMediaWidget)
+                surface.host.registerMediaWidget(modelData.item.id,node,false)
+            Component.onDestruction:if(node.semantic && ["dialog","drawer"].includes(modelData.item.family) && surface.host.registerMediaWidget)
+                surface.host.registerMediaWidget(modelData.item.id,node,true)
+            Loader {
+                anchors.fill:parent;active:node.ambientMedia
+                sourceComponent:AmbientMediaWidget {
+                    family:node.modelData.item.family
+                    style:node.style
+                    artworkResolver:surface.host.artworkResolver
+                    appearance:surface.host.appearance
+                    editing:surface.host.editMode
+                    playbackAllowed:surface.host.artworkMotionAllowed && !surface.host.editMode && !surface.host.freezeData
+                }
             }
             Rectangle {
                 id:groupSurface
@@ -92,6 +166,59 @@ Item {
                 font.bold:!!node.style.headingBold; font.family:surface.host.appearance.fontFamily || "DejaVu Sans"
             }
             MouseArea {anchors.fill:parent;enabled:node.group;onClicked:surface.activated(node.modelData.item)}
+            Rectangle {
+                objectName:"semantic-"+modelData.item.family
+                anchors.fill:parent;visible:node.semantic;radius:node.style.radius || 12
+                color:node.style.surfaceColor || surface.host.appearance.surfaceColor || "#202126"
+                border.width:node.selected?3:(node.style.borderWidth || 1)
+                border.color:node.selected?(node.style.focusColor || surface.host.appearance.focusColor):node.style.borderColor || "#665b6d"
+                Column {
+                    anchors.fill:parent;anchors.margins:14*surface.unit;spacing:8*surface.unit
+                    Text {
+                        width:parent.width;elide:Text.ElideRight;textFormat:Text.PlainText
+                        text:node.modelData.item.name || node.modelData.item.family
+                        color:node.style.labelColor || surface.host.appearance.textColor;font.pixelSize:Math.round((node.style.labelSize || 22)*surface.unit);font.weight:Font.DemiBold
+                    }
+                    Text {
+                        width:parent.width;wrapMode:Text.WordWrap;maximumLineCount:2;elide:Text.ElideRight;textFormat:Text.PlainText
+                        text:node.boundItem?(node.boundItem.title || node.boundItem.label || node.boundItem.name || qsTr("Selected item")):
+                            node.modelData.item.family==="status-indicator"?qsTr("Status available from the connected adapter"):
+                            node.modelData.item.family==="filter-bar"?qsTr("All · Recent · Favorites"):node.modelData.item.name
+                        color:node.style.bodyColor || surface.host.appearance.mutedColor || surface.host.appearance.textColor
+                        font.pixelSize:Math.round((node.style.bodySize || 16)*surface.unit)
+                    }
+                    Repeater {
+                        model:node.childEntries
+                        delegate:Rectangle {
+                            required property var modelData
+                            width:parent.width;height:38*surface.unit;radius:8*surface.unit
+                            color:surface.host.appearance.selectedColor || "#494050"
+                            Text {
+                                anchors.fill:parent;anchors.margins:8*surface.unit;verticalAlignment:Text.AlignVCenter
+                                text:modelData.item.name || "Action";elide:Text.ElideRight;color:surface.host.appearance.selectedText || surface.host.appearance.textColor
+                                font.pixelSize:15*surface.unit
+                            }
+                            MouseArea {anchors.fill:parent;onClicked:surface.activated(modelData.item)}
+                        }
+                    }
+                    Rectangle {
+                        visible:!!node.boundData.loading || node.modelData.item.family==="status-indicator"
+                        width:parent.width;height:6*surface.unit;radius:height/2;color:surface.host.appearance.selectedColor
+                        Rectangle {
+                            width:Math.max(parent.radius*2,parent.width*Math.max(0,Math.min(1,node.modelData.item.presentation.progress || node.boundItem && node.boundItem.progress || 0)))
+                            height:parent.height;radius:parent.radius;color:surface.host.appearance.focusColor
+                            opacity:node.boundData.loading && !(node.modelData.item.presentation || {}).progress?0.35:1
+                        }
+                    }
+                    Text {
+                        width:parent.width;wrapMode:Text.WordWrap;visible:!!node.boundItem
+                        text:node.boundItem?(node.boundItem.summary || node.boundItem.subtitle || node.boundItem.description || ""):""
+                        color:surface.host.appearance.mutedColor || surface.host.appearance.textColor
+                        font.pixelSize:Math.round(14*surface.unit);maximumLineCount:3;elide:Text.ElideRight
+                    }
+                }
+                MouseArea {anchors.fill:parent;onClicked:node.activateSemantic()}
+            }
             Text {
                 anchors.centerIn:parent;width:Math.max(0,parent.width-2*node.padding);visible:node.group && !node.localMetrics.valid
                 text:"Internal grid has no room. Increase the group size or reduce its spacing.";textFormat:Text.PlainText;wrapMode:Text.Wrap
@@ -143,7 +270,8 @@ Item {
                 id:menuLoader;anchors.fill:parent;active:node.pageMenu
                 sourceComponent:PageMenuWidget {
                     pages:surface.host.menuPages;activeId:surface.host.menuActiveId
-                    style:node.style;appearance:surface.host.appearance;unit:surface.unit
+                    style:node.style
+                    appearance:surface.host.appearance;unit:surface.unit
                     readOnly:surface.host.editMode || surface.host.previewOnly
                     engaged:surface.host.activeMediaWidgetId===node.modelData.item.id;highlighted:node.selected
                     onEngage:if(!readOnly)surface.host.engageMediaWidget(node.modelData.item.id)
@@ -276,12 +404,26 @@ Item {
                     shelfName:node.modelData.item.name || "";sectionLabel:surface.sectionLabel
                     readOnly:surface.host.editMode || surface.host.previewOnly;frozen:surface.host.freezeData
                     samplePreview:surface.host.samplePreview;sampleItems:surface.host.sampleItems
+                    optionsInHeader:surface.host.visibleHeaderControls(surface.host.composition.headerControls || [])
+                        .some(control=>surface.host.headerWidgetControls[control]?.libraryKind===node.style.libraryKind)
                 highlighted:node.selected
                     engaged:surface.host.activeMediaWidgetId===node.modelData.item.id
                     onEngage:if(!readOnly)surface.host.engageMediaWidget(node.modelData.item.id)
                 }
                 onLoaded:if(!surface.previewOverlay)surface.host.registerMediaWidget(node.modelData.item.id,item,false)
-                Component.onDestruction:if(!surface.previewOverlay && node.library && surface.host)surface.host.registerMediaWidget(node.modelData.item.id,item,true)
+                Component.onDestruction:{
+                    if(!surface.previewOverlay && node.library && surface.host)surface.host.registerMediaWidget(node.modelData.item.id,item,true)
+                    if(surface.host && surface.host.clearComponentContext)surface.host.clearComponentContext(node.modelData.item.id)
+                }
+            }
+            Connections {
+                target:media.item
+                ignoreUnknownSignals:true
+                function onContextChanged(item,context){
+                    const hasConsumer=(surface.host.items || []).some(entry=>Object.values(entry.bindings || {}).includes(node.modelData.item.id))
+                    if(hasConsumer && surface.host.updateComponentContext)
+                        surface.host.updateComponentContext(node.modelData.item.id,item,context)
+                }
             }
             }
             Rectangle {

@@ -284,6 +284,8 @@ setupQmlContextProperties()
     engine.rootContext()->setContextProperty(QStringLiteral("appRegistry"), &registry);
     engine.rootContext()->setContextProperty(QStringLiteral("sessionManager"), &sessions);
     engine.rootContext()->setContextProperty(QStringLiteral("appCatalog"), &catalog);
+    // The skin preview and editor can return the live model, whose lifetime belongs to C++.
+    QQmlEngine::setObjectOwnership(&homeLayout, QQmlEngine::CppOwnership);
     engine.rootContext()->setContextProperty(QStringLiteral("homeLayout"), &homeLayout);
     engine.rootContext()->setContextProperty(QStringLiteral("displaySettings"), &displaySettings);
     engine.rootContext()->setContextProperty(QStringLiteral("powerSettings"), &powerSettings);
@@ -631,6 +633,15 @@ setupQmlEngineAndPresentKodi()
                      {
                          presentKodiWindow(true);
                      });
+    QObject::connect(&kodi, &KodiMedia::playbackBackgroundRequested, &engine, [this]
+    {
+        presentKodiWindow(false);
+        if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
+        {
+            window->raise();
+            window->requestActivate();
+        }
+    });
     QObject::connect(&kodi,
                      &KodiMedia::playbackReturned,
                      &engine,

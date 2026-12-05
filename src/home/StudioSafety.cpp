@@ -16,6 +16,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
+#include <algorithm>
 
 namespace
 {
@@ -222,6 +223,30 @@ StudioSession::inspectComponentItem(const QJsonObject& item, const QString& page
                          tr("This long label may be clipped. Review it at the current viewport."));
     const auto type = item["componentType"].toString();
     const auto presentation = item["presentation"].toObject();
+    const auto focusTargets = item["focusTargets"].toObject();
+    for (auto it = focusTargets.begin(); it != focusTargets.end(); ++it)
+    {
+        const auto target = it.value().toString();
+        if (!std::any_of(m_model->components().cbegin(), m_model->components().cend(),
+                         [&](const QVariant& candidate) {
+                             return candidate.toMap().value("id").toString() == target;
+                         }))
+            addHealthFinding(findings, pageId, id, "focusTargets",
+                             tr("The %1 focus override points to a missing component. Remove it to use spatial navigation.")
+                                 .arg(it.key()));
+    }
+    const auto bindings = item["bindings"].toObject();
+    for (auto it = bindings.begin(); it != bindings.end(); ++it)
+    {
+        const auto target = it.value().toString();
+        if (!std::any_of(m_model->components().cbegin(), m_model->components().cend(),
+                         [&](const QVariant& candidate) {
+                             return candidate.toMap().value("id").toString() == target;
+                         }))
+            addHealthFinding(findings, pageId, id, "bindings",
+                             tr("The %1 binding points to a missing component. Choose a valid source.")
+                                 .arg(it.key()));
+    }
     if ((type == "button" || type == "image") && actionVal.isEmpty())
         addHealthFinding(findings, pageId, id, "action",
                          tr("This component has no action. Intentional decoration can be kept."));

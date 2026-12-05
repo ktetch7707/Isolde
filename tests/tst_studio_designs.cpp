@@ -56,7 +56,48 @@ class StudioDesignTests : public QObject
     navigationOnlyReorderingAppearsInTheApplySummary();
     void
     appearancePasteAndIndependentArtworkCopiesKeepOwnership();
+    void
+    quickSetupPreviewsAndAppliesStarterWithPaletteAtomically();
 };
+
+void
+StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
+{
+    QTemporaryDir dir;
+    AppRegistry registry;
+    HomeLayout home(&registry);
+    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QCOMPARE(home.pageStarterChoices().size(), 8);
+    const auto before = home.committedDocument();
+    const QVariantMap colors{{"background", "#111111"},
+                             {"cards", "#222222"},
+                             {"text", "#f5f5f5"},
+                             {"accent", "#cc77aa"},
+                             {"highlight", "#88ccff"}};
+    auto* preview = qobject_cast<HomeLayout*>(home.openQuickSetupPreview("builtin-compact-launcher", colors));
+    QVERIFY(preview);
+    QCOMPARE(preview->appearance()["surfaceColor"].toString(), QString("#222222"));
+    QCOMPARE(home.committedDocument(), before);
+    for (const auto& value : home.pageStarterChoices())
+    {
+        const auto starter = value.toMap();
+        home.closeSkinPreview();
+        auto* candidate =
+            qobject_cast<HomeLayout*>(home.openQuickSetupPreview(starter["id"].toString(), colors));
+        QVERIFY2(candidate, qPrintable(starter["id"].toString() + ": " + home.errorString()));
+        QVERIFY(candidate->components().size() >= 1);
+        QCOMPARE(home.committedDocument(), before);
+    }
+    QVERIFY(home.applyQuickSetup("builtin-compact-launcher", colors));
+    QCOMPARE(home.appearance()["surfaceColor"].toString(), QString("#222222"));
+    QCOMPARE(home.backgroundStart(), QString("#111111"));
+    QVERIFY(home.focusOrigin().isEmpty());
+    QVERIFY(home.undoQuickSetup());
+    QCOMPARE(home.committedDocument(), before);
+    QVERIFY(home.applyQuickSetup("builtin-compact-launcher", colors));
+    home.closeSkinPreview();
+}
+
 void
 StudioDesignTests::damagedGalleryThumbnailsRemainBoundedAndCannotChangeDraft()
 {

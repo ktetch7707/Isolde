@@ -1279,6 +1279,15 @@ test("Focus navigation reverses a spatial move and clamps at an unconfigured edg
     assert.equal(engine.target(stacked, stacked[0], "up"), null);
 });
 
+test("Authored focus targets override spatial movement and fall back after deletion", () => {
+    const engine = focusNavigation();
+    const first = {id:"first",focusTargets:{right:"third"},placement:{x:0,y:0,width:1,height:1}};
+    const second = {id:"second",placement:{x:1,y:0,width:1,height:1}};
+    const third = {id:"third",placement:{x:3,y:0,width:1,height:1}};
+    assert.equal(engine.target([first,second,third],first,"right").id,"third");
+    assert.equal(engine.target([first,second],first,"right").id,"second");
+});
+
 test("Reordered header hands command ownership from controls to tabs and back", () => {
     const calls = [], inputManager = {navigateLeft:1,navigateRight:2,navigateUp:3,navigateDown:4,confirm:5,back:6};
     const scope = vm.createContext({

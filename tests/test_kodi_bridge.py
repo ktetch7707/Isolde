@@ -862,6 +862,54 @@ class BridgeTests(unittest.TestCase):
             started = bridge.dispatch(play_request, execute, playback=playback, playlists=playlists)["result"]
             self.assertEqual((started["state"], started["queueMediaType"], started["queueMediaId"]), ("starting", first, 1))
             self.assertEqual(queue, original)
+            if audio:
+                # An accepted native open starts the pending attribution. Only a confirmed start advances it.
+                catalog_params = {"start": 0, "end": 50, "sort": "recent"}
+                list_request = self.request("Isolde.GetMusicPlaylists", catalog_params)
+                other = playlists.save_video_queue("Earlier alphabetically", rows, True)["playlistName"]
+                playlists.save_video_queue("Video fixture", [("movie", 1, str(paths[1]))])
+                before = bridge.dispatch(list_request, execute, playlists=playlists)["result"]["musicplaylists"]
+                self.assertEqual([row["playlistName"] for row in before], [other, filename])
+                self.assertTrue(all(row["lastListened"] == 0 for row in before))
+                playback.confirm_audio_playlist_start()
+                playlists.rename_title(filename, "Friday renamed")
+                after = bridge.dispatch(list_request, execute, playlists=playlists)["result"]["musicplaylists"]
+                self.assertEqual([row["playlistName"] for row in after], [filename, other])
+                self.assertGreater(after[0]["lastListened"], 0)
+                self.assertEqual((after[0]["title"], after[0]["trackCount"]), ("Friday renamed", 3))
+
+    def test_listening_chart_counts_only_qualified_window_events_for_its_profile(self):
+        """Verify opt-in, rolling-window counts, live metadata, and clear independently of playcount."""
+        import time
+        addon = Path(__file__).resolve().parents[1] / "kodi/service.isolde.bridge/playlists.py"
+        spec = importlib.util.spec_from_file_location("listening_playlists", addon)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for profile in ('first', 'second'):
+                (root / profile).mkdir()
+            first = module.Playlists(root / 'first', managed=True)
+            second = module.Playlists(root / 'second', managed=True)
+            self.assertFalse(first.record_listening(42))
+            def execute(raw):
+                """Supply metadata without supplying or trusting any lifetime playcount."""
+                request = json.loads(raw)
+                self.assertEqual(request['method'], 'AudioLibrary.GetSongDetails')
+                song = request['params']['songid']
+                return json.dumps({'result': {'songdetails': {'songid': song, 'title': str(song)}}})
+            configure = self.request("Isolde.ConfigureListeningHistory", {"enabled": True})
+            self.assertTrue(bridge.dispatch(configure, execute, playlists=first)["result"]["enabled"])
+            now = int(time.time())
+            for song, days in [(42, 1), (42, 3), (9, 2), (9, 31), (9, 32)]:
+                first.record_listening(song, now - days * 86400)
+            request = self.request("Isolde.GetListeningChart", {"days": 30, "start": 0, "end": 50})
+            result = bridge.dispatch(request, execute, playlists=first)["result"]
+            self.assertEqual([(row["songid"], row["chartPlays"]) for row in result["listeningchart"]], [(42, 2), (9, 1)])
+            self.assertEqual(bridge.dispatch(request, execute, playlists=second)["result"]["listeningchart"], [])
+            clear = self.request("Isolde.ConfigureListeningHistory", {"clear": True})
+            self.assertTrue(bridge.dispatch(clear, execute, playlists=first)["result"]["enabled"])
+            self.assertEqual(bridge.dispatch(request, execute, playlists=first)["result"]["listeningchart"], [])
 
     def test_saved_playlist_catalog_and_members_are_read_only_and_bounded(self):
         calls=[]

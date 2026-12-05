@@ -1,5 +1,6 @@
 """Managed playback only: library IDs, local readable files, owned video player."""
 import json
+import hashlib
 import os
 import re
 import time
@@ -32,8 +33,13 @@ class Playback:
         self.can_pause = self.can_seek = False
         self.natural_end = False
         self.stop_requested = False
+        self.stop_window_hidden = False
         self.missing_since = None
         self.generation = 0
+        self.audio_playlist_start = None
+        self.record_listening = None
+        self.listening_sample = None
+        self.last_recorded_listening = None
         self.stream_url = None
         self.channel_delta = 0
         self.channel_request = 0
@@ -154,6 +160,7 @@ class Playback:
             self.pending_stop = self.scheduled_offset = self.missing_since = None
             self.failure_reason = self.control_error = ""
             self.can_pause = self.can_seek = self.natural_end = self.stop_requested = False
+            self.stop_window_hidden = False
             self.opened_at = self.clock()
             self.deadline = self.clock() + 20
             return self.status()
@@ -219,6 +226,7 @@ class Playback:
             self.control_error = ""
             self.can_pause = self.can_seek = False
             self.natural_end = self.stop_requested = False
+            self.stop_window_hidden = False
             self.missing_since = None
             self.deadline = self.clock() + 20
             return self.status()
@@ -502,10 +510,69 @@ class Playback:
         hours, remainder = divmod(position, 3600)
         minutes, seconds = divmod(remainder, 60)
         self.rpc("Player.Seek", {"playerid": player, "value": {"time": {"hours": hours, "minutes": minutes, "seconds": seconds, "milliseconds": 0}}})
+        self.rebase_listening_after_seek()
         self.control_error = ""
         return self.status()
 
+    def watch_audio_playlist_start(self, playlists, name, state):
+        """Attribute confirmed playback to the playlist explicitly opened by the user."""
+        self.audio_playlist_start = (self.generation, playlists, name)
+        if state == "playing":
+            self.confirm_audio_playlist_start()
+
+    def confirm_audio_playlist_start(self):
+        """Consume the pending attribution once without interrupting playback on a storage failure."""
+        pending = self.audio_playlist_start
+        self.audio_playlist_start = None
+        if pending is not None and pending[0] == self.generation:
+            try:
+                pending[1].record_audio_playlist_start(pending[2])
+            except (OSError, ValueError):
+                pass
+
+    def observe_listening(self, position, duration, speed):
+        """Count one qualified play per owned session from elapsed audio, excluding pauses and seeks."""
+        if self.record_listening is None or position is None or duration is None or duration < 2:
+            return
+        now = self.clock()
+        identity = (self.generation, self.movie)
+        if identity == self.last_recorded_listening:
+            return
+        sample = self.listening_sample
+        if sample is None or sample[0] != identity:
+            self.listening_sample = (identity, now, position, 0, False)
+            return
+        _, measured_at, previous, heard, recorded = sample
+        if recorded:
+            return
+        if previous is None or speed != 1 or self.pending_stop is not None:
+            self.listening_sample = (identity, now, position, heard, False)
+            return
+        progress = position - previous
+        if progress == 0:
+            return
+        elapsed = now - measured_at
+        # Use timeline progress only if it can be explained by wall-clock
+        # playback at normal speed. Drop long gaps and seek jumps.
+        if 0 < elapsed <= 3 and 0 < progress <= elapsed + 0.25:
+            heard += min(elapsed, progress)
+        if heard >= min(30, duration / 2):
+            recorded = True
+            try:
+                if self.record_listening(self.movie):
+                    self.last_recorded_listening = identity
+            except (OSError, ValueError):
+                pass
+        self.listening_sample = (identity, now, position, heard, recorded)
+
+    def rebase_listening_after_seek(self):
+        """Discard unmeasured seek progress while preserving time already heard."""
+        if self.listening_sample is not None:
+            identity, _, _, heard, recorded = self.listening_sample
+            self.listening_sample = (identity, self.clock(), None, heard, recorded)
+
     def status(self):
+        """Reconcile the owned native player before reporting its state to Isolde."""
         if self.queue_navigation is not None and self.clock() >= self.queue_navigation[1]:
             self.queue_navigation = None
         if self.movie is not None and self.media_type == "picture":
@@ -553,7 +620,8 @@ class Playback:
                                 self.queue_navigation = None
                             if self.queue_navigation is not None:
                                 return {"state": self.state, "home": self.home, "canPause": False, "canSeek": False}
-                            timeline.update(queuePrevious=position > 0, queueNext=position + 1 < len(rows))
+                            timeline.update(queuePrevious=position > 0, queueNext=position + 1 < len(rows),
+                                            queuePosition=position)
                 if not owned:
                     if not self.seen and self.clock() < self.deadline:
                         starting = {"state": "starting", "home": self.home}
@@ -595,14 +663,18 @@ class Playback:
                                 self.builtin("Minimize")
                                 return {"state":self.state,"home":self.home,"reason":self.failure_reason}
                             return {"state":"starting","home":self.home}
-                    if not self.seen:
+                    if not self.seen and self.pending_stop is None:
                         self.builtin("ActivateWindow(visualisation)" if self.media_type == "song" else "ActivateWindow(fullscreenvideo)")
                     self.seen = True
                     self.state = "paused" if props.get("speed") == 0 else "playing"
+                    if self.media_type == "song":
+                        self.observe_listening(timeline.get("position"), timeline.get("duration"), props.get("speed"))
+                    if self.state == "playing" and self.media_type == "song" and self.pending_stop is None:
+                        self.confirm_audio_playlist_start()
                     if self.pending_stop is not None:
                         self.home = self.pending_stop == "home"
                         self.pending_stop = None
-                        self.rpc("Player.Stop", {"playerid": player})
+                        self.stop_owned_player(player)
             elif self.seen or self.clock() >= self.deadline:
                 if (self.ordered_video_queue is not None and self.queue_navigation is not None
                         and self.clock() < self.queue_navigation[1]):
@@ -625,7 +697,8 @@ class Playback:
                 self.movie, self.state = None, "ended" if self.seen else "failed"
                 self.ordered_video_queue = None
                 self.queue_navigation = None
-                self.builtin("Minimize")
+                if not self.stop_window_hidden:
+                    self.builtin("Minimize")
         result = {"state": self.state, "home": self.home}
         if self.options_request:result["optionsRequest"]=self.options_request
         if self.channel_delta:
@@ -640,6 +713,13 @@ class Playback:
         if self.control_error: result["controlError"] = self.control_error
         if self.failure_reason: result["reason"] = self.failure_reason
         return result
+
+    def stop_owned_player(self, player_id):
+        """Hide managed playback before Stop can reveal Kodi's library window."""
+        if self.managed and not self.stop_window_hidden:
+            self.builtin("Minimize")
+            self.stop_window_hidden = True
+        self.rpc("Player.Stop", {"playerid": player_id})
 
     def control(self, action):
         if self.movie is not None and self.media_type == "picture":
@@ -685,7 +765,7 @@ class Playback:
                 raise ValueError("Playback ownership changed")
             if action in ("stop", "home"):
                 self.home = action == "home"
-                self.rpc("Player.Stop", {"playerid": pid})
+                self.stop_owned_player(pid)
             elif action == "pause":
                 if not self.pause_available():
                     self.control_error = "This source does not support pausing. Playback continues."
@@ -698,6 +778,7 @@ class Playback:
                     self.control_error = "This source does not support seeking. Playback continues."
                     return self.status()
                 self.rpc("Player.Seek", {"playerid": pid, "value": {"step": "smallforward" if action == "forward" else "smallbackward"}})
+                self.rebase_listening_after_seek()
         return self.status()
 
     def move_native_queue(self, direction):
@@ -932,15 +1013,16 @@ class Playback:
         """Read the native video queue in order, rejecting partial or unsupported snapshots."""
         return self.library_queue(False)
 
-    def library_queue(self, audio):
+    def library_queue(self, audio, display=None):
         """Read one bounded native queue with identities that can be verified on restore."""
         kinds = ("song",) if audio else ("movie", "episode", "musicvideo")
         rows = []
         total = None
         while total is None or len(rows) < total:
             start = len(rows)
+            fields = ["file"] if display is None else ["file", "title", "artist", "album", "duration"]
             result = self.rpc("Playlist.GetItems", {
-                "playlistid": 0 if audio else 1, "limits": {"start": start, "end": start + 50}, "properties": ["file"],
+                "playlistid": 0 if audio else 1, "limits": {"start": start, "end": start + 50}, "properties": fields,
             })
             limits = result.get("limits", {})
             reported = limits.get("total")
@@ -958,7 +1040,110 @@ class Playback:
                         not os.path.isabs(path) or not os.path.isfile(path)):
                     raise ValueError("The queue contains an unsupported or unavailable library item")
                 rows.append((kind, ident, path))
+                if display is not None:
+                    display.append({key: item[key] for key in ("title", "label", "artist", "album", "duration") if key in item})
         return rows
+
+    @staticmethod
+    def audio_queue_revision(rows):
+        """Bind a displayed audio queue to its exact ordered native items, including duplicates."""
+        return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+    def editable_audio_position(self, rows):
+        """Return the last protected slot, rejecting edits during an unowned or shuffled session."""
+        if not self.rpc("Player.GetActivePlayers"):
+            if self.movie is not None:
+                raise ValueError("Wait for the current player transition")
+            return -1
+        if self.media_type != "song" or rows != self.ordered_video_queue or self.queue_navigation is not None:
+            raise ValueError("Only the upcoming tracks of the managed audio queue can be changed")
+        player = self.owned_player()
+        props = self.rpc("Player.GetProperties", {"playerid": player, "properties": ["playlistid", "position", "shuffled"]})
+        position = props.get("position")
+        if (props.get("playlistid") != 0 or props.get("shuffled") is not False or type(position) is not int
+                or not 0 <= position < len(rows) or position != self.ordered_video_position
+                or rows[position][:2] != ("song", self.movie)):
+            raise ValueError("Wait for the current track or turn off shuffle before editing")
+        return position
+
+    def audio_queue_page(self, params):
+        """Read a bounded page and tell the UI which tracks are safe to move."""
+        if (not self.managed or set(params) != {"start", "end"}
+                or any(type(value) is not int for value in params.values())
+                or not 0 <= params["start"] <= 256 or not 1 <= params["end"] - params["start"] <= 50):
+            raise ValueError("Choose a bounded audio queue page")
+        display = []
+        rows = self.library_queue(True, display)
+        current = self.ordered_video_position if self.movie is not None and self.media_type == "song" and rows == self.ordered_video_queue else -1
+        try:
+            editable = self.editable_audio_position(rows)
+        except ValueError:
+            editable = len(rows)
+        start = params["start"]
+        items = [dict(display[index], songid=rows[index][1], queueIndex=index,
+                      queueCurrent=index == current, queueMovable=index > editable)
+                 for index in range(start, min(params["end"], len(rows)))]
+        return dict(audioqueue=items, queueRevision=self.audio_queue_revision(rows),
+                    limits=dict(start=start, end=start + len(items), total=len(rows)))
+
+    def move_audio_queue(self, params):
+        """Swap adjacent upcoming tracks and publish the resulting owned queue only after read-back."""
+        if (not self.managed or set(params) != {"index", "direction", "revision"}
+                or type(params["index"]) is not int or type(params["direction"]) is not int
+                or params["direction"] not in (-1, 1)):
+            raise ValueError("Choose an adjacent audio queue move")
+        rows = self.library_queue(True)
+        first = params["index"]
+        second = first + params["direction"]
+        protected = self.editable_audio_position(rows)
+        if (params["revision"] != self.audio_queue_revision(rows)
+                or not all(protected < index < len(rows) for index in (first, second))
+                or rows != self.library_queue(True) or protected != self.editable_audio_position(rows)):
+            raise ValueError("Audio queue changed; refresh before moving a track")
+        if self.rpc("Playlist.Swap", {"playlistid": 0, "position1": first, "position2": second}) != "OK":
+            raise ValueError("Kodi refused the audio queue move")
+        ordered = rows[:]
+        ordered[first], ordered[second] = ordered[second], ordered[first]
+        if self.library_queue(True) != ordered:
+            raise ValueError("Kodi did not confirm the new queue order")
+        if protected >= 0:
+            self.ordered_video_queue = ordered
+        return {"moved": True}
+
+    def play_audio_queue(self, params):
+        """Start the selected slot in the same queue shown by the page component."""
+        if (not self.managed or set(params) != {"index", "revision"} or type(params["index"]) is not int
+                or self.movie is not None or self.rpc("Player.GetActivePlayers")):
+            raise ValueError("Wait for the current player before opening the audio queue")
+        rows = self.library_queue(True)
+        position = params["index"]
+        if not 0 <= position < len(rows) or params["revision"] != self.audio_queue_revision(rows):
+            raise ValueError("Audio queue changed; refresh before playing")
+        self.open_native_queue(True, position)
+        return self.track_native_queue(rows, position)
+
+    def play_listening_chart(self, params):
+        """Start the selected ranked song in a native audio queue so shuffle and repeat cover the chart."""
+        if set(params) != {"chartSongs", "selectedSong"}:
+            raise ValueError("Expected a chart snapshot and selected song")
+        songs, selected = params["chartSongs"], params["selectedSong"]
+        if (not isinstance(songs, list) or not 1 <= len(songs) <= 50
+                or any(type(song) is not int for song in songs) or len(set(songs)) != len(songs)
+                or type(selected) is not int or selected not in songs):
+            raise ValueError("Invalid chart membership")
+        rows = self.resolve_queue_items([{"kind": "song", "id": song} for song in songs], True)
+        if self.movie is not None or self.rpc("Player.GetActivePlayers"):
+            raise ValueError("Wait for the current player before opening the chart")
+        previous = self.library_queue(True)
+        position = songs.index(selected)
+        try:
+            self.replace_library_queue(rows, True)
+            self.open_native_queue(True, position)
+        except Exception:
+            if not self.rpc("Player.GetActivePlayers"):
+                self.replace_library_queue(previous, True)
+            raise
+        return self.track_native_queue(rows, position)
 
     def restore_video_queue(self, target):
         """Replace an idle native video queue and recover its previous order on a refused write."""
@@ -1068,17 +1253,17 @@ class Playback:
             raise
         return self.track_native_queue(rows)
 
-    def open_native_queue(self, audio):
-        """Start the verified Kodi queue at its first position in the saved order."""
-        if self.rpc("Player.Open", {"item": {"playlistid": 0 if audio else 1, "position": 0},
+    def open_native_queue(self, audio, position=0):
+        """Start the verified Kodi queue at the chosen position in its existing order."""
+        if self.rpc("Player.Open", {"item": {"playlistid": 0 if audio else 1, "position": position},
                                     "options": {"shuffled": False, "repeat": "off"}}) != "OK":
             raise ValueError("Kodi did not accept ordered playback")
 
-    def track_native_queue(self, rows):
+    def track_native_queue(self, rows, position=0):
         """Associate transport commands with the Kodi items in this launched queue."""
-        self.media_type, self.movie, _ = rows[0]
+        self.media_type, self.movie, _ = rows[position]
         self.ordered_video_queue = rows
-        self.ordered_video_position = 0
+        self.ordered_video_position = position
         self.queue_navigation = None
         self.stream_url = None
         self.state, self.seen, self.home = "starting", False, False
@@ -1087,22 +1272,44 @@ class Playback:
         self.pending_stop = self.scheduled_offset = self.missing_since = None
         self.failure_reason = self.control_error = ""
         self.can_pause = self.can_seek = self.natural_end = self.stop_requested = False
+        self.stop_window_hidden = False
         self.opened_at = self.clock()
         self.deadline = self.opened_at + 20
         return self.status()
 
-    def append_video_queue(self, items, audio=False):
-        """Append resolved titles and verify the complete native queue order."""
+    def append_video_queue(self, items, audio=False, play_next=False):
+        """Update the idle queue or insert one song into the verified upcoming audio queue."""
         rows = self.resolve_queue_items(items, True) if audio else self.resolve_video_queue_items(items)
+        if play_next and (not audio or len(rows) != 1):
+            raise ValueError("Choose one song to play next")
         read = (lambda: self.library_queue(True)) if audio else self.video_queue
         if self.rpc("Player.GetActivePlayers"):
-            raise ValueError("Stop playback before editing the queue")
+            if not audio or len(rows) != 1:
+                raise ValueError("Select one song to add during managed audio playback")
+            previous = read()
+            protected = self.editable_audio_position(previous)
+            if protected < 0 or len(previous) >= 256 or read() != previous:
+                raise ValueError("The audio queue is full or changed")
+            position = protected + 1 if play_next else len(previous)
+            expected = previous[:position] + rows + previous[position:]
+            if position == len(previous):
+                self.add_library_queue_rows(rows, True)
+            elif self.rpc("Playlist.Insert", {"playlistid": 0, "position": position,
+                                               "item": {"songid": rows[0][1]}}) != "OK":
+                raise ValueError("Kodi refused the audio queue insertion")
+            if read() != expected:
+                raise ValueError("Kodi did not confirm the audio queue insertion")
+            self.ordered_video_queue = expected
+            return {"appended": True, "count": 1, "queue": "audio"}
         previous = read()
         if len(previous) + len(rows) > 256 or read() != previous or self.rpc("Player.GetActivePlayers"):
             raise ValueError("The queue is full or changed")
         try:
-            self.add_library_queue_rows(rows, audio)
-            if read() != previous + rows:
+            if play_next:
+                self.replace_library_queue(rows + previous, True)
+            else:
+                self.add_library_queue_rows(rows, audio)
+            if read() != (rows + previous if play_next else previous + rows):
                 raise ValueError("Kodi did not confirm the appended items")
         except Exception:
             if not self.rpc("Player.GetActivePlayers"):

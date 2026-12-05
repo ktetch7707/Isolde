@@ -637,9 +637,18 @@ serve(QLocalServer& server, int version)
                         else if ((request["method"] == "AudioLibrary.GetAlbums" || request["method"] == "AudioLibrary.GetSongs") &&
                                  server.property("queueSongFixture").toBool())
                         {
+                            server.setProperty("lastMethod", request["method"].toString());
                             const bool album = request["method"] == "AudioLibrary.GetAlbums";
                             result = QJsonObject{{album ? "albums" : "songs", QJsonArray{QJsonObject{
                                                      {album ? "albumid" : "songid", 11}, {"title", "Queue fixture"}}}},
+                                                 {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
+                        }
+                        else if (request["method"] == "Isolde.GetMusicPlaylists")
+                        {
+                            server.setProperty("lastParams", request["params"].toObject().toVariantMap());
+                            result = QJsonObject{{"musicplaylists", QJsonArray{QJsonObject{
+                                                     {"playlistid", 1}, {"playlistName", "Isolde-saved.m3u8"},
+                                                     {"title", "Friday"}, {"trackCount", 3}}}},
                                                  {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
                         }
                         else if (request["method"] == "Isolde.SaveVideoQueue" || request["method"] == "Isolde.RestoreVideoQueue" ||
@@ -2156,12 +2165,15 @@ KodiMediaTests::playbackLifecycle()
     QCOMPARE(server.property("playRequests").toInt(), 1);
     QVERIFY(media.playbackActive());
     QCOMPARE(started.size(), 0);
-    QCOMPARE(presented.size(), 1);
+    media.requestVideoPresentation();
+    QCOMPARE(presented.size(), 0);
     QTest::qWait(600);
-    QCOMPARE(presented.size(), 1);
+    QCOMPARE(presented.size(), 0);
     QCOMPARE(started.size(), 0);
     server.setProperty("playState", "playing");
     QTRY_COMPARE(started.size(), 1);
+    media.requestVideoPresentation();
+    QCOMPARE(presented.size(), 1);
     server.setProperty("playState", "paused");
     media.playbackControl("pause");
     QTRY_COMPARE(media.playbackStatus(), QString("paused"));
@@ -3422,11 +3434,31 @@ KodiMediaTests::playlistReopenSavedQueue()
     const auto appendParams = server.property("lastParams").toMap();
     QCOMPARE(appendParams.value("queue").toString(), QString("audio"));
     QCOMPARE(appendParams.value("items").toList(), (QVariantList{QVariantMap{{"kind", "song"}, {"id", songId}}}));
+    media.openView("songs", "all");
+    QTRY_COMPARE(server.property("lastMethod").toString(), QString("AudioLibrary.GetSongs"));
+    QTRY_VERIFY(!media.busy() && !media.items().isEmpty());
+    media.selectIndex(0);
+    QVERIFY(media.appendCurrentQueue("song", media.items().first().toMap().value("mediaId").toInt(),
+                                    false, false, false, true));
+    QTRY_VERIFY(!media.busy());
+    QCOMPARE(server.property("lastParams").toMap().value("next"), QVariant(true));
+    media.openView("musicplaylists", "recent");
+    QTRY_VERIFY(!media.busy() && !media.items().isEmpty());
+    QCOMPARE(media.items().first().toMap().value("mediaType").toString(), QString("playlist"));
+    QCOMPARE(server.property("lastParams").toMap().value("sort"), QVariant("recent"));
     QSignalSpy started(&media, &KodiMedia::playbackStarted);
     media.restoreQueue(filename, true);
     QTRY_COMPARE(started.size(), 1);
     QCOMPARE(media.playbackMediaType(), QString("song"));
     QCOMPARE(server.property("lastParams").toMap(), (QVariantMap{{"name", filename}, {"play", true}}));
+    QSignalSpy backgrounded(&media, &KodiMedia::playbackBackgroundRequested);
+    QVERIFY(media.backgroundAudio());
+    QCOMPARE(backgrounded.size(), 1);
+    QVERIFY(media.playbackActive() && media.playbackInBackground());
+    QSignalSpy presented(&media, &KodiMedia::playbackPresentationRequested);
+    media.requestVideoPresentation();
+    QCOMPARE(presented.size(), 1);
+    QVERIFY(media.playbackActive() && !media.playbackInBackground());
     QVERIFY(media.playbackCanNext());
     QVERIFY(!media.playbackCanPrevious());
     QVERIFY(!media.playAdjacent(-1));

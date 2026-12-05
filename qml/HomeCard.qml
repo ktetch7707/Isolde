@@ -19,13 +19,20 @@ Item {
     property date now: new Date()
     // Actual renderer measurements; Studio consumes these only for nonblocking preflight findings.
     readonly property bool designLabelClipped:(sourceTitle.visible && sourceTitle.truncated) || (summaryTitle.visible && summaryTitle.truncated) || (bodyText.visible && (bodyText.truncated || bodyText.contentHeight>bodyText.height)) || (mediaTitle.visible && mediaTitle.truncated) || (customTitle.visible && customTitle.truncated)
-    readonly property string title: style.visibleLabel===undefined?item.name || (item.widgetType === "clock" ? Qt.formatTime(now,"h:mm") : ""):style.visibleLabel
+    readonly property string title: style.visibleLabel===undefined?(item.widgetType === "clock" ? Qt.formatTime(now,"h:mm") : item.name || ""):style.visibleLabel
     Timer { interval: 1000; running: root.visible && root.item.widgetType === "clock"; repeat: true; onTriggered: root.now = new Date() }
     Timer { id: dwellTimer; interval: 700; repeat: false; running: root.selectTrigger === "dwell" && root.selected === false && mouseArea.containsMouse; onTriggered: { mouseArea.forceActiveFocus(); root.activated() } }
     readonly property var baseStyle:item.presentation || ({})
     readonly property string visualState:item.designState || (item.unavailableReason?"unavailable":mouseArea.pressed?"pressed":item.current?"selected":selected?"focused":"normal")
-    readonly property var style:Object.assign({},baseStyle,(baseStyle.states || {}).normal || {},(baseStyle.states || {})[visualState] || {})
-    readonly property string kind: item.componentType==="shape"?"shape":item.widgetType === "text" ? "text" : style.appIconStyle?"orb":(style.variant || variant) === "launcher" ? "source" : (style.variant || variant)
+    readonly property var stateTokens:Array.from(new Set(["normal",selected?"focused":"",mouseArea.pressed?"pressed":"",mouseArea.containsMouse && !selected?"hovered":"",item.current?"selected":"",item.designState || visualState].filter(Boolean)))
+    readonly property var style:{
+        const result=Object.assign({},baseStyle,(baseStyle.states || {}).normal || {})
+        for(const token of stateTokens)Object.assign(result,(baseStyle.states || {})[token] || {})
+        const composed=stateTokens.slice(1).join("+")
+        if(composed)Object.assign(result,(baseStyle.states || {})[composed] || {})
+        return result
+    }
+    readonly property string kind: item.componentType==="shape"?"shape":item.widgetType === "text" ? "text" : style.appIconStyle?"orb":(style.variant || variant) === "launcher" || (style.variant || variant) === "tabs" ? "source" : (style.variant || variant)
     readonly property var primaryAction: item.actions && item.actions.length ? item.actions[0] : (item.action || {})
     readonly property bool launcherArtwork: (kind === "source" || kind === "summary") && primaryAction.type === "launch-app" && !item.customLogo
     readonly property bool showLauncherArtwork:launcherArtwork && !!item.logoSource && item.showLogo!==false && !style.icon
@@ -53,7 +60,8 @@ Item {
     readonly property var focusFrame:kind==="orb" ? orb.focusFrame : ({x:(surface.x-3*unit)*ellipseScaleX,y:(surface.y-3*unit)*ellipseScaleY,width:(surface.width+6*unit)*ellipseScaleX,height:(surface.height+6*unit)*ellipseScaleY,radius:surface.radius+3*unit,ellipse:ellipse,color:style.focusColor || selColor,lineWidth:Math.max(2,style.focusWidth===undefined?3:style.focusWidth)*unit})
     Accessible.role:interactive?Accessible.Button:Accessible.Graphic
     Accessible.name:(item.accessibility || {}).name || item.name || title
-    Accessible.description:(item.accessibility || {}).hint || item.unavailableReason || ""
+    Accessible.description:[(item.accessibility || {}).hint || item.unavailableReason || "",root.visualState]
+        .filter(value=>!!value).join(" · ")
     signal activated()
     signal selectionChanged(bool selected)
     SettingsUpdateBadge { anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 4 * root.unit; z: 50; item: root.item; unit: root.unit }
@@ -162,5 +170,5 @@ Item {
         color:root.style.labelSurfaceColor || "transparent"
         Text {id:customTitle;anchors.centerIn:parent;width:parent.width-12*root.unit;text:root.title;textFormat:Text.PlainText;color:root.style.labelColor || root.appearance.labelColor || root.ink;horizontalAlignment:root.style.textAlign==="left"?Text.AlignLeft:root.style.textAlign==="right"?Text.AlignRight:Text.AlignHCenter;wrapMode:root.style.labelWrap===false?Text.NoWrap:Text.Wrap;maximumLineCount:root.style.labelLines || 2;elide:Text.ElideRight;font.pixelSize:(root.style.labelSize || 20)*root.textScale;font.bold:!!root.style.labelBold;font.family:root.appearance.fontFamily || "DejaVu Sans"}
     }
-    MouseArea { id: mouseArea; anchors.fill: parent;enabled:root.interactive; hoverEnabled: root.selectTrigger === "hover" || root.selectTrigger === "dwell"; onEntered: if (root.selectTrigger === "hover") root.activated(); onExited: dwellTimer.stop(); onClicked: if (root.selectAction !== "none") { if (root.selectAction === "preview") root.selected = true; else root.activated() } }
+    MouseArea { id: mouseArea; anchors.fill: parent;enabled:root.interactive; hoverEnabled: true; onEntered: if (root.selectTrigger === "hover") root.activated(); onExited: dwellTimer.stop(); onClicked: if (root.selectAction !== "none") { if (root.selectAction === "preview") root.selected = true; else root.activated() } }
 }

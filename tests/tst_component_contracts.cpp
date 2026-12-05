@@ -29,6 +29,8 @@ class ComponentContractTests : public QObject
     versionedFieldRoleSlotActionDefinitionsValidate();
     void
     singleAndSequenceUseTheSameOriginValidation();
+    void
+    focusBindingsAndComposedStatesValidate();
 };
 
 int
@@ -40,6 +42,36 @@ main(int argc, char* argv[])
 }
 
 #include "tst_component_contracts.moc"
+
+// H5-02/H5-03 keep authored navigation and data relationships declarative and bounded.
+void
+ComponentContractTests::focusBindingsAndComposedStatesValidate()
+{
+    QVariantMap component{{"id", "featured"},
+                          {"kind", "widget"},
+                          {"widgetType", "library"},
+                          {"componentType", "library"},
+                          {"family", "featured-panel"},
+                          {"name", "Featured panel"},
+                          {"presentation", QVariantMap{{"libraryKind", "movies"},
+                                                        {"libraryView", "all"},
+                                                        {"states", QVariantMap{{"focused+loading",
+                                                                              QVariantMap{{"surfaceOpacity", 0.8}}}}}}},
+                          {"focusTargets", QVariantMap{{"right", "next-panel"}}},
+                          {"bindings", QVariantMap{{"focusedItem", "movie-shelf"}}}};
+    QString error;
+    QVERIFY2(!ComponentSchema::component(component, true, &error).isEmpty(), qPrintable(error));
+    component["focusTargets"] = QVariantMap{{"north", "next-panel"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+    component["focusTargets"] = QVariantMap{{"right", "featured"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+    component["focusTargets"] = QVariantMap{{"right", "next-panel"}};
+    component["bindings"] =
+        QVariantMap{{"appliedFilters", QVariantList{QVariant("movie-shelf"), QVariant("show-shelf")}}};
+    QVERIFY2(!ComponentSchema::component(component, true, &error).isEmpty(), qPrintable(error));
+    component["bindings"] = QVariantMap{{"unknown", "movie-shelf"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+}
 
 // Search emits a real shell navigation signal, so invalid focus origins cannot hide behind a mock dispatch.
 void

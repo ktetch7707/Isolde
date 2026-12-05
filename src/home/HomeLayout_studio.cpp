@@ -21,6 +21,7 @@ bool normalizeAppearance(QVariantMap& values);
 bool readableStudioAppearance(QVariantMap values);
 }
 using namespace HomeLayoutDetail;
+static constexpr qint64 MaxStudioDefaultsBytes = 144 * 1024;
 
 QVariantMap
 HomeLayout::studioOptions() const
@@ -32,7 +33,7 @@ HomeLayout::studioOptions() const
         if (!file.open(QIODevice::ReadOnly))
             return {};
     }
-    if (file.size() > 128 * 1024)
+    if (file.size() > MaxStudioDefaultsBytes)
         return {};
     const auto bytes = file.readAll();
     if (m_optionsCached && m_optionsPath == file.fileName() && m_optionsBytes == bytes)
@@ -191,8 +192,11 @@ bool
 HomeLayout::validateStudioPresets(const QJsonObject& presets) const
 {
     for (auto it = presets.constBegin(); it != presets.constEnd(); ++it)
+    {
         if (!QStringList{"button",
                          "image",
+                         "slideshow",
+                         "looping-video",
                          "shape",
                          "text",
                          "library",
@@ -205,10 +209,31 @@ HomeLayout::validateStudioPresets(const QJsonObject& presets) const
                          "page-menu",
                          "page-panel",
                          "detected-sources",
-                         "source-notice"}
-                 .contains(it.key()) ||
-             ComponentSchema::component(it.value().toObject().toVariantMap(), true).isEmpty())
+                         "source-notice",
+                         "page-tabs",
+                         "action-bar",
+                         "filter-bar",
+                         "featured-panel",
+                         "details-panel",
+                         "dialog",
+                         "drawer",
+                         "search-results",
+                         "playback-bar",
+                         "quick-settings",
+                         "adaptive-container",
+                         "status-indicator"}
+                 .contains(it.key()))
+        {
+            qWarning() << "Unknown Studio component preset" << it.key();
             return false;
+        }
+        QString error;
+        if (ComponentSchema::component(it.value().toObject().toVariantMap(), true, &error).isEmpty())
+        {
+            qWarning() << "Invalid Studio component preset" << it.key() << error;
+            return false;
+        }
+    }
     return true;
 }
 
@@ -263,8 +288,8 @@ HomeLayout::validateStudioCatalogIds(const QJsonObject& object, const QJsonObjec
 {
     const auto catalog = object["catalog"].toArray();
     QSet<QString> catalogIds;
-    if (presets.isEmpty() || presets.size() > 16 || catalog.isEmpty() || catalog.size() > 16 ||
-        object["inspector"].toObject()["fields"].toArray().size() > 160)
+    if (presets.isEmpty() || presets.size() > 32 || catalog.isEmpty() || catalog.size() > 32 ||
+        object["inspector"].toObject()["fields"].toArray().size() > 192)
         return false;
     for (const auto& entry : catalog)
     {
@@ -354,7 +379,7 @@ HomeLayout::applyStudioDefaults(QVariantMap& result, const QVariantMap& guide) c
     if (!ComponentSchema::validSettingsNavigation(result.value("settingsNavigation").toMap()))
     {
         QFile packaged(":/config/studio-defaults.json");
-        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > 128 * 1024)
+        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > MaxStudioDefaultsBytes)
             return false;
         const auto navigation =
             QJsonDocument::fromJson(packaged.readAll()).object()["settingsNavigation"].toObject().toVariantMap();
@@ -365,7 +390,7 @@ HomeLayout::applyStudioDefaults(QVariantMap& result, const QVariantMap& guide) c
     if (!result.contains("referenceViewport"))
     {
         QFile packaged(":/config/studio-defaults.json");
-        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > 128 * 1024)
+        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > MaxStudioDefaultsBytes)
             return false;
         result["referenceViewport"] =
             QJsonDocument::fromJson(packaged.readAll()).object()["referenceViewport"].toVariant();
@@ -522,7 +547,7 @@ HomeLayout::resetToDefaults()
         setError(tr("Editing is restricted in Settings > Profiles."));
         return false;
     }
-    if (m_owner || !m_pages.isEmpty())
+    if (m_owner || !m_pages.isEmpty() || QDir(skinDirectory()).exists(QStringLiteral("builtin-default.deleted")))
     {
         QFile defaults(m_defaultPath);
         if (!defaults.open(QIODevice::ReadOnly))
@@ -1001,6 +1026,31 @@ HomeLayout::validateStudioContentSettings(const QJsonObject& object, const QJson
         qWarning() << "Invalid Studio component choices";
         return false;
     }
+    const auto widthPolicy = object["fullWidthComponents"];
+    if (!widthPolicy.isUndefined())
+    {
+        if (!widthPolicy.isArray() || widthPolicy.toArray().size() > 32)
+            return false;
+        QSet<QString> seen;
+        const auto variants = object["componentVariants"].toObject();
+        for (const auto& value : widthPolicy.toArray())
+        {
+            const auto key = value.toString();
+            const auto parts = key.split('.');
+            const auto type = parts.first();
+            if (seen.contains(key) || (!presets.contains(type) && type != "input-panel") || parts.size() > 2)
+                return false;
+            if (parts.size() == 2)
+            {
+                const auto choices = variants[type].toArray();
+                if (!std::any_of(choices.cbegin(), choices.cend(), [&](const QJsonValue& entry) {
+                        return entry.toObject()["id"].toString() == parts.last();
+                    }))
+                    return false;
+            }
+            seen.insert(key);
+        }
+    }
     if (!validateStudioCatalogIds(object, presets))
         return false;
     if (!validateStudioActionsList(object["actions"].toArray()))
@@ -1020,7 +1070,7 @@ HomeLayout::finalizeStudioOptions(QVariantMap& result, QVariantMap guide) const
                                        }))
     {
         QFile packaged(":/config/studio-defaults.json");
-        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > 128 * 1024)
+        if (!packaged.open(QIODevice::ReadOnly) || packaged.size() > MaxStudioDefaultsBytes)
             return false;
         const auto defaults = ComponentSchema::guideOptions(
             QJsonDocument::fromJson(packaged.readAll()).object()["guide"].toObject().toVariantMap());

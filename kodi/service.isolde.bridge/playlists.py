@@ -8,6 +8,7 @@ import hashlib
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 import uuid
 import xml.etree.ElementTree as ET
@@ -18,6 +19,9 @@ def playlist_name(value):
             and value.lower().endswith(('.xsp','.m3u','.m3u8')))
 
 MAX_PLAYLIST=1024*1024
+LISTENING_HISTORY = '.isolde-listening-history.json'
+LISTENING_LIMIT = 32768
+SECONDS_PER_DAY = 86400
 JOURNAL='.isolde-playlist-recovery.json'
 SMART_FIELDS={
     'year': ('is','greaterthan','lessthan'), 'title': ('contains','is','startswith'),
@@ -416,6 +420,10 @@ class Playlists:
             raw = self._read(directory, filename)
         finally:
             os.close(directory)
+        return self._saved_queue_rows(raw)
+
+    def _saved_queue_rows(self, raw):
+        """Read both formats through the same typed queue validation."""
         _, records, _ = self._members(raw)
         audio = b"#ISOLDE-QUEUE:audio" in raw.splitlines()
         kinds = "song" if audio else "movie|episode|musicvideo"
@@ -432,6 +440,157 @@ class Playlists:
         if not 1 <= len(rows) <= 256:
             raise ValueError("Saved queue is empty or exceeds the supported size")
         return audio, rows
+
+    def _audio_recency(self, directory):
+        """Keep listening metadata separate from the Kodi playlist's edit timestamp."""
+        try:
+            values = json.loads(self._read(directory, '.isolde-audio-recency.json', 64 * 1024))
+        except FileNotFoundError:
+            return {}
+        if not isinstance(values, dict) or len(values) > 256:
+            raise ValueError('Invalid music playlist history')
+        return {name: value for name, value in values.items()
+                if playlist_name(name) and type(value) is int and 0 < value <= 4102444800000}
+
+    def _listening_history(self, directory, now):
+        """Read the opt-in status and retain only valid events in the supported chart window."""
+        try:
+            data = json.loads(self._read(directory, LISTENING_HISTORY, MAX_PLAYLIST))
+        except FileNotFoundError:
+            return False, []
+        if (not isinstance(data, dict) or set(data) != {'enabled', 'events'}
+                or type(data['enabled']) is not bool or not isinstance(data['events'], list)
+                or len(data['events']) > LISTENING_LIMIT):
+            raise ValueError('Invalid listening history')
+        events = [row for row in data['events'] if isinstance(row, list) and len(row) == 2
+                  and all(type(value) is int for value in row)
+                  and now - 90 * SECONDS_PER_DAY <= row[0] <= now and 0 < row[1] <= 2147483647]
+        return data['enabled'], events
+
+    def _save_listening_history(self, directory, enabled, events):
+        """Publish this profile's history and preference in one atomic replacement."""
+        self._write(directory, LISTENING_HISTORY, json.dumps(
+            dict(enabled=enabled, events=events[-LISTENING_LIMIT:]), separators=(',', ':')).encode())
+        os.fsync(directory)
+
+    def configure_listening_history(self, params):
+        """Apply an explicit enable/disable preference or clear the active profile's events."""
+        if (not self.managed or set(params) not in ({'enabled'}, {'clear'})
+                or ('enabled' in params and type(params['enabled']) is not bool)
+                or ('clear' in params and params['clear'] is not True)):
+            raise ValueError('Choose a listening history setting')
+        directory = self._playlist_dir()
+        try:
+            enabled, events = self._listening_history(directory, int(time.time()))
+            enabled = params.get('enabled', enabled)
+            self._save_listening_history(directory, enabled, [] if params.get('clear') else events)
+        finally:
+            os.close(directory)
+        return {'enabled': enabled}
+
+    def record_listening(self, song, timestamp=None):
+        """Record one qualified local song play only after the active profile opts in."""
+        if not self.managed or type(song) is not int or not 0 < song <= 2147483647:
+            return
+        now = int(time.time())
+        timestamp = now if timestamp is None else timestamp
+        if type(timestamp) is not int or not now - 90 * SECONDS_PER_DAY <= timestamp <= now:
+            raise ValueError('Listening event is outside the supported window')
+        directory = self._playlist_dir()
+        try:
+            enabled, events = self._listening_history(directory, now)
+            if enabled:
+                events.append([timestamp, song])
+                self._save_listening_history(directory, enabled, events)
+        finally:
+            os.close(directory)
+        return enabled
+
+    def listening_chart(self, params, execute):
+        """Rank dated plays, then hydrate at most one chart page through Kodi's song identities."""
+        if (not self.managed or set(params) != {'days', 'start', 'end'}
+                or any(type(value) is not int for value in params.values())
+                or not 1 <= params['days'] <= 90 or not 0 <= params['start'] <= LISTENING_LIMIT
+                or not 1 <= params['end'] - params['start'] <= 50):
+            raise ValueError('Choose a 1–90 day window and a bounded page')
+        now = int(time.time())
+        directory = self._playlist_dir()
+        try:
+            enabled, events = self._listening_history(directory, now)
+        finally:
+            os.close(directory)
+        counts = {}
+        for timestamp, song in events:
+            if timestamp >= now - params['days'] * SECONDS_PER_DAY:
+                count, latest = counts.get(song, (0, 0))
+                counts[song] = (count + 1, max(timestamp, latest))
+        ranked = sorted(counts, key=lambda song: (-counts[song][0], -counts[song][1], song))
+        rows = []
+        for rank, song in enumerate(ranked[params['start']:params['end']], params['start'] + 1):
+            reply = json.loads(execute(json.dumps({
+                'jsonrpc': '2.0', 'id': 1, 'method': 'AudioLibrary.GetSongDetails',
+                'params': {'songid': song, 'properties': ['title', 'album', 'artist', 'duration', 'art']},
+            })))
+            row = reply.get('result', {}).get('songdetails', {})
+            if not isinstance(row, dict) or row.get('songid') != song:
+                row = {'songid': song, 'title': 'Unavailable song', 'unavailable': True}
+            rows.append(dict(row, chartPlays=counts[song][0], chartRank=rank))
+        return dict(listeningchart=rows, listeningEnabled=enabled,
+                    limits=dict(start=params['start'], end=params['start'] + len(rows), total=len(ranked)))
+
+    def record_audio_playlist_start(self, name):
+        """Persist the last confirmed start for a playable profile-owned audio playlist."""
+        if not self.managed or not playlist_name(name):
+            return
+        directory = self._playlist_dir()
+        try:
+            if not self._saved_queue_rows(self._read(directory, name))[0]:
+                return
+            recent = self._audio_recency(directory)
+            recent[name] = time.time_ns() // 1000000
+            latest = dict(sorted(recent.items(), key=lambda row: row[1], reverse=True)[:256])
+            self._write(directory, '.isolde-audio-recency.json', json.dumps(latest).encode())
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    def audio_catalog(self, params):
+        """Expose bounded pages of playable audio playlists while leaving video browsing unchanged."""
+        if (not self.managed or set(params) != {'start', 'end', 'sort'}
+                or type(params['start']) is not int or type(params['end']) is not int
+                or not 0 <= params['start'] <= 256 or not 1 <= params['end'] - params['start'] <= 50
+                or params['sort'] not in ('name', 'recent')):
+            raise ValueError('Choose a music playlist order and a bounded page')
+        directory = self._playlist_dir()
+        try:
+            recent = self._audio_recency(directory)
+            names = [name for name in os.listdir(directory)
+                     if playlist_name(name) and name.lower().endswith('.m3u8')]
+            if len(names) > 256:
+                raise ValueError('Too many playlists in this profile')
+            rows = []
+            for name in names:
+                try:
+                    raw = self._read(directory, name)
+                    if b'#ISOLDE-QUEUE:audio' not in raw.splitlines():
+                        continue
+                    audio, tracks = self._saved_queue_rows(raw)
+                    if not audio:
+                        continue
+                    header, _, _ = self._members(raw)
+                except (OSError, ValueError):
+                    continue
+                title = next((line.partition(':')[2].strip() for line in header if line.startswith('#PLAYLIST:')), name)
+                rows.append(dict(title=title[:160], playlistName=name, trackCount=len(tracks),
+                                 lastListened=recent.get(name, 0)))
+        finally:
+            os.close(directory)
+        rows.sort(key=lambda row: (-row['lastListened'] if params['sort'] == 'recent' else 0,
+                                   row['title'].casefold(), row['playlistName']))
+        start, end = params['start'], min(params['end'], len(rows))
+        return dict(musicplaylists=[dict(row, playlistid=index + 1)
+                                    for index, row in enumerate(rows[start:end], start)],
+                    limits=dict(start=start, end=max(start, end), total=len(rows)))
 
     def _xml(self,raw):
         if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise ValueError('Playlist entities are unsupported')
@@ -479,13 +638,22 @@ class Playlists:
         return {'renamed':True,'name':name,'newName':new_name}
 
     def rename_title(self, name, title):
-        """Change a smart playlist's label in place so linked shelves retain its Kodi filename."""
-        if (not playlist_name(name) or not name.lower().endswith('.xsp') or not isinstance(title, str)
+        """Change the displayed title while retaining the playlist's saved identity."""
+        if (not self.managed or not playlist_name(name) or not name.lower().endswith(('.xsp', '.m3u8')) or not isinstance(title, str)
                 or not 1 <= len(title.strip()) <= 80 or any(ord(char) < 32 for char in title)):
-            raise ValueError('Choose a valid smart playlist and a title of 1–80 characters')
+            raise ValueError('Choose a managed playlist and a title of 1–80 characters')
         directory = self._playlist_dir()
         try:
-            root = self._xml(self._read(directory, name))
+            raw = self._read(directory, name)
+            if name.lower().endswith('.m3u8'):
+                if not self._saved_queue_rows(raw)[0]:
+                    raise ValueError('Choose a saved music playlist')
+                header, records, pending = self._members(raw)
+                header = [line for line in header if not line.startswith('#PLAYLIST:')]
+                header.append('#PLAYLIST:' + title.strip() + '\n')
+                self._change(directory, {name: ''.join(header + records + pending).encode('utf-8')})
+                return {'renamed': True, 'name': name, 'newName': title.strip()}
+            root = self._xml(raw)
             label = root.find('name')
             if label is None:
                 label = ET.SubElement(root, 'name')
@@ -832,6 +1000,8 @@ class Playlists:
         _,records,_=self._members(raw);rows=[]
         for index,record in enumerate(records):
             lines=record.splitlines();label=next((line.partition(',')[2] for line in lines if line.startswith('#EXTINF:') and ',' in line),'')
+            if not label and any(line.startswith('#ISOLDE-ID:song:') for line in lines[:-1]):
+                label=Path(lines[-1]).stem
             if not label:label='Member '+str(index+1)
             rows.append({'index':index,'title':label[:160]})
         return {'members':rows,'revision':hashlib.sha256(raw).hexdigest()}
@@ -883,7 +1053,11 @@ class Playlists:
             if hashlib.sha256(raw).hexdigest()!=params['revision']:raise ValueError('Playlist changed; reload its members before editing')
             header,records,pending=self._members(raw)
             if len(records)>=256:raise ValueError('Playlist is full')
-            entry='#EXTINF:-1,'+title[:160]+'\n'+path+'\n'
+            audio = '#ISOLDE-QUEUE:audio' in [line.strip() for line in header]
+            if audio and kind != 'song':
+                raise ValueError('Choose a song for this music playlist')
+            identity = f"#ISOLDE-ID:song:{params['mediaId']}\n" if audio else ''
+            entry='#EXTINF:-1,'+title[:160]+'\n'+identity+path+'\n'
             data=(''.join(header)+''.join(records)+entry+''.join(pending)).encode('utf-8')
             self._change(directory,{name:data})
         finally:os.close(directory)

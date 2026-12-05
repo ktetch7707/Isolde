@@ -30,6 +30,8 @@ class PageData final : public QObject
     client(const QString& key, const QVariantMap& source);
     Q_INVOKABLE QObject*
     playlistCatalog();
+    // Expose only the active profile's shared player to authored transport surfaces.
+    Q_INVOKABLE QObject* audioPlayer() const;
     // Returns a cached KodiArtwork loader for media item id of kind. Returns
     // nullptr for unknown kinds, non-positive ids, or when the artwork cache
     // bound would be exceeded.
@@ -79,6 +81,8 @@ class PageData final : public QObject
     historyNotice(const QVariantMap& source) const;
     void
     updateHistoryClients();
+    // Refresh queue clients after a track transition or a successful queue edit.
+    void refreshAudioQueues(const KodiMedia* except = nullptr);
     struct Entry
     {
         KodiMedia* client;

@@ -432,6 +432,12 @@ KodiMedia::browseTitle() const
         return m_showTitle;
     if (m_mediaKind == "playlists")
         return browseTitlePlaylists();
+    if (m_mediaKind == "musicplaylists")
+        return tr("Music playlists");
+    if (m_mediaKind == "listeningchart")
+        return tr("Top songs");
+    if (m_mediaKind == "audioqueue")
+        return tr("Audio queue");
     if (m_viewKind == "playlist")
         return browseTitlePlaylistView();
     if (m_mediaKind == "history")
@@ -826,7 +832,7 @@ bool
 KodiMedia::openViewValidKind(const QString& kind)
 {
     return QStringList{"movies", "shows", "episodes", "history", "albums", "channels", "musicvideos",
-                       "pictures", "sets", "artists", "musicgenres", "nodes"}.contains(kind);
+                       "pictures", "sets", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart", "audioqueue", "nodes"}.contains(kind);
 }
 
 /** Validates open view view type.
@@ -871,7 +877,12 @@ KodiMedia::openViewValidPlaylist(const QString& kind, const QString& view, const
 bool
 KodiMedia::openViewValidAlbumsChannels(const QString& kind, const QString& view, const QString& value)
 {
-    if (!QStringList{"albums", "channels", "artists", "musicgenres", "nodes"}.contains(kind))
+    if (kind == "listeningchart")
+    {
+        const int days = value.toInt();
+        return view == "all" && days >= 1 && days <= 90;
+    }
+    if (!QStringList{"albums", "channels", "artists", "musicgenres", "audioqueue", "nodes"}.contains(kind))
         return true;
     return view == "all" && value.isEmpty();
 }
@@ -1245,6 +1256,23 @@ KodiMedia::loadPage(int start)
         request("Isolde.GetPlaylists");
         return;
     }
+    if (m_mediaKind == "musicplaylists")
+    {
+        request("Isolde.GetMusicPlaylists", {{"start", start}, {"end", start + 50},
+                                             {"sort", m_viewKind == "recent" ? "recent" : "name"}});
+        return;
+    }
+    if (m_mediaKind == "listeningchart")
+    {
+        request("Isolde.GetListeningChart", {{"start", start}, {"end", start + 50},
+                                            {"days", m_viewValue.toInt()}});
+        return;
+    }
+    if (m_mediaKind == "audioqueue")
+    {
+        request("Isolde.GetAudioQueue", {{"start", start}, {"end", start + 50}});
+        return;
+    }
     if (m_mediaKind == "nodes")
     {
         request("Isolde.GetLibraryNodes", {{"start", start}, {"end", start + 50}});
@@ -1274,7 +1302,7 @@ KodiMedia::loadPage(int start)
         {"limits", QJsonObject{{"start", start}, {"end", start + loadPageLimit(m_mediaKind)}}}};
     if (m_viewKind == "set")
         params.insert("filter", QJsonObject{{"setid", m_viewValue.toInt()}});
-    else if (m_mediaKind != "songs")
+    else if (m_mediaKind != "songs" || m_viewKind == "watched")
         loadPageViewFilter(m_viewKind, m_viewValue, params);
     if (m_viewKind != "set" && options.value("watchedOnly", !m_watchFilter.isEmpty()).toBool() &&
         (method == "VideoLibrary.GetMovies" || method == "VideoLibrary.GetEpisodes"))
@@ -1958,7 +1986,8 @@ KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requir
     for (const auto& item : m_movies)
         listed |= item.toMap().value(kind + "id").toInt() == id;
     const bool savedQueue = orderedRequest.contains("name");
-    if ((requireListed && !listed) || (id < 1 && !savedQueue))
+    const bool audioQueue = orderedRequest.contains("revision");
+    if ((requireListed && !listed) || (id < 1 && !savedQueue && !audioQueue))
         return;
     ++m_generation;
     m_playingKind = kind;
@@ -1970,6 +1999,7 @@ KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requir
     m_playbackActive = true;
     m_orderedVideoPage = !orderedRequest.isEmpty();
     m_playbackVisible = false;
+    m_playbackInBackground = false;
     m_busy = true;
     m_stage = 5;
     m_presentationError.clear();
@@ -1977,7 +2007,8 @@ KodiMedia::playLibraryItem(const QString& kind, int id, bool resume, bool requir
     emit changed();
     if (m_orderedVideoPage)
     {
-        request(savedQueue ? "Isolde.RestoreVideoQueue" :
+        request(orderedRequest.contains("chartSongs") ? "Isolde.PlayListeningChart" :
+                audioQueue ? "Isolde.PlayAudioQueue" : savedQueue ? "Isolde.RestoreVideoQueue" :
                 orderedRequest.contains("query") ? "Isolde.PlayVideoQuery" : "Isolde.PlayVideoPage", orderedRequest);
         return;
     }
@@ -2430,6 +2461,17 @@ KodiMedia::presentationFailed()
  * @param action The playback control action.
  * @return none
  */
+bool
+KodiMedia::backgroundAudio()
+{
+    if (!m_playbackActive || !m_playbackVisible || m_playingKind != "song")
+        return false;
+    m_playbackInBackground = true;
+    emit changed();
+    emit playbackBackgroundRequested();
+    return true;
+}
+
 void
 KodiMedia::playbackControl(const QString& action)
 {

@@ -81,7 +81,8 @@ def key(window, name, env):
     try:
         code=x11.XKeysymToKeycode(display,x11.XStringToKeysym(name.encode()))
         for kind, mask in ((2,1),(3,2)):
-            event=Event(); event.key=KeyEvent(type=kind,send_event=1,display=display,window=int(window,16),keycode=code,same_screen=1)
+            event=Event(); event.key=KeyEvent(type=kind,send_event=1,display=display,window=int(window,16),
+                                             time=int(time.monotonic()*1000) & 0xffffffff,keycode=code,same_screen=1)
             x11.XSendEvent(display,int(window,16),1,mask,ctypes.byref(event))
         x11.XSync(display,0)
         if errors: raise RuntimeError("Kodi window changed during targeted input")

@@ -27,6 +27,17 @@ PageData::PageData(const QString& profile, KodiMedia* player, QObject* parent, c
                 }
                 wasConnected = connected;
             });
+    connect(player, &KodiMedia::changed, this, [this, previousSong = 0, previousSlot = -1]() mutable
+    {
+        const int song = m_player->playbackMediaType() == "song" ? m_player->playbackMediaId() : 0;
+        const int slot = song ? m_player->playbackTimeline().value("queuePosition", -1).toInt() : -1;
+        if (song != previousSong || slot != previousSlot)
+        {
+            previousSong = song;
+            previousSlot = slot;
+            refreshAudioQueues();
+        }
+    });
     connect(player,
             &KodiMedia::watchStateUpdated,
             this,
@@ -50,6 +61,22 @@ PageData::PageData(const QString& profile, KodiMedia* player, QObject* parent, c
                                                entry.client->refresh();
                                    });
             });
+}
+
+// Use the same player that owns transport and window presentation elsewhere in Isolde.
+QObject* PageData::audioPlayer() const
+{
+    return m_valid ? m_player : nullptr;
+}
+
+// Refresh other queue views, letting the editing client keep its own page and focus.
+void PageData::refreshAudioQueues(const KodiMedia* except)
+{
+    if (!m_valid)
+        return;
+    for (const auto& entry : m_clients)
+        if (entry.client != except && entry.source.value("libraryKind") == "audioqueue" && !entry.client->busy())
+            entry.client->refresh();
 }
 QObject*
 PageData::client(const QString& key, const QVariantMap& source)
@@ -76,10 +103,24 @@ PageData::client(const QString& key, const QVariantMap& source)
     }
     if (kind == "games")
         return nullptr; // Games never creates a Kodi client.
+    if (kind == "nowplaying" || (kind == "audioqueue" && (view != "all" || !value.isEmpty())))
+        return nullptr;
     if (kind == "history" && (view != "watched" || !value.isEmpty()))
         return nullptr;
-    if (kind == "albums" && (view != "all" || !value.isEmpty()))
+    if (QStringList{"albums", "artists", "musicgenres"}.contains(kind) &&
+        (view != "all" || !value.isEmpty()))
         return nullptr;
+    if (kind == "songs" && (!QStringList{"all", "recent", "watched"}.contains(view) || !value.isEmpty()))
+        return nullptr;
+    if (kind == "musicplaylists" && (!QStringList{"all", "recent"}.contains(view) || !value.isEmpty()))
+        return nullptr;
+    if (kind == "listeningchart")
+    {
+        if (view != "all" || !value.isEmpty())
+            return nullptr;
+        query["libraryValue"] = QString::number(source.value("musicChartDays", 30).toInt());
+        query["libraryLimit"] = source.value("libraryLimit", 50);
+    }
     if (kind == "channels" && (view != "all" || !value.isEmpty()))
         return nullptr;
     if ((view == "tag" || view == "genre") && (kind != "movies" || value.trimmed().isEmpty()))
@@ -92,7 +133,9 @@ PageData::client(const QString& key, const QVariantMap& source)
     {
         if (m_clients.size() >= ComponentSchema::MaxPageDataClients)
             return nullptr;
-        m_clients.insert(key, {new KodiMedia(m_profile, this, m_directory), {}});
+        auto* client = new KodiMedia(m_profile, this, m_directory);
+        m_clients.insert(key, {client, {}});
+        connect(client, &KodiMedia::audioQueueUpdated, this, [this, client] { refreshAudioQueues(client); });
     }
     auto& entry = m_clients[key];
     if (entry.source != query)
@@ -107,7 +150,7 @@ PageData::client(const QString& key, const QVariantMap& source)
         else if (view == "collection")
             entry.client->openCollection(value);
         else
-            entry.client->openView(kind, view, value);
+            entry.client->openView(kind, view, query["libraryValue"].toString());
     }
     return entry.client;
 }
@@ -160,20 +203,23 @@ PageData::backdrop(const QString& kind, int id)
     return art;
 }
 
+// Route page selections through the shared player, preserving the order of the visible chart.
 void
 PageData::activate(QObject* object, int index, bool resume, const QString& originId)
 {
     if (!m_valid)
         return;
     auto* client = qobject_cast<KodiMedia*>(object);
-    bool owned = false;
+    const Entry* owned = nullptr;
     for (const auto& entry : m_clients)
         if (entry.client == client)
-            owned = true;
+            owned = &entry;
     if (!owned || !client || client->busy() || index < 0 || index >= client->movies().size() ||
         m_player->playbackActive())
         return;
     const auto item = client->movies()[index].toMap();
+    if (item["unavailable"].toBool())
+        return;
     if (item["providerId"] == "isolde-app-openings")
     {
         const auto id = item["appId"].toString();
@@ -183,7 +229,24 @@ PageData::activate(QObject* object, int index, bool resume, const QString& origi
             client->refresh();
         return;
     }
-    if (item["mediaType"] == "tvshow" || item["mediaType"] == "season" || item["mediaType"] == "album")
+    if (client->mediaKind() == "audioqueue")
+        m_player->playAudioQueue(item["queueIndex"].toInt(), client->audioQueueRevision());
+    else if (client->mediaKind() == "listeningchart")
+    {
+        const auto visible = client->movies().mid(0, owned->source.value("libraryLimit", 50).toInt());
+        QJsonArray songs;
+        for (const auto& entry : visible)
+        {
+            const auto song = entry.toMap();
+            if (!song["unavailable"].toBool())
+                songs.append(song["mediaId"].toInt());
+        }
+        m_player->playListeningChart(songs, item["mediaId"].toInt());
+    }
+    else if (client->mediaKind() == "musicplaylists")
+        m_player->restoreQueue(item["playlistName"].toString(), true);
+    else if (item["mediaType"] == "tvshow" || item["mediaType"] == "season" || item["mediaType"] == "album" ||
+             item["mediaType"] == "artist" || item["mediaType"] == "genre")
         client->activate(index);
     else
         m_player->playMedia(item["mediaType"].toString(), item["mediaId"].toInt(), resume);

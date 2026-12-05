@@ -688,95 +688,241 @@
             "kind": "widget",
             "placement": {
               "x": 0,
-              "height": 3,
-              "width": 4,
-              "y": 0
+              "y": 0,
+              "width": 7,
+              "height": 6
             },
             "id": "browse-music",
-            "name": "Music library",
+            "name": "Albums",
             "presentation": {
               "libraryKind": "albums",
-              "libraryColumns": 4,
+              "libraryColumns": 3,
               "libraryLayout": "grid",
               "libraryView": "all",
               "libraryLimit": 50,
-              "libraryChrome": true
+              "libraryChrome": false,
+              "libraryShowLabel": true,
+              "panelColor": "#FBF0F7",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryPosterHeight": 184,
+              "artFit": "cover",
+              "labelSize": 16,
+              "libraryMenuActions": true,
+              "librarySquareArt": true
             },
             "categoryId": "library",
             "family": "music-library"
           },
           {
-            "componentType": "button",
-            "placement": {
-              "x": 0,
-              "height": 1,
-              "width": 1,
-              "y": 3
-            },
-            "presentation": {
-              "labelSize": 17,
-              "radius": 16,
-              "variant": "source",
-              "icon": "music"
-            },
-            "actions": [ {
-              "appId": "kodi",
-              "type": "launch-app"
-            } ],
-            "schemaVersion": 1,
-            "categoryId": "library",
-            "widgetType": "button",
-            "kind": "widget",
-            "id": "manage-music",
-            "name": "Manage music in Kodi",
+            "componentType": "library",
             "source": {
-              "kind": "button",
-              "provider": "shell",
-              "schemaVersion": 1
-            }
+              "kind": "music",
+              "libraryKind": "listeningchart",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 0,
+              "width": 5,
+              "height": 6
+            },
+            "id": "top-songs",
+            "name": "Top songs",
+            "presentation": {
+              "libraryKind": "listeningchart",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "musicChartDays": 30,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
           },
           {
-            "componentType": "container",
-            "placement": {
-              "x": 1,
-              "height": 1,
-              "width": 3,
-              "y": 3
-            },
-            "presentation": {
-              "layout": {
-                "rows": 1,
-                "mode": "row",
-                "columns": 16,
-                "wrap": false,
-                "gap": 16,
-                "visibleColumns": 4,
-                "padding": 8,
-                "schemaVersion": 1
-              },
-              "variant": "orb",
-              "labelSize": 15,
-              "diameter": 70,
-              "subtitle": "Installed music apps appear here.",
-              "artFit": "contain"
-            },
-            "schemaVersion": 1,
-            "categoryId": "library",
-            "family": "app-bar",
-            "appCollection": {
-              "ids": [],
-              "section": "Music",
-              "mode": "all"
-            },
-            "widgetType": "container",
-            "kind": "widget",
-            "id": "music-apps",
-            "name": "Music apps",
+            "componentType": "library",
             "source": {
-              "kind": "container",
-              "provider": "shell",
-              "schemaVersion": 1
-            }
+              "kind": "music",
+              "libraryKind": "nowplaying",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 1
+            },
+            "id": "music-player",
+            "name": "Now playing",
+            "presentation": {
+              "libraryKind": "nowplaying",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#F8E9F3",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "surfaceColor": "#F6E6F1",
+              "labelColor": "#463B59",
+              "labelSize": 23
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "songs",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 7,
+              "width": 7,
+              "height": 8
+            },
+            "id": "browse-songs",
+            "name": "Songs",
+            "presentation": {
+              "libraryKind": "songs",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#FBF0F7",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "audioqueue",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 7,
+              "width": 5,
+              "height": 4
+            },
+            "id": "audio-queue",
+            "name": "Up next",
+            "presentation": {
+              "libraryKind": "audioqueue",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "musicplaylists",
+              "provider": "kodi",
+              "libraryView": "recent",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 11,
+              "width": 5,
+              "height": 4
+            },
+            "id": "music-playlists",
+            "name": "Playlists",
+            "presentation": {
+              "libraryKind": "musicplaylists",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "recent",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
           }
         ],
         "theme": {},
@@ -787,22 +933,23 @@
           }
         ],
         "composition": {
-          "pageNavigation": "left",
+          "pageNavigation": "none",
           "headerMode": "identity",
           "grid": {
-            "columns": 4,
+            "columns": 12,
             "mode": "screen",
-            "rows": 4,
+            "rows": 7,
             "overlap": false,
             "gap": 8,
             "snap": true,
-            "margin": 16
+            "margin": 10
           },
           "headerControls": [
             "search",
             "settings",
             "edit"
           ],
+          "verticalScrolling": true,
           "fit": false,
           "enabled": true,
           "identity": "Music",
@@ -817,12 +964,50 @@
         "schemaVersion": 2,
         "components": [
           {
+            "id": "game-catalog",
+            "name": "Game library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "categoryId": "library",
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 2
+            },
+            "source": {
+              "schemaVersion": 1,
+              "kind": "library",
+              "provider": "games",
+              "libraryKind": "games",
+              "libraryView": "all",
+              "libraryValue": ""
+            },
+            "presentation": {
+              "libraryKind": "games",
+              "libraryView": "all",
+              "libraryLayout": "grid",
+              "libraryColumns": 5,
+              "libraryLimit": 50,
+              "libraryMenuActions": true,
+              "libraryPosterHeight": 240,
+              "panelColor": "#F8ECF1",
+              "panelOpacity": 0.84,
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 12,
+              "artFit": "cover"
+            }
+          },
+          {
             "componentType": "container",
             "placement": {
               "x": 0,
-              "height": 2,
-              "width": 4,
-              "y": 0
+              "y": 2,
+              "width": 3,
+              "height": 1
             },
             "presentation": {
               "layout": {
@@ -838,7 +1023,7 @@
               "variant": "orb",
               "labelSize": 18,
               "diameter": 96,
-              "subtitle": "No game apps installed. Add an existing game launcher from App Store.",
+              "subtitle": "Installed launchers appear here",
               "artFit": "contain"
             },
             "schemaVersion": 1,
@@ -862,10 +1047,10 @@
           {
             "componentType": "button",
             "placement": {
-              "x": 0,
-              "height": 1,
-              "width": 4,
-              "y": 2
+              "x": 3,
+              "y": 2,
+              "width": 1,
+              "height": 1
             },
             "presentation": {
               "labelSize": 20,
@@ -873,16 +1058,18 @@
               "variant": "source",
               "icon": "gamepad"
             },
-            "actions": [ {
-              "appId": "app-store",
-              "type": "launch-app"
-            } ],
+            "actions": [
+              {
+                "appId": "app-store",
+                "type": "launch-app"
+              }
+            ],
             "schemaVersion": 1,
             "categoryId": "library",
             "widgetType": "button",
             "kind": "widget",
             "id": "game-store",
-            "name": "Add a game app",
+            "name": "Game apps",
             "source": {
               "kind": "button",
               "provider": "shell",
@@ -898,7 +1085,7 @@
           }
         ],
         "composition": {
-          "pageNavigation": "left",
+          "pageNavigation": "none",
           "headerMode": "identity",
           "grid": {
             "columns": 4,
@@ -907,9 +1094,10 @@
             "overlap": false,
             "gap": 8,
             "snap": true,
-            "margin": 16
+            "margin": 10
           },
           "headerControls": [
+            "game-options",
             "search",
             "settings",
             "edit"

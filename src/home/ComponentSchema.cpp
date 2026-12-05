@@ -458,6 +458,15 @@ ComponentSchema::validChildLayoutModeConsistency(const QVariantMap& value)
            !(value["mode"] == "column" && value["columns"].toInt() != 1);
 }
 
+// Ambient timing and movement size are bounded authored values, never strings or fractional values.
+static bool validAmbientInteger(const QVariant& value, int minimum, int maximum)
+{
+    bool ok = false;
+    const auto number = value.toDouble(&ok);
+    return ok && value.metaType().id() != QMetaType::QString && value.metaType().id() != QMetaType::Bool &&
+           number >= minimum && number <= maximum && number == std::floor(number);
+}
+
 bool
 ComponentSchema::validPresentation(const QVariantMap& value, bool section, bool container)
 {
@@ -486,13 +495,32 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
     if (key == "historySourceBadges")
         return validPresentationHistorySourceBadges(value, section);
     if (key == "responsive")
-        return validPresentationResponsive(value, section);
+        return validPresentationResponsive(value, section || container);
     if (key == "libraryChrome")
         return validPresentationLibraryChrome(value, section);
     if (key == "showHeading" || key == "labelPill" || key == "headingBold")
         return validPresentationHeadingFlags({{key, v}}, section, container);
     if (key == "trailingAction")
         return validPresentationTrailingAction(value, section);
+    if (key == "pageMenuPages")
+    {
+        // Keep links bounded and declarative. The empty ID denotes the root page.
+        if (!container || v.metaType().id() != QMetaType::QVariantList || v.toList().size() > 65)
+            return false;
+        QSet<QString> visited;
+        for (const auto& entry : v.toList())
+        {
+            const auto id = entry.toString();
+            if (entry.metaType().id() != QMetaType::QString || (!id.isEmpty() && !safeId(id)) ||
+                visited.contains(id))
+                return false;
+            visited.insert(id);
+        }
+        return true;
+    }
+    if (key == "pageMenuEntryStyle")
+        return container && v.metaType().id() == QMetaType::QString &&
+               QStringList{"text", "summary", "orb", "tabs"}.contains(v.toString());
     const QVariantMap presentationMap = (key == "states" || key == "layout" || key == "grid")
                                             ? v.toMap()
                                             : QVariantMap{{key, v}};
@@ -541,6 +569,30 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"bodyWrap", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
         {"focusEnabled", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
         {"animateArtwork", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
+        {"ambientPhotoSource", [](const QVariantMap& m, bool, bool) {
+            return QStringList{"artwork", "photos"}.contains(m.value("ambientPhotoSource").toString());
+        }},
+        {"ambientAlbum", [](const QVariantMap& m, bool, bool) {
+            const auto album = m.value("ambientAlbum");
+            return album.metaType().id() == QMetaType::QString &&
+                   (album.toString().isEmpty() || ComponentSchema::safeId(album.toString()));
+        }},
+        {"ambientVideo", [](const QVariantMap& m, bool, bool) {
+            const auto video = m.value("ambientVideo");
+            static const QRegularExpression file("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\\.(mp4|webm|ogv)$");
+            return video.metaType().id() == QMetaType::QString &&
+                   (video.toString().isEmpty() || file.match(video.toString()).hasMatch());
+        }},
+        {"ambientInterval", [](const QVariantMap& m, bool, bool) {
+            return validAmbientInteger(m.value("ambientInterval"), 2, 300);
+        }},
+        {"ambientShuffle", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
+        {"ambientMotion", [](const QVariantMap& m, bool, bool) {
+            return QStringList{"still", "bounce"}.contains(m.value("ambientMotion").toString());
+        }},
+        {"ambientFootprint", [](const QVariantMap& m, bool, bool) {
+            return validAmbientInteger(m.value("ambientFootprint"), 10, 100);
+        }},
         {"artFocalX", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"artFocalY", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"artZoom", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
@@ -548,6 +600,18 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"borderWidth", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"labelLines", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"libraryLimit", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
+        {"libraryTrackRows", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("libraryTrackRows").metaType().id() == QMetaType::Bool;
+        }},
+        {"libraryMenuActions", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("libraryMenuActions").metaType().id() == QMetaType::Bool;
+        }},
+        {"librarySquareArt", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("librarySquareArt").metaType().id() == QMetaType::Bool;
+        }},
+        {"musicChartDays", [](const QVariantMap& m, bool library, bool) {
+            return library && validAmbientInteger(m.value("musicChartDays"), 1, 90);
+        }},
         {"borderColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
         {"focusColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
         {"labelSurfaceColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
@@ -650,13 +714,22 @@ ComponentSchema::validPresentationHistorySourceBadges(const QVariantMap& value, 
 bool
 ComponentSchema::validPresentationStates(const QVariantMap& states)
 {
-    static const QSet<QString> stateKeys{"normal", "focused", "selected", "pressed", "disabled", "unavailable"};
+    static const QSet<QString> stateKeys{
+        "normal", "focused", "selected", "pressed", "disabled", "unavailable",
+        "active", "loading", "empty", "error", "open", "pending", "succeeded",
+        "playing", "paused", "buffering", "ended", "in-progress", "completed",
+        "checked", "indeterminate", "offline", "stale", "hovered"};
     static const QSet<QString> fieldKeys{"surfaceColor", "surfaceOpacity", "labelColor", "iconColor",
                                          "focusColor", "borderColor", "borderWidth", "focusWidth", "radius",
                                          "labelSize", "labelBold", "labelSurfaceColor"};
     for (auto state = states.cbegin(); state != states.cend(); ++state)
     {
-        if (!stateKeys.contains(state.key()) || state.value().metaType().id() != QMetaType::QVariantMap)
+        const auto parts = state.key().split('+', Qt::SkipEmptyParts);
+        const bool validState = stateKeys.contains(state.key()) ||
+            (parts.size() >= 2 && parts.size() <= 3 &&
+             std::all_of(parts.cbegin(), parts.cend(),
+                         [&](const QString& part) { return stateKeys.contains(part); }));
+        if (!validState || state.value().metaType().id() != QMetaType::QVariantMap)
             return false;
         const auto fields = state.value().toMap();
         for (auto f = fields.cbegin(); f != fields.cend(); ++f)
@@ -683,7 +756,7 @@ ComponentSchema::validPresentationGrid(const QVariantMap& grid, bool section)
 bool
 ComponentSchema::validPresentationVariant(const QVariantMap& v)
 {
-    return QStringList{"banner", "media", "source", "summary", "launcher", "orb", "recent", "library", "text",
+    return QStringList{"banner", "media", "source", "summary", "launcher", "orb", "tabs", "recent", "library", "text",
                        "image"}.contains(v.value("variant").toString());
 }
 
@@ -974,7 +1047,9 @@ bool
 ComponentSchema::validPresentationLibraryKind(const QVariant& val)
 {
     return val.metaType().id() == QMetaType::QString &&
-           QStringList{"movies", "shows", "history", "albums", "channels", "games"}.contains(val.toString());
+           QStringList{"movies", "shows", "history", "albums", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart",
+                       "audioqueue", "nowplaying",
+                       "channels", "games"}.contains(val.toString());
 }
 
 bool
@@ -2085,7 +2160,10 @@ ComponentSchema::validCompositionHeaderControls(const QVariantMap& value)
     for (const auto& control : controls)
     {
         const auto id = control.toString();
-        if (!QStringList{"sources", "search", "settings", "edit", "manage-tv"}.contains(id) || unique.contains(id))
+        // References reuse a validated page button instead of carrying executable header data.
+        const bool pageButton = id.startsWith("button:") && safeId(id.mid(7));
+        if ((!pageButton && !QStringList{"sources", "search", "settings", "edit", "manage-tv", "game-options"}.contains(id)) ||
+            unique.contains(id))
             return false;
         unique.insert(id);
     }
@@ -2639,7 +2717,7 @@ ComponentSchema::validateInspectorField(const QVariantMap& field, QString* error
                                           "repair", "section", "visibility", "lock", "order",
                                           "typography", "historyApps", "editorColorsReset",
                                           "responsive", "sourcePolicy", "grid", "editableMenu",
-                                          "header", "headerEditor", "buttonList"};
+                                          "header", "headerEditor", "buttonList", "ambientVideo"};
     if (!field.contains("schemaVersion") || !versionOne(field))
     {
         reject(error, "Inspector field requires schemaVersion 1.");
@@ -3303,7 +3381,7 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
                                                   "categoryId", "parentId", "children",
                                                   "animateArtwork", "hidden", "locked",
                                                   "showTitle", "showType", "showLogo", "logoFill", "contentSlot",
-                                                  "permitted"};
+                                                  "permitted", "focusTargets", "bindings"};
     for (auto it = input.constBegin(); it != input.constEnd(); ++it)
         if (!validComponentKeys.contains(it.key()))
             return reject(error, "Component contains unknown fields.");
@@ -3329,6 +3407,47 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
             }
         }
         result["contentSlot"] = slot;
+    }
+    if (input.contains("focusTargets"))
+    {
+        const auto targets = input.value("focusTargets").toMap();
+        if (input.value("focusTargets").metaType().id() != QMetaType::QVariantMap || targets.size() > 4)
+            return reject(error, "Focus overrides must use up, down, left and right component identities.");
+        static const QSet<QString> directions{"up", "down", "left", "right"};
+        for (auto it = targets.cbegin(); it != targets.cend(); ++it)
+        {
+            const auto target = it.value().toString();
+            if (!directions.contains(it.key()) || !safeId(target) || target == input.value("id").toString())
+                return reject(error, "Invalid directional focus override.");
+        }
+        result["focusTargets"] = targets;
+    }
+    if (input.contains("bindings"))
+    {
+        const auto bindings = input.value("bindings").toMap();
+        static const QSet<QString> bindingKeys{"focusedItem", "selectedItem", "activeDestination",
+                                                "appliedFilters"};
+        if (input.value("bindings").metaType().id() != QMetaType::QVariantMap ||
+            bindings.size() > bindingKeys.size())
+            return reject(error, "Invalid component binding set.");
+        for (auto it = bindings.cbegin(); it != bindings.cend(); ++it)
+        {
+            if (it.key() == "appliedFilters" && it.value().metaType().id() == QMetaType::QVariantList)
+            {
+                const auto sources = it.value().toList();
+                if (sources.size() > 8 || sources.isEmpty())
+                    return reject(error, "Shared filters must reference between one and eight stable component identities.");
+                for (const auto& filterSource : sources)
+                    if (!safeId(filterSource.toString()) ||
+                        filterSource.toString() == input.value("id").toString())
+                        return reject(error, "Invalid shared-filter component identity.");
+                continue;
+            }
+            const auto sourceId = it.value().toString();
+            if (!bindingKeys.contains(it.key()) || !safeId(sourceId) || sourceId == input.value("id").toString())
+                return reject(error, "Component bindings must reference a valid stable component identity.");
+        }
+        result["bindings"] = bindings;
     }
     result["source"] = source;
     return result;
@@ -3427,10 +3546,17 @@ ComponentSchema::componentValidateFamily(const QVariantMap& input, const QString
 {
     if (input.contains("family") &&
         !((type == "container" &&
-           QStringList{"carousel", "app-bar", "page-menu", "page-panel", "detected-sources", "source-notice"}.contains(
-               input["family"].toString())) ||
+           QStringList{"carousel", "app-bar", "page-menu", "page-panel", "detected-sources", "source-notice",
+                      "action-bar", "filter-bar", "featured-panel", "details-panel", "dialog", "drawer",
+                      "search-results", "quick-settings", "device-controls", "adaptive-container",
+                      "status-indicator"}
+              .contains(input["family"].toString())) ||
           (type == "library" &&
-           QStringList{"recently-viewed", "music-library", "tv-guide"}.contains(input["family"].toString()))))
+           QStringList{"recently-viewed", "music-library", "tv-guide", "featured-panel", "details-panel",
+                       "search-results", "media-shelf", "playback-bar"}
+               .contains(input["family"].toString())) ||
+          (type == "image" &&
+           QStringList{"slideshow", "looping-video"}.contains(input["family"].toString()))))
     {
         reject(error, "Unsupported component family.");
         return false;
@@ -3779,13 +3905,19 @@ ComponentSchema::componentValidateLibraryGuide(bool guide, const QVariantMap& st
 bool
 ComponentSchema::componentValidateLibraryMusic(bool music, const QVariantMap& style, QString* error)
 {
-    if (music && (style.value("libraryKind") != "albums" || style.value("libraryView") != "all" ||
+    const auto kind = style.value("libraryKind").toString();
+    const auto view = style.value("libraryView").toString();
+    const bool musicKind = QStringList{"albums", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart",
+                                       "audioqueue", "nowplaying"}.contains(kind);
+    const bool songView = kind == "songs" && (view == "recent" || view == "watched");
+    const bool playlistView = kind == "musicplaylists" && view == "recent";
+    if (music && (!musicKind || (view != "all" && !songView && !playlistView) ||
                   !style.value("libraryValue").toString().isEmpty()))
     {
         reject(error, "Music uses this profile's Kodi albums and tracks.");
         return false;
     }
-    if (!music && style.value("libraryKind") == "albums")
+    if (!music && musicKind)
     {
         reject(error, "Choose a Music library component for albums and tracks.");
         return false;
@@ -3864,7 +3996,7 @@ ComponentSchema::componentBuildLibrarySourceLibrary(const QVariantMap& input, co
         return {};
     }
     const bool history = input.value("family") == "recently-viewed";
-    const bool music = input.value("family") == "music-library";
+    const bool music = input.value("family") == "music-library" || input.value("family") == "playback-bar";
     const bool guide = input.value("family") == "tv-guide";
     if (!componentValidateLibraryGuide(guide, style, error))
         return {};

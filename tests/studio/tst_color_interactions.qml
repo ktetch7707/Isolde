@@ -17,10 +17,10 @@ Item {
             compare(inspector.view, "simple")
             command(inputManager.confirm)
             compare(inspector.view, "theme")
-            compare(inspector.themeGroups.map(g => g.label).join("|"), "Background|Cards|Text|Highlight|Accent")
+            compare(inspector.themeGroups.map(g => g.label).join("|"), "Background|Cards|Text|Accent")
             if (studioFixture.artifacts)
                 grabImage(editor).save(studioFixture.artifacts + "/studio-test-five-color-theme.png")
-            inspector.selected = 5
+            inspector.selected = 4
             command(inputManager.confirm)
             compare(inspector.view, "schemes")
             inspector.selected = 2 // Ocean differs from the fresh default.
@@ -105,7 +105,7 @@ Item {
             verify(editor.session.undo())
             settle()
             const swatch = findChild(inspector, "studioThemeSwatch-0")
-            verify(swatch !== null)
+            verify(swatch !== null, "view="+inspector.view+" error="+(inspector.colorPicker?inspector.colorPicker.error:"none"))
             tryVerify(() => swatch.visible && swatch.width > 0 && swatch.height > 0)
             mouseClick(swatch, swatch.width / 2, swatch.height / 2)
             compare(inspector.view, "colorWheel")

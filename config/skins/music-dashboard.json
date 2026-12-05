@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "name": "Music dashboard",
+  "assets": {},
+  "layout": {
+    "schemaVersion": 2,
+    "categories": [
+      {"id": "albums", "name": "Albums", "presentation": {"height": 330}},
+      {"id": "chart", "name": "Top songs", "presentation": {"height": 360}},
+      {"id": "queue", "name": "Up next", "presentation": {"height": 320}}
+    ],
+    "components": [
+      {
+        "schemaVersion": 1, "id": "albums", "name": "Albums", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "music-library",
+        "categoryId": "albums", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "music", "libraryKind": "albums", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 0, "y": 0, "width": 6, "height": 4},
+        "presentation": {"libraryKind": "albums", "libraryView": "all", "libraryLayout": "grid", "libraryColumns": 5, "librarySquareArt": true, "libraryChrome": true}
+      },
+      {
+        "schemaVersion": 1, "id": "chart", "name": "Top songs", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "music-library",
+        "categoryId": "chart", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "music", "libraryKind": "listeningchart", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 6, "y": 0, "width": 4, "height": 5},
+        "presentation": {"libraryKind": "listeningchart", "libraryView": "all", "libraryLayout": "list", "libraryTrackRows": true, "libraryChrome": true, "musicChartDays": 30}
+      },
+      {
+        "schemaVersion": 1, "id": "queue", "name": "Up next", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "playback-bar",
+        "categoryId": "queue", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "music", "libraryKind": "audioqueue", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 0, "y": 4, "width": 6, "height": 3},
+        "presentation": {"libraryKind": "audioqueue", "libraryView": "all", "libraryLayout": "list", "libraryTrackRows": true, "libraryChrome": false}
+      }
+    ],
+    "theme": {"backgroundStart": "#1b1025", "backgroundEnd": "#302044", "surfaceColor": "#39294d", "selectedColor": "#8b5aa0", "textColor": "#fff4fb", "focusColor": "#e8b6df", "mutedColor": "#cbb8d4"},
+    "composition": {"schemaVersion": 1, "enabled": true, "headerMode": "identity", "identity": "Music", "headerControls": ["search", "settings", "edit"], "pageNavigation": "left", "columns": 1, "margin": 20, "gap": 18, "verticalScrolling": true, "fit": false,     "grid": {"mode": "screen", "columns": 10, "rows": 7, "gap": 14, "margin": 20, "overlap": false}}
+  }
+}

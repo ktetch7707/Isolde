@@ -733,10 +733,25 @@ StudioSession::collectPlacementChanges(const QJsonArray& entries, const QJsonArr
 }
 
 // Scrolling and page-menu conversion belong to the same draft transaction as the addition.
+// Apply explicitly chosen placement options to the proposal so cancellation leaves the page untouched.
 bool
 StudioSession::applyAdditionProposalOptions(QJsonObject& document, const QString& type, const QString& pageId,
-                                             bool enableScrolling, const QString& parentId, const QString& categoryId)
+                                             bool enableScrolling, const QString& parentId, const QString& categoryId,
+                                             bool enableOverlap)
 {
+    if (enableOverlap)
+    {
+        auto composition = document["composition"].toObject();
+        auto grid = composition["grid"].toObject();
+        if (!parentId.isEmpty() || !categoryId.isEmpty() || grid["mode"] == "sections")
+        {
+            setError(tr("Choose a page grid to allow overlapping components."));
+            return false;
+        }
+        grid["overlap"] = true;
+        composition["grid"] = grid;
+        document["composition"] = composition;
+    }
     if (enableScrolling)
     {
         if (!parentId.isEmpty() || !categoryId.isEmpty())
@@ -821,6 +836,7 @@ StudioSession::placementProposal(const QString& id,
     return {{"valid", true}, {"placements", changes}, {"reason", QString()}};
 }
 
+// Use the same validated addition transaction for preview and placement.
 QVariantMap
 StudioSession::additionProposal(const QString& type,
                                 const QVariantMap& placement,
@@ -829,7 +845,8 @@ StudioSession::additionProposal(const QString& type,
                                 const QString& categoryId,
                                 const QString& parentId,
                                 const QVariantMap& configuration,
-                                bool enableScrolling)
+                                bool enableScrolling,
+                                bool enableOverlap)
 {
     if (!currentProfile())
         return {{"valid", false}, {"reason", QStringLiteral("The edit session has closed.")}};
@@ -857,7 +874,7 @@ StudioSession::additionProposal(const QString& type,
             return {{"valid", false}, {"reason", QStringLiteral("The page no longer exists.")}};
         document = pages[pageIndex].toObject()["layout"].toObject();
     }
-    if (!applyAdditionProposalOptions(document, type, pageId, enableScrolling, parentId, categoryId))
+    if (!applyAdditionProposalOptions(document, type, pageId, enableScrolling, parentId, categoryId, enableOverlap))
         return {{"valid", false}, {"reason", errorString()}};
     auto entries = document["components"].toArray();
     for (const auto& value : prototype.value("components").toList())
@@ -910,7 +927,8 @@ StudioSession::additionProposal(const QString& type,
                                                                  {"categoryId", categoryId},
                                                                  {"parentId", parentId},
                                                                  {"configuration", configuration},
-                                                                 {"enableScrolling", enableScrolling}}},
+                                                                 {"enableScrolling", enableScrolling},
+                                                                 {"enableOverlap", enableOverlap}}},
                                                     {"pageId", pageId}}};
     return proposal;
 }

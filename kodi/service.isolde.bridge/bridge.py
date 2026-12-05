@@ -78,7 +78,9 @@ def read_playlist(method, params, execute, library_node=None, playlists=None):
 MAX_REQUEST = 1500000
 MAX_RESPONSE = 4 * 1024 * 1024
 LIBRARY_NODE_METHODS = {"Isolde.GetLibraryNodes", "Isolde.GetLibraryNodeItems", "Isolde.CreateLibraryNode"}
-READ_METHODS = LIBRARY_NODE_METHODS | {"VideoLibrary.GetMovieSets",
+LISTENING_METHODS = {"Isolde.GetListeningChart", "Isolde.ConfigureListeningHistory"}
+AUDIO_QUEUE_METHODS = {"Isolde.GetAudioQueue", "Isolde.MoveAudioQueue", "Isolde.PlayAudioQueue", "Isolde.PlayListeningChart"}
+READ_METHODS = LIBRARY_NODE_METHODS | LISTENING_METHODS | AUDIO_QUEUE_METHODS | {"VideoLibrary.GetMovieSets", "Isolde.GetMusicPlaylists",
     "JSONRPC.Ping", "JSONRPC.Version", "Application.GetProperties",
     "VideoLibrary.GetMovies", "VideoLibrary.GetTVShows", "VideoLibrary.GetSeasons", "VideoLibrary.GetEpisodes",
     "VideoLibrary.GetMovieDetails", "VideoLibrary.GetTVShowDetails", "VideoLibrary.GetEpisodeDetails",
@@ -294,14 +296,43 @@ def dispatch(raw, execute, playback=None, artwork=None, playlists=None, sources=
             return error(-32000,"Guide media preview unavailable. Check local Kodi metadata, duration and library size; no channel was saved.")
     if request["method"] == "Isolde.AppendVideoQueue":
         try:
-            if (playback is None or set(params) not in ({"items"}, {"items", "queue"})
-                    or params.get("queue", "video") not in ("video", "audio")):
+            audio = params.get("queue") == "audio"
+            next_track = params.get("next", False)
+            if (playback is None or set(params) - {"items", "queue", "next"}
+                    or params.get("queue", "video") not in ("video", "audio")
+                    or type(next_track) is not bool or ("next" in params and not audio)):
                 raise ValueError("Managed Kodi queue required")
-            result = (playback.append_video_queue(params["items"], audio=True) if params.get("queue") == "audio"
-                      else playback.append_video_queue(params["items"]))
+            result = (playback.append_video_queue(params["items"], audio=True, play_next=True)
+                      if next_track else playback.append_video_queue(params["items"], audio=True)
+                      if audio else playback.append_video_queue(params["items"]))
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
         except Exception:
             return error(-32000, "Kodi could not confirm the queue change. Review the current queue before retrying.")
+    if request["method"] == "Isolde.GetMusicPlaylists":
+        try:
+            return {"jsonrpc": "2.0", "id": request_id, "result": playlists.audio_catalog(params)}
+        except Exception:
+            return error(-32000, "Music playlists are unavailable. Refresh and retry.")
+    if request["method"] in LISTENING_METHODS:
+        try:
+            if request["method"] == "Isolde.GetListeningChart":
+                result = playlists.listening_chart(params, execute)
+            else:
+                result = playlists.configure_listening_history(params)
+                if playback is not None:
+                    playback.listening_sample = None
+            return {"jsonrpc": "2.0", "id": request_id, "result": result}
+        except Exception:
+            return error(-32000, "Listening history is unavailable. Refresh and retry.")
+    if request["method"] in AUDIO_QUEUE_METHODS:
+        try:
+            handler = {"Isolde.GetAudioQueue": playback.audio_queue_page,
+                       "Isolde.MoveAudioQueue": playback.move_audio_queue,
+                       "Isolde.PlayAudioQueue": playback.play_audio_queue,
+                       "Isolde.PlayListeningChart": playback.play_listening_chart}[request["method"]]
+            return {"jsonrpc": "2.0", "id": request_id, "result": handler(params)}
+        except Exception:
+            return error(-32000, "Could not confirm the audio queue operation. Refresh the queue and retry.")
     if request["method"] in ("Isolde.SaveVideoQueue", "Isolde.RestoreVideoQueue"):
         try:
             saving = request["method"] == "Isolde.SaveVideoQueue"
@@ -322,6 +353,8 @@ def dispatch(raw, execute, playback=None, artwork=None, playlists=None, sources=
                 result = playback.restore_library_queue(rows, audio, play=params.get("play", False))
                 if audio:
                     result["queue"] = "audio"
+                    if params.get("play", False):
+                        playback.watch_audio_playlist_start(playlists, params["name"], result["state"])
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
         except Exception:
             return error(-32000, "Kodi could not confirm the queue operation. Review the current queue before retrying.")

@@ -492,10 +492,15 @@ def visual_result_passed(case, result):
             and isinstance(result.get('managedGifSha256'),str) and re.fullmatch(r'[a-f0-9]{64}',result['managedGifSha256']) is not None
             and result.get('captures')==['catalogentry','imagestyles','imagebrowser','imageinvalid','imagepreview','imageplaced','imageinspector','imagemotiondraft','imageframing','imageframingdraft','imageapplied','catalogshape','catalogtext','textkeyboard','textindependent','catalogbutton','catalogcontainer','cataloglayers','imagelink','catalogapplied','imageruntimeone','imageruntimetwo','imagereopened'])
     if case=="history":
+        phases=["historylibrary","historyplaying","episodelibraryreturn","firstunwatchedseason","firstunwatchedepisode","historyrecentlyadded","historyinprogress","historyresumed","historyupdated","historyfocused","historyreplaying"]
+        captures=result.get("captures")
+        returned=["historyreturned","historyrepeatreturn"]
+        valid_captures=captures==phases+returned or (captures==phases+["historycontrols"]+returned
+            and all(result.get(key) is True for key in ("historyControlsPauseResume","historyOkOpensControls","unassistedHistoryReturn")))
         return (all(result.get(key) is True for key in ("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","firstUnwatchedSeasonAndEpisode","kodiInProgressFixture","layoutUnchanged","mediaUnchanged"))
             and result.get("normalProfileUsed") is False
             and result.get("independentInstances")==[dict(count=5,capacity=3),dict(count=1,capacity=1)]
-            and result.get("captures")==["historylibrary","historyplaying","episodelibraryreturn","firstunwatchedseason","firstunwatchedepisode","historyrecentlyadded","historyinprogress","historyresumed","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
+            and valid_captures)
     if case=="episode-return":
         return (result.get("normalProfileUsed") is False and all(result.get(key) is True for key in
                 ("passed","freshProfile","realKodiPlayback","exactEpisodeReturn","mediaUnchanged"))
@@ -2183,7 +2188,7 @@ class Oracle:
             raise RuntimeError('Guest keyring prompts remain; refuse obscured visual evidence')
         atomic_json(self.run/'guest-visual-desktop.json',{'guest':'isolde-test','dismissedPromptPaths':paths,'keyringServiceRestarted':restart,'accessibilityServiceRestarted':restarted_accessibility,'diskBanner':disk_banner,'desktopBannersBefore':before,'desktopBannersAfter':False,'credentialsRead':False,'credentialsUnlocked':False})
 
-    def configure_native(self, target="native", maintenance_tests_digest=None, demo_art_helper_digest=None, store_helper_digest=None, apply_storage_retention=False):
+    def configure_native(self, target="native", maintenance_tests_digest=None, demo_art_helper_digest=None, store_helper_digest=None, apply_storage_retention=False, demo_music_games=False, inspect_demo_music=False):
         if target not in {"native","surfshark","android","android-repair","android-store-support","games","guide","audio-test-tools","browser-test-tools","audio-test-recover","artifacts","desktop-prompts","storage-capacity","kodi-demo-art","store-test-data","kodi-managed","kodi-managed-audit"}: raise ValueError("Unsupported guest configuration target")
         if target in ('kodi-managed','kodi-managed-audit'):
             if self.command('hostname')!='isolde-test':raise RuntimeError('Managed Kodi builds are guest-only')
@@ -2361,7 +2366,14 @@ class Oracle:
             helper=self.root/'bin'/('kodi-demo-art-'+demo_art_helper_digest+'.py')
             if helper.resolve()!=helper or digest(helper)!=demo_art_helper_digest:raise RuntimeError('Demo artwork helper identity mismatch')
             with exclusive_lock(Path('/tmp/isolde-home-components-acceptance.lock')):
-                self.stage('kodi-demo-art',[sys.executable,str(helper),'--source',str(self.run/'source'),'--receipt',str(self.run/'kodi-demo-art-result.json')],900)
+                stage = 'demo-music-games' if demo_music_games else 'kodi-demo-art'
+                command = [sys.executable, str(helper), '--source', str(self.run/'source'),
+                           '--receipt', str(self.run/(stage+'-result.json'))]
+                if demo_music_games:
+                    command.extend(['--music-games', '--release', str(self.links()['current'])])
+                if inspect_demo_music:
+                    command.append('--inspect-music')
+                self.stage(stage, command, 900)
             self.update(service=self.service(),releases=self.links())
             return
         if target in ("artifacts","desktop-prompts","storage-capacity"):
@@ -3558,6 +3570,8 @@ def main():
     parser.add_argument("--native-app", choices=["freetube", "cbc-gem", "steam"], default="freetube")
     parser.add_argument("--configure-target",choices=["native","surfshark","android","android-repair","android-store-support","games","guide","audio-test-tools","browser-test-tools","audio-test-recover","artifacts","desktop-prompts","storage-capacity","kodi-demo-art","store-test-data","kodi-managed","kodi-managed-audit"],default="native")
     parser.add_argument('--demo-art-helper-digest')
+    parser.add_argument('--demo-music-games', action='store_true')
+    parser.add_argument('--inspect-demo-music', action='store_true')
     parser.add_argument("--maintenance-tests-digest")
     parser.add_argument("--reopen-helper-digest")
     parser.add_argument("--feature-helper-digest")
@@ -3704,7 +3718,7 @@ def main():
             elif args.action == "diagnose":
                 oracle.diagnose(args.native_app)
             elif args.action == "configure":
-                try:oracle.configure_native(args.configure_target,args.maintenance_tests_digest,args.demo_art_helper_digest,args.store_helper_digest,args.apply_storage_retention)
+                try:oracle.configure_native(args.configure_target,args.maintenance_tests_digest,args.demo_art_helper_digest,args.store_helper_digest,args.apply_storage_retention,args.demo_music_games,args.inspect_demo_music)
                 finally:
                     if args.configure_target=='kodi-managed':oracle.restore_kodi_indexer()
             elif args.action == "recover":

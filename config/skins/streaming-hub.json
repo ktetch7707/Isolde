@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "name": "Streaming hub",
+  "assets": {},
+  "layout": {
+    "schemaVersion": 2,
+    "categories": [
+      {"id": "featured", "name": "Featured", "presentation": {"height": 340, "columns": 5}},
+      {"id": "movies", "name": "Movies", "presentation": {"height": 300}},
+      {"id": "shows", "name": "Shows", "presentation": {"height": 300}}
+    ],
+    "components": [
+      {
+        "schemaVersion": 1, "id": "page-tabs", "name": "Pages", "kind": "widget",
+        "widgetType": "container", "componentType": "container", "family": "page-menu",
+        "categoryId": "featured", "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
+        "placement": {"x": 0, "y": 0, "width": 8, "height": 1},
+        "presentation": {"variant": "launcher", "pageMenuEntryStyle": "text", "pageMenuPages": [], "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 10, "padding": 8, "wrap": false, "visibleColumns": 8}}
+      },
+      {
+        "schemaVersion": 1, "id": "featured-shelf", "name": "Featured", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "featured-panel",
+        "categoryId": "featured", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "library", "libraryKind": "movies", "libraryView": "recent", "libraryValue": ""},
+        "placement": {"x": 0, "y": 1, "width": 5, "height": 4},
+        "presentation": {"libraryKind": "movies", "libraryView": "recent", "libraryLayout": "row", "libraryColumns": 5, "libraryHero": true, "libraryHeroHeight": 48, "libraryChrome": true}
+      },
+      {
+        "schemaVersion": 1, "id": "streaming-details", "name": "Selected title", "kind": "widget",
+        "widgetType": "container", "componentType": "container", "family": "details-panel",
+        "bindings": {"focusedItem": "featured-shelf"},
+        "categoryId": "featured", "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
+        "placement": {"x": 5, "y": 1, "width": 3, "height": 4},
+        "presentation": {"variant": "summary", "visibleLabel": "Play or resume", "surfaceOpacity": 1, "radius": 16, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 16}}
+      },
+      {
+        "schemaVersion": 1, "id": "streaming-filter", "name": "Filters", "kind": "widget",
+        "widgetType": "container", "componentType": "container", "family": "filter-bar",
+        "bindings": {"appliedFilters": ["featured-shelf", "movie-shelf"]},
+        "categoryId": "movies", "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
+        "placement": {"x": 0, "y": 5, "width": 8, "height": 1},
+        "presentation": {"variant": "launcher", "visibleLabel": "All · Recent · Favorites", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 3, "rows": 1, "gap": 8, "padding": 8}}
+      },
+      {
+        "schemaVersion": 1, "id": "movie-shelf", "name": "Movies", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "media-shelf",
+        "categoryId": "movies", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "library", "libraryKind": "movies", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 0, "y": 6, "width": 8, "height": 3},
+        "presentation": {"libraryKind": "movies", "libraryView": "all", "libraryLayout": "row", "libraryColumns": 6, "libraryChrome": true}
+      }
+    ],
+    "theme": {"backgroundStart": "#111722", "backgroundEnd": "#172334", "surfaceColor": "#243247", "selectedColor": "#5c7fa6", "textColor": "#f5f7fb", "focusColor": "#8dc8ff", "mutedColor": "#bdc8d8"},
+    "composition": {"schemaVersion": 1, "enabled": true, "headerMode": "identity", "identity": "Streaming", "headerControls": ["search", "settings", "edit"], "pageNavigation": "left", "columns": 1, "margin": 24, "gap": 20, "verticalScrolling": true, "fit": false,     "grid": {"mode": "screen", "columns": 8, "rows": 8, "gap": 16, "margin": 24, "overlap": false}}
+  }
+}

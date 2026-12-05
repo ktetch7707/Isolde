@@ -171,6 +171,8 @@ KodiMedia::consume()
         {54, &KodiMedia::handlePVRGroupMembersResponse},
         {55, &KodiMedia::handlePlaylistResponse},
         {56, &KodiMedia::handlePlaylistResponse},
+        {57, &KodiMedia::handlePlaylistResponse},
+        {58, &KodiMedia::handlePlaylistResponse},
         {13, &KodiMedia::handleSubtitleLoadResponse},
         {14, &KodiMedia::handleSubtitleTracksResponse},
         {15, &KodiMedia::handleSubtitleTracksResponse},
@@ -254,6 +256,12 @@ KodiMedia::handleErrorResponse(const QJsonObject& /*response*/)
     }
     if (m_stage == 44)
         return handleNextUnwatchedResponse({});
+    if (m_stage == 58)
+    {
+        m_playlistStatus = tr("The queue changed or the move was refused. Review the refreshed order.");
+        beginRead(m_pageStart);
+        return true;
+    }
     if (m_mediaKind == "playlists" || m_viewKind == "playlist")
         return handlePlaylistKindError();
     return false;
@@ -969,6 +977,27 @@ KodiMedia::handlePlaylistResponse(const QJsonObject& result)
     const int stage = m_stage;
     m_busy = false;
     releaseSocket();
+    if (stage == 58)
+    {
+        m_playlistStatus = result["moved"].toBool() ? tr("Track moved.") : tr("The move could not be confirmed.");
+        emit audioQueueUpdated();
+        beginRead(m_pageStart);
+        return true;
+    }
+    if (stage == 57)
+    {
+        if (result["enabled"].isBool())
+        {
+            m_listeningEnabled = result["enabled"].toBool();
+            beginRead(0);
+        }
+        else
+        {
+            m_playlistStatus = tr("Listening history change could not be confirmed.");
+            emit changed();
+        }
+        return true;
+    }
     if (stage == 56)
     {
         const auto name = result["nodeName"].toString();
@@ -986,6 +1015,8 @@ KodiMedia::handlePlaylistResponse(const QJsonObject& result)
                                ? (result["queue"].toString() == "audio" ? tr("Added %1 items to the Kodi audio queue.")
                                                                           : tr("Added %1 items to the Kodi video queue.")).arg(count)
                                : tr("Kodi did not confirm the queue change.");
+        if (result["queue"] == "audio" && result["appended"].toBool())
+            emit audioQueueUpdated();
         emit changed();
         return true;
     }
@@ -1167,7 +1198,10 @@ KodiMedia::handlePlaylistSaveResponse(const QJsonObject& result)
         m_playlistStatus = m_stage == 31 ? "Queue saved as playlist." :
                             (m_stage == 35 ? "Entry added to playlist." : "Entry removed from playlist.");
         if (m_stage == 31)
+        {
             emit playlistSaved(filename);
+            emit playlistCatalogChanged();
+        }
         emit changed();
         return true;
     }
@@ -1197,6 +1231,7 @@ KodiMedia::handlePlaylistRenameResponse(const QJsonObject& result)
     }
     m_playlistStatus = "Playlist renamed in Kodi · " + result["newName"].toString();
     emit changed();
+    emit playlistCatalogChanged();
     return true;
 }
 
@@ -1213,6 +1248,7 @@ KodiMedia::handlePlaylistDeleteResponse(const QJsonObject& result)
     }
     m_playlistStatus = "Playlist deleted from Kodi · " + result["name"].toString();
     emit changed();
+    emit playlistCatalogChanged();
     return true;
 }
 
@@ -1339,6 +1375,9 @@ KodiMedia::applyPlaybackCommonFields(const QJsonObject& result)
         m_playbackTimeline.insert("nativeQueue", true);
         m_playbackTimeline.insert("queuePrevious", result.value("queuePrevious").toBool());
         m_playbackTimeline.insert("queueNext", result.value("queueNext").toBool());
+        const int slot = result.value("queuePosition").toInt(-1);
+        if (slot >= 0 && slot < 256)
+            m_playbackTimeline.insert("queuePosition", slot);
     }
     const int duration = result.value("duration").toInt(-1);
     const int position = result.value("position").toInt(-1);
@@ -1357,8 +1396,6 @@ void
 KodiMedia::handlePlaybackPlayingState(const QJsonObject& result, const QString& state)
 {
     m_playbackPoll.start();
-    if (m_stage == 5 && state == "starting")
-        emit playbackPresentationRequested();
     const auto optionRequest = result["optionsRequest"].toInt();
     if (optionRequest > 0 && optionRequest != m_optionsRequest)
     {
@@ -1372,6 +1409,7 @@ KodiMedia::handlePlaybackPlayingState(const QJsonObject& result, const QString& 
                                    emit playbackOptionsRequested();
                            });
     }
+    // Keep the Isolde surface visible while Kodi resolves and opens the owned item.
     if (state != "starting" && !m_playbackVisible)
     {
         m_adjacentTransition = false;
@@ -1396,6 +1434,7 @@ KodiMedia::handlePlaybackStoppedState(const QJsonObject& result, const QString& 
     }
     m_playbackPoll.stop();
     m_playbackActive = m_playbackVisible = false;
+    m_playbackInBackground = false;
     m_orderedVideoPage = false;
     m_audioOffset = m_subtitleDelay = 0;
     m_chapters.clear();
@@ -1679,7 +1718,8 @@ KodiMedia::validateAndNormalizeEntries(const QJsonArray& entries, const QString&
             fail("Kodi returned an invalid playlist media kind.");
             return false;
         }
-        if (m_mediaKind == "playlists" && !validPlaylistName(entry.value("playlistName").toString()))
+        if ((m_mediaKind == "playlists" || m_mediaKind == "musicplaylists") &&
+            !validPlaylistName(entry.value("playlistName").toString()))
         {
             fail("Kodi returned an invalid playlist name.");
             return false;
@@ -1692,7 +1732,13 @@ KodiMedia::validateAndNormalizeEntries(const QJsonArray& entries, const QString&
         }
         const auto identityKey = m_mediaKind == "seasons" ? "season" : QString(type) + "id";
         const int identity = entry.value(identityKey, -1).toInt();
-        const auto identityToken = type + ":" + QString::number(identity);
+        const auto queueIndex = entry.value("queueIndex", -1).toInt();
+        if (m_mediaKind == "audioqueue" && queueIndex != m_requestedStart + normalized.size())
+        {
+            fail(tr("Kodi returned an invalid audio queue position."));
+            return false;
+        }
+        const auto identityToken = type + ":" + QString::number(m_mediaKind == "audioqueue" ? queueIndex : identity);
         if (identity < (m_mediaKind == "seasons" ? 0 : 1) || ids.contains(identityToken))
         {
             fail("Kodi returned invalid or duplicate library identities.");
@@ -1707,6 +1753,10 @@ KodiMedia::validateAndNormalizeEntries(const QJsonArray& entries, const QString&
 bool
 KodiMedia::handleLibraryListResponse(const QJsonObject& result)
 {
+    if (m_mediaKind == "audioqueue")
+        m_audioQueueRevision = result["queueRevision"].toString();
+    if (m_mediaKind == "listeningchart")
+        m_listeningEnabled = result["listeningEnabled"].toBool();
     const auto listKey = resolveLibraryListKey();
     const auto limits = result.value("limits").toObject();
     if (!result.value(listKey).isArray() && !(result.value(listKey).isUndefined() && limits.value("total").isDouble() &&
@@ -1784,14 +1834,14 @@ KodiMedia::resolveLibraryListKey() const
 QString
 KodiMedia::resolveDefaultType() const
 {
-    return m_mediaKind == "playlists"  ? "playlist"
+    return (m_mediaKind == "playlists" || m_mediaKind == "musicplaylists") ? "playlist"
             : m_mediaKind == "nodes" ? "node"
             : m_mediaKind == "channels" ? "channel"
             : m_mediaKind == "albums"   ? "album"
             : m_mediaKind == "artists"  ? "artist"
             : m_mediaKind == "musicgenres" ? "genre"
             : m_mediaKind == "sets"     ? "set"
-            : m_mediaKind == "songs"    ? "song"
+            : (m_mediaKind == "songs" || m_mediaKind == "listeningchart" || m_mediaKind == "audioqueue") ? "song"
             : m_mediaKind == "musicvideos" ? "musicvideo"
             : m_mediaKind == "history"  ? (m_recentEpisodes ? "episode" : "movie")
             : m_mediaKind == "movies"   ? "movie"
@@ -1881,6 +1931,13 @@ KodiMedia::computeLibraryStatus() const
             return "No TV channels in this profile. Open TV Guide to set up a source, then refresh.";
         if (m_mediaKind == "albums")
             return "No albums in this profile. Open Settings, then Media & Playback to add a music source and scan.";
+        if (m_mediaKind == "musicplaylists")
+            return tr("No music playlists yet. Add songs to the queue, then choose Save current queue.");
+        if (m_mediaKind == "listeningchart")
+            return m_listeningEnabled ? tr("No qualifying plays in this time window yet.")
+                                      : tr("Enable listening history to start building this chart.");
+        if (m_mediaKind == "audioqueue")
+            return tr("Your queue is empty. Use a song’s menu to add it.");
         if (m_mediaKind == "history")
             return "Nothing viewed in this profile yet. Kodi viewing history appears here.";
         if (m_viewKind == "all")

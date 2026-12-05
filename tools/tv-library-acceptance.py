@@ -1478,20 +1478,51 @@ provider.setSettingString("searchlanguage","en-US")
                 key('kodi','Escape');wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','Continue Watching returned')
                 time.sleep(2);run('wmctrl','-i','-a',shell,env=env);press('Home');press('Up',12);press('Down',2)
                 history_capture('historyupdated')
-                press('Menu');history_capture('historyfocused');press('Escape');press('Return')
-                wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='playing','Production history card reopens episode')
+                press('Menu');history_capture('historyfocused');press('Escape')
+                key(shell,'Return',0)
+                def history_playback_handoff():
+                    """Reject a native focus handoff while the History playback is still opening."""
+                    foreground = int(run('xprop','-root','_NET_ACTIVE_WINDOW',env=env,timeout=5).split()[-1],16)
+                    state = rpc(directory,'Isolde.PlaybackStatus').get('state')
+                    if state != 'playing':
+                        assert foreground == int(shell,16), 'Kodi took focus before History playback was ready'
+                        return False
+                    return any(int(row[0],16)==foreground and 'Kodi' in row[-1] for row in windows())
+                wait(history_playback_handoff,'Production History presents the ready Kodi episode')
                 history_episode=wait(playing_episode_id,'History card resolves to a Kodi episode')
                 history_capture('historyreplaying')
-                key('kodi','Escape');wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','History playback return')
-                time.sleep(2);run('wmctrl','-i','-a',shell,env=env);history_capture('historyreturned')
+                native_video=next(row[0] for row in windows() if row[-1]=='Kodi')
+                options_before=rpc(directory,'Isolde.PlaybackStatus').get('optionsRequest',0)
+                key(native_video,'Return')
+                wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('optionsRequest',0)!=options_before,
+                     'Kodi forwards OK to Isolde from History playback',seconds=8)
+                controls=wait(lambda:next((row[0] for row in windows() if row[2]==str(process.pid)
+                    and row[-1]=='Isolde playback controls'),None),'History opens Isolde playback controls')
+                history_capture('historycontrols')
+                key(controls,'Return')
+                try:
+                    wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='paused','History overlay pauses video',seconds=8)
+                except RuntimeError:
+                    print('History pause state: '+json.dumps(rpc(directory,'Isolde.PlaybackStatus')),flush=True)
+                    raise
+                key(controls,'Return')
+                wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='playing','History overlay resumes video')
+                key(controls,'Escape')
+                native_video=next(row[0] for row in windows() if row[-1]=='Kodi')
+                key(native_video,'Escape')
+                wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','History playback return')
+                wait(lambda:int(run('xprop','-root','_NET_ACTIVE_WINDOW',env=env,timeout=5).split()[-1],16)==int(shell,16),
+                     'History returns focus to Isolde without a test-forced handoff')
+                history_capture('historyreturned')
                 press('Return');wait(lambda:playing_episode_id()==history_episode,'Exact history origin reopens without navigation')
                 key('kodi','Escape');wait(lambda:rpc(directory,'Isolde.PlaybackStatus').get('state')=='ended','Repeated history playback return')
                 time.sleep(2);run('wmctrl','-i','-a',shell,env=env);history_capture('historyrepeatreturn')
                 assert history_layout.read_bytes()==history_bytes,'Playback/history must not rewrite the saved layout'
                 for path,digest in hashes.items():assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest
                 (evidence/'result.json').write_text(json.dumps(dict(passed=True,journey='history',freshProfile=True,normalProfileUsed=False,
-                    realKodiPlayback=True,kodiOwnedLastplayed=True,historyCardPlayback=True,exactHistoryReturn=True,
-                    exactEpisodeReturn=True,
+                    realKodiPlayback=True,kodiOwnedLastplayed=True,historyCardPlayback=True,backgroundHistoryStart=True,exactHistoryReturn=True,
+                    exactEpisodeReturn=True,historyControlsPauseResume=True,historyOkOpensControls=True,
+                    unassistedHistoryReturn=True,
                     firstUnwatchedSeasonAndEpisode=True, kodiInProgressFixture=True,
                     independentInstances=[dict(count=5,capacity=3),dict(count=1,capacity=1)],layoutUnchanged=True,mediaUnchanged=True,
                     watched=watched,captures=phases),indent=2))

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "name": "Games dashboard",
+  "assets": {},
+  "layout": {
+    "schemaVersion": 2,
+    "categories": [
+      {"id": "catalog", "name": "Games", "presentation": {"height": 520}},
+      {"id": "apps", "name": "Game apps", "presentation": {"height": 180}}
+    ],
+    "components": [
+      {
+        "schemaVersion": 1, "id": "game-library", "name": "Games", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "media-shelf",
+        "categoryId": "catalog", "source": {"schemaVersion": 1, "provider": "games", "kind": "library", "libraryKind": "games", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 0, "y": 0, "width": 9, "height": 6},
+        "presentation": {"libraryKind": "games", "libraryView": "all", "libraryLayout": "grid", "libraryColumns": 5, "libraryLimit": 50, "libraryChrome": true}
+      },
+      {
+        "schemaVersion": 1, "id": "game-apps", "name": "Game apps", "kind": "widget",
+        "widgetType": "container", "componentType": "container", "family": "app-bar",
+        "categoryId": "apps", "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
+        "appCollection": {"mode": "all", "ids": []}, "contentSlot": {"schemaVersion": 1, "id": "game-apps", "label": "Game apps", "kind": "apps"},
+        "placement": {"x": 0, "y": 6, "width": 9, "height": 2},
+        "presentation": {"variant": "orb", "layout": {"schemaVersion": 1, "mode": "row", "columns": 12, "rows": 1, "gap": 20, "padding": 12, "wrap": false, "visibleColumns": 8}}
+      }
+    ],
+    "theme": {"backgroundStart": "#09151a", "backgroundEnd": "#152a2d", "surfaceColor": "#20373b", "selectedColor": "#2f7c73", "textColor": "#edf9f5", "focusColor": "#6ee7c6", "mutedColor": "#a8cbc2"},
+    "composition": {"schemaVersion": 1, "enabled": true, "headerMode": "identity", "identity": "Games", "headerControls": ["search", "game-options", "settings", "edit"], "pageNavigation": "left", "columns": 1, "margin": 20, "gap": 18, "fit": false,     "grid": {"mode": "screen", "columns": 9, "rows": 8, "gap": 14, "margin": 20, "overlap": false}}
+  }
+}

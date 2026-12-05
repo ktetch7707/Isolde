@@ -44,6 +44,9 @@ class KodiMedia final : public QObject
     Q_PROPERTY(bool playbackCanPause READ playbackCanPause NOTIFY changed)
     Q_PROPERTY(bool playbackCanSeek READ playbackCanSeek NOTIFY changed)
     Q_PROPERTY(QVariantMap playbackTimeline READ playbackTimeline NOTIFY changed)
+    Q_PROPERTY(int playbackMediaId READ playbackMediaId NOTIFY changed)
+    Q_PROPERTY(bool playbackInBackground READ playbackInBackground NOTIFY changed)
+    Q_PROPERTY(QString audioQueueRevision READ audioQueueRevision NOTIFY changed)
     Q_PROPERTY(bool nextEpisodeOptIn READ nextEpisodeOptIn NOTIFY changed)
     Q_PROPERTY(int nextUnwatchedCandidateId READ nextUnwatchedId NOTIFY changed)
     Q_PROPERTY(int audioOffset READ audioOffset NOTIFY changed)
@@ -60,6 +63,7 @@ class KodiMedia final : public QObject
     Q_PROPERTY(QVariantList collections READ collections NOTIFY changed)
     Q_PROPERTY(QString collectionStatus READ collectionStatus NOTIFY changed)
     Q_PROPERTY(QString playlistStatus READ playlistStatus NOTIFY changed)
+    Q_PROPERTY(bool listeningEnabled READ listeningEnabled NOTIFY changed)
     Q_PROPERTY(bool playlistOrderSaved READ playlistOrderSaved NOTIFY changed)
     Q_PROPERTY(QVariantList playlistPreview READ playlistPreview NOTIFY changed)
     Q_PROPERTY(bool playlistPreviewReady READ playlistPreviewReady NOTIFY changed)
@@ -148,7 +152,7 @@ class KodiMedia final : public QObject
     saveQueue(const QString& name);
     Q_INVOKABLE bool
     appendCurrentQueue(const QString& kind, int id, bool pageRemainder, bool playPage = false,
-                            bool queryRemainder = false);
+                       bool queryRemainder = false, bool playNext = false);
     Q_INVOKABLE bool
     canPlayVideoQueryRemainder() const;
     /** Restores a saved playlist as the current playback queue.
@@ -159,6 +163,23 @@ class KodiMedia final : public QObject
      */
     Q_INVOKABLE void
     restoreQueue(const QString& name, bool play = false);
+    // Apply the active profile's listening-history preference or clear its chart events.
+    Q_INVOKABLE void configureListeningHistory(bool enabled, bool clear = false);
+    // Expose the bridge's opt-in state from the most recent chart response.
+    bool listeningEnabled() const { return m_listeningEnabled; }
+    // Keep the verified queue revision private to the active profile's shelf and player.
+    QString audioQueueRevision() const { return m_audioQueueRevision; }
+    // Move an adjacent upcoming slot against the last rendered queue.
+    Q_INVOKABLE void moveAudioQueue(int index, int direction);
+    // Open a reviewed slot using the shared audio player.
+    void playAudioQueue(int index, const QString& revision);
+    void playListeningChart(const QJsonArray& songs, int selectedSong);
+    // Return to Isolde while the owned music session keeps playing.
+    Q_INVOKABLE bool backgroundAudio();
+    // Supply the current song identity to the shared artwork provider.
+    int playbackMediaId() const { return m_playbackActive ? m_playingId : 0; }
+    // Let the shell route navigation to the page when music is in the background.
+    bool playbackInBackground() const { return m_playbackActive && m_playbackInBackground; }
     /** Adds an entry to a playlist.
      * @brief Adds an entry to a playlist.
      * @details Appends a media item to the playlist's member list. Uses
@@ -677,7 +698,11 @@ class KodiMedia final : public QObject
     requestVideoPresentation()
     {
         if (m_playbackActive && m_playbackVisible)
+        {
+            m_playbackInBackground = false;
+            emit changed();
             emit playbackPresentationRequested();
+        }
     }
     QVariantList
     librarySources() const
@@ -861,6 +886,10 @@ class KodiMedia final : public QObject
     playbackOptionsRequested();
     void
     playbackPresentationRequested();
+    // Lower Kodi without issuing a stop or changing the playback owner.
+    void playbackBackgroundRequested();
+    // Refresh audio queue shelves after native operations are confirmed.
+    void audioQueueUpdated();
     void
     changed();
     void
@@ -882,6 +911,8 @@ class KodiMedia final : public QObject
     playbackFailed(const QString& reason);
     void
     playlistSaved(const QString& filename);
+    // Refresh opt-in playlist shelves after a confirmed catalog mutation.
+    void playlistCatalogChanged();
     void libraryNodeSaved(const QString& name);
 
   private:
@@ -1132,6 +1163,8 @@ class KodiMedia final : public QObject
     QString m_returnSelectionType;
     int m_returnSelectionId = -1;
     QString m_playlistStatus;
+    bool m_listeningEnabled = false;
+    QString m_audioQueueRevision;
     bool m_playlistOrderSaved = false;
     QVariantList m_playlistPreview, m_playlistMembers;
     QVariantMap m_smartPlaylist;
@@ -1166,6 +1199,7 @@ class KodiMedia final : public QObject
     QString m_scanKind = "Video";
     int m_pageStart = 0, m_requestedStart = 0, m_totalMovies = 0, m_pageCount = 0;
     bool m_playbackActive = false, m_playbackVisible = false;
+    bool m_playbackInBackground = false;
     bool m_orderedVideoPage = false;
     QJsonObject m_videoPageQuery;
     bool m_playbackCanPause = false, m_playbackCanSeek = false;

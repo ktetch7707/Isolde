@@ -61,18 +61,25 @@
   },
   "headerLabels": {
     "sources": "Sources",
-    "manage-tv": "Manage TV channels"
+    "manage-tv": "Manage TV channels",
+    "game-options": "Game library options"
   },
   "headerIcons": {
-    "manage-tv": "tv"
+    "manage-tv": "tv",
+    "game-options": "gamepad"
   },
   "headerButtonChoices": [
     {"id":"search","label":"Search"},
     {"id":"settings","label":"Settings"},
     {"id":"edit","label":"Edit Home"},
     {"id":"sources","label":"Sources"},
-    {"id":"manage-tv","label":"Manage TV channels"}
+    {"id":"manage-tv","label":"Manage TV channels"},
+    {"id":"game-options","label":"Game library options"}
   ],
+  "headerWidgetControls": {
+    "game-options": {"libraryKind":"games"}
+  },
+  "ambientSafeComponents": ["image", "slideshow", "looping-video", "clock", "text", "shape", "container"],
   "headerActions": {
     "sources": {
       "schemaVersion": 1,
@@ -237,6 +244,7 @@
       {
         "id": "highlight",
         "label": "Highlight",
+        "advanced": true,
         "roles": [
           { "key": "focusColor", "label": "Focus ring", "schemaVersion": 1 },
           { "key": "borderColor", "label": "Borders", "schemaVersion": 1 }
@@ -332,7 +340,14 @@
       "historyApps",
       "addChild",
       "guideFilter",
-      "guideToolbar"
+      "guideToolbar",
+      "ambientPhotoSource",
+      "ambientAlbum",
+      "ambientInterval",
+      "ambientShuffle",
+      "ambientVideo",
+      "ambientMotion",
+      "ambientFootprint"
     ],
     "basicAppearance": [
       "surfaceColor",
@@ -764,7 +779,7 @@
     "placement": {
       "x": 0,
       "y": 0,
-      "width": 4,
+      "width": 2,
       "height": 2
     },
     "presentation": {
@@ -792,8 +807,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 4,
-        "height": 3
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "showHeading": true,
@@ -996,7 +1011,7 @@
         "name": "Wide tile",
         "description": "A wide editable shortcut.",
         "span": {
-          "width": 4,
+          "width": 2,
           "height": 1
         },
         "presentation": {
@@ -1009,8 +1024,8 @@
         "name": "Poster button",
         "description": "A portrait shortcut. Choose artwork in Edit component.",
         "span": {
-          "width": 2,
-          "height": 3
+          "width": 1,
+          "height": 2
         },
         "presentation": {
           "variant": "image",
@@ -1025,7 +1040,7 @@
         "name": "Landscape image",
         "description": "A wide image with optional links and labels.",
         "span": {
-          "width": 3,
+          "width": 2,
           "height": 2
         },
         "presentation": {
@@ -1039,8 +1054,8 @@
         "name": "Poster image",
         "description": "A portrait image with an independent label.",
         "span": {
-          "width": 2,
-          "height": 3
+          "width": 1,
+          "height": 2
         },
         "presentation": {
           "variant": "image",
@@ -1053,8 +1068,8 @@
         "name": "Fit full artwork",
         "description": "Keep the whole image visible inside its bounds.",
         "span": {
-          "width": 4,
-          "height": 3
+          "width": 2,
+          "height": 2
         },
         "presentation": {
           "variant": "image",
@@ -1069,7 +1084,7 @@
         "name": "Text",
         "description": "An editable block of plain text.",
         "span": {
-          "width": 3,
+          "width": 2,
           "height": 1
         },
         "presentation": {
@@ -1084,7 +1099,7 @@
         "name": "Heading",
         "description": "Large plain text for an independent heading.",
         "span": {
-          "width": 4,
+          "width": 2,
           "height": 1
         },
         "presentation": {
@@ -1096,6 +1111,7 @@
       }
     ]
   },
+  "fullWidthComponents": ["page-panel", "source-notice", "detected-sources", "tv-guide", "music-library", "slideshow", "looping-video", "recently-viewed", "library", "carousel", "page-menu", "app-bar", "input-panel", "button.wide", "image.landscape", "text.heading"],
   "componentPresets": {
     "page-panel": {
       "id": "page-panel",
@@ -1107,8 +1123,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 3,
-        "height": 3
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "radius": 12,
@@ -1133,7 +1149,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 3,
+        "width": 2,
         "height": 1
       },
       "presentation": {
@@ -1168,7 +1184,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
+        "width": 2,
         "height": 2
       },
       "presentation": {
@@ -1223,7 +1239,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 3,
+        "width": 2,
         "height": 1
       },
       "presentation": {
@@ -1249,8 +1265,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
-        "height": 4
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "libraryKind": "channels",
@@ -1293,8 +1309,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
-        "height": 3
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "libraryKind": "albums",
@@ -1335,7 +1351,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 4,
+        "width": 2,
         "height": 2
       },
       "presentation": {
@@ -1348,6 +1364,20 @@
         "labelPosition": "hidden"
       }
     },
+    "slideshow": {
+      "id": "slideshow", "name": "Slideshow", "kind": "widget", "widgetType": "image",
+      "componentType": "image", "family": "slideshow",
+      "placement": {"x": 0, "y": 0, "width": 2, "height": 2},
+      "presentation": {"ambientPhotoSource": "artwork", "ambientAlbum": "", "ambientInterval": 15,
+                       "ambientShuffle": false, "artFit": "cover", "surfaceOpacity": 1, "radius": 0}
+    },
+    "looping-video": {
+      "id": "looping-video", "name": "Looping video", "kind": "widget", "widgetType": "image",
+      "componentType": "image", "family": "looping-video",
+      "placement": {"x": 0, "y": 0, "width": 2, "height": 2},
+      "presentation": {"ambientVideo": "", "ambientMotion": "still", "ambientFootprint": 26,
+                       "artFit": "contain", "surfaceOpacity": 1, "radius": 0}
+    },
     "recently-viewed": {
       "id": "recently-viewed",
       "name": "Recently viewed",
@@ -1358,8 +1388,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
-        "height": 3
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "libraryKind": "history",
@@ -1384,8 +1414,8 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
-        "height": 3
+        "width": 2,
+        "height": 2
       },
       "presentation": {
         "libraryKind": "movies",
@@ -1406,7 +1436,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 4,
+        "width": 2,
         "height": 2
       },
       "presentation": {
@@ -1443,7 +1473,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 4,
+        "width": 2,
         "height": 1
       },
       "presentation": {
@@ -1504,7 +1534,7 @@
       "placement": {
         "x": 0,
         "y": 0,
-        "width": 6,
+        "width": 2,
         "height": 2
       },
       "presentation": {
@@ -1531,6 +1561,78 @@
         "showStore": true
       },
       "family": "app-bar"
+    },
+    "page-tabs": {
+      "id": "page-tabs", "name": "Page tabs", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "page-menu",
+      "placement": {"x": 0, "y": 0, "width": 2, "height": 1},
+      "presentation": {"variant": "launcher", "pageMenuEntryStyle": "text", "pageMenuPages": [], "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 10, "padding": 8, "visibleColumns": 6}}
+    },
+    "action-bar": {
+      "id": "action-bar", "name": "Header and action bar", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "action-bar",
+      "placement": {"x": 0, "y": 0, "width": 4, "height": 1},
+      "presentation": {"variant": "launcher", "visibleLabel": "Actions", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 8}}
+    },
+    "filter-bar": {
+      "id": "filter-bar", "name": "Filter and sort bar", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "filter-bar",
+      "placement": {"x": 0, "y": 0, "width": 4, "height": 1},
+      "presentation": {"variant": "launcher", "visibleLabel": "All · Recent · Favorites", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 6, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 6}}
+    },
+    "featured-panel": {
+      "id": "featured-panel", "name": "Featured panel", "kind": "widget",
+      "widgetType": "library", "componentType": "library", "family": "featured-panel",
+      "placement": {"x": 0, "y": 0, "width": 4, "height": 3},
+      "presentation": {"libraryKind": "movies", "libraryView": "recent", "libraryLayout": "row", "libraryColumns": 5, "libraryHero": true, "libraryHeroHeight": 48, "libraryChrome": true, "radius": 18}
+    },
+    "details-panel": {
+      "id": "details-panel", "name": "Media details panel", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "details-panel",
+      "placement": {"x": 0, "y": 0, "width": 3, "height": 3},
+      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 16}}
+    },
+    "dialog": {
+      "id": "dialog", "name": "Dialog", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "dialog",
+      "placement": {"x": 1, "y": 1, "width": 3, "height": 3},
+      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "focusWidth": 3, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 20}}
+    },
+    "drawer": {
+      "id": "drawer", "name": "Drawer", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "drawer",
+      "placement": {"x": 4, "y": 0, "width": 2, "height": 5},
+      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 6, "gap": 8, "padding": 16}}
+    },
+    "search-results": {
+      "id": "search-results", "name": "Search results", "kind": "widget",
+      "widgetType": "library", "componentType": "library", "family": "search-results",
+      "placement": {"x": 0, "y": 0, "width": 4, "height": 3},
+      "presentation": {"libraryKind": "movies", "libraryView": "search", "libraryLayout": "grid", "libraryColumns": 5, "libraryChrome": true}
+    },
+    "playback-bar": {
+      "id": "playback-bar", "name": "Playback bar", "kind": "widget",
+      "widgetType": "library", "componentType": "library", "family": "playback-bar",
+      "placement": {"x": 0, "y": 0, "width": 4, "height": 2},
+      "presentation": {"libraryKind": "nowplaying", "libraryView": "all", "libraryLayout": "list", "libraryColumns": 1, "libraryChrome": false}
+    },
+    "quick-settings": {
+      "id": "quick-settings", "name": "Quick settings", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "quick-settings",
+      "placement": {"x": 0, "y": 0, "width": 3, "height": 2},
+      "presentation": {"variant": "launcher", "visibleLabel": "Quick settings", "surfaceOpacity": 1, "radius": 16, "layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 2, "gap": 8, "padding": 12}}
+    },
+    "adaptive-container": {
+      "id": "adaptive-container", "name": "Adaptive container", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "adaptive-container",
+      "placement": {"x": 0, "y": 0, "width": 3, "height": 3},
+      "presentation": {"layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 3, "gap": 10, "padding": 10}, "responsive": {"schemaVersion": 1, "policy": "wrap", "minimumWidth": 180, "minimumHeight": 72, "aspect": 1.7777777778}}
+    },
+    "status-indicator": {
+      "id": "status-indicator", "name": "Status and progress", "kind": "widget",
+      "widgetType": "container", "componentType": "container", "family": "status-indicator",
+      "placement": {"x": 0, "y": 0, "width": 2, "height": 1},
+      "presentation": {"visibleLabel": "Ready", "progress": 0, "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 4, "padding": 8}}
     }
   },
   "appChildPreset": {
@@ -1561,9 +1663,23 @@
     { "id": "recently-viewed", "name": "Recently viewed", "description": "Local Kodi movies and episodes, most recently viewed first", "icon": "clock" },
     { "id": "music-library", "name": "Music library", "description": "Local Kodi albums and tracks with artwork and playback", "icon": "music" },
     { "id": "tv-guide", "name": "TV Guide", "description": "Configured Kodi TV channels and current/next programmes", "icon": "tv" },
-    { "id": "page-menu", "name": "Page menu", "description": "Movable page links. On named pages, replaces the fixed menu when placed; Undo restores it.", "icon": "grid" },
+    { "id": "page-tabs", "name": "Page tabs", "description": "Editable page and section links with a tab presentation.", "icon": "grid" },
+    { "id": "action-bar", "name": "Header and action bar", "description": "Place title, search, settings and authored actions at a page edge.", "icon": "grid" },
+    { "id": "filter-bar", "name": "Filter and sort bar", "description": "Bind shared filters and sorting to one or more compatible shelves.", "icon": "grid" },
+    { "id": "featured-panel", "name": "Featured panel", "description": "Artwork, metadata and actions bound to a shelf's focused item.", "icon": "film" },
+    { "id": "details-panel", "name": "Media details panel", "description": "Reusable movie, episode, album, playlist or game details.", "icon": "film" },
+    { "id": "dialog", "name": "Dialog", "description": "A focus-contained confirmation or contextual surface.", "icon": "grid" },
+    { "id": "drawer", "name": "Drawer", "description": "An edge drawer that restores focus to its trigger.", "icon": "grid" },
+    { "id": "search-results", "name": "Search box and results", "description": "Placeable search results bound to a query and source filters.", "icon": "search" },
+    { "id": "playback-bar", "name": "Playback bar and queue", "description": "Current playback, progress, queue, Shuffle and Repeat.", "icon": "music" },
+    { "id": "quick-settings", "name": "Device and quick settings", "description": "Reusable inputs, audio, volume, devices and profile controls.", "icon": "display" },
+    { "id": "adaptive-container", "name": "Adaptive container", "description": "Responsive row, column, grid and stack layout.", "icon": "grid" },
+    { "id": "status-indicator", "name": "Status and progress", "description": "Provider-confirmed status, progress, badges and availability.", "icon": "clock" },
+    { "id": "page-menu", "name": "Page menu", "description": "Choose page links and arrange them in a movable row or column.", "icon": "grid" },
     { "id": "shape", "name": "Shape", "icon": "image", "description": "Decorative shapes or a real container with editable children." },
-    { "id": "text", "name": "Text", "icon": "text", "description": "Independent plain text with a separate optional visible label." }
+    { "id": "text", "name": "Text", "icon": "text", "description": "Independent plain text with a separate optional visible label." },
+    { "id": "slideshow", "name": "Slideshow", "description": "Rotate photos from managed artwork or a local album", "icon": "image" },
+    { "id": "looping-video", "name": "Looping video", "description": "Loop a local video, with optional bouncing movement", "icon": "film" }
   ],
   "actionCategories": [
     {
@@ -2117,6 +2233,60 @@
         "tab": "Content",
         "scope": "presentation",
         "key": "libraryKind",
+        "families": ["music-library"],
+        "label": "Music source",
+        "type": "choice",
+        "types": ["library"],
+        "choices": ["albums", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart", "nowplaying", "audioqueue"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "libraryTrackRows",
+        "label": "Compact track rows",
+        "type": "toggle",
+        "types": ["library"],
+        "families": ["music-library"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "libraryMenuActions",
+        "label": "Utility actions in menu",
+        "type": "toggle",
+        "types": ["library"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Layout",
+        "scope": "presentation",
+        "key": "librarySquareArt",
+        "label": "Square artwork cards",
+        "type": "toggle",
+        "types": ["library"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "musicChartDays",
+        "control": "stepper",
+        "label": "Chart window (days)",
+        "type": "number",
+        "types": ["library"],
+        "families": ["music-library"],
+        "min": 1,
+        "max": 90,
+        "step": 1,
+        "fallback": 30,
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "libraryKind",
         "excludeFamilies": [
           "recently-viewed",
           "music-library",
@@ -2373,6 +2543,32 @@
           "section",
           "navigation"
         ],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "pageMenuPages",
+        "label": "Pages in this menu",
+        "type": "buttonList",
+        "types": ["container"],
+        "families": ["page-menu"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Appearance",
+        "scope": "presentation",
+        "key": "pageMenuEntryStyle",
+        "label": "Page link style",
+        "type": "choice",
+        "types": ["container"],
+        "families": ["page-menu"],
+        "choices": [
+          {"name":"Text","value":"text"},
+          {"name":"Cards","value":"summary"},
+          {"name":"Round buttons","value":"orb"}
+        ],
+        "fallback": "text",
         "schemaVersion": 1
       },
       {
@@ -3166,6 +3362,13 @@
         "families": ["tv-guide"],
         "schemaVersion": 1
       },
+      {"tab":"Content","scope":"presentation","key":"ambientPhotoSource","label":"Photo source","type":"choice","families":["slideshow"],"choices":[{"name":"Managed artwork","value":"artwork"},{"name":"Local photo album","value":"photos"}],"fallback":"artwork","schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientAlbum","label":"Local album folder name","type":"text","families":["slideshow"],"fallback":"","schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientInterval","label":"Seconds per photo","type":"number","families":["slideshow"],"min":2,"max":300,"step":1,"fallback":15,"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientShuffle","label":"Shuffle photos","type":"toggle","families":["slideshow"],"fallback":false,"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientVideo","label":"Local video","type":"ambientVideo","families":["looping-video"],"fallback":"","schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientMotion","label":"Video movement","type":"choice","families":["looping-video"],"choices":[{"name":"Stay in place","value":"still"},{"name":"Bounce off edges","value":"bounce"}],"fallback":"still","schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"ambientFootprint","label":"Bouncing video size (%)","type":"number","families":["looping-video"],"min":10,"max":100,"step":1,"fallback":26,"schemaVersion":1},
       {
         "tab": "Content",
         "scope": "presentation",

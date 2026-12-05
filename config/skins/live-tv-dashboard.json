@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "name": "Live TV dashboard",
+  "assets": {},
+  "layout": {
+    "schemaVersion": 2,
+    "categories": [
+      {"id": "live", "name": "Live TV", "presentation": {"height": 600}},
+      {"id": "devices", "name": "Devices", "presentation": {"height": 180}}
+    ],
+    "components": [
+      {
+        "schemaVersion": 1, "id": "live-guide", "name": "Guide", "kind": "widget",
+        "widgetType": "library", "componentType": "library", "family": "tv-guide",
+        "categoryId": "live", "source": {"schemaVersion": 1, "provider": "kodi", "kind": "guide", "libraryKind": "channels", "libraryView": "all", "libraryValue": ""},
+        "placement": {"x": 0, "y": 0, "width": 10, "height": 7},
+        "presentation": {"libraryKind": "channels", "libraryView": "all", "libraryLayout": "grid", "libraryColumns": 1, "libraryChrome": true}
+      },
+      {
+        "schemaVersion": 1, "id": "quick-devices", "name": "Devices", "kind": "widget",
+        "widgetType": "container", "componentType": "container", "family": "quick-settings",
+        "categoryId": "devices", "source": {"schemaVersion": 1, "provider": "shell", "kind": "container"},
+        "placement": {"x": 0, "y": 7, "width": 10, "height": 2},
+        "presentation": {"variant": "launcher", "layout": {"schemaVersion": 1, "mode": "row", "columns": 10, "rows": 1, "gap": 12, "padding": 12, "wrap": false, "visibleColumns": 8}}
+      },
+      {
+        "schemaVersion": 1, "id": "hdmi-one", "name": "HDMI 1", "kind": "action", "componentType": "launcher",
+        "parentId": "quick-devices", "categoryId": "devices", "symbol": "1",
+        "action": {"schemaVersion": 1, "type": "switch-input", "input": 1},
+        "source": {"schemaVersion": 1, "provider": "isolde", "kind": "capture-input", "id": "1"},
+        "placement": {"x": 0, "y": 0, "width": 1, "height": 1},
+        "presentation": {"variant": "source", "radius": 12, "labelSize": 18}
+      },
+      {
+        "schemaVersion": 1, "id": "hdmi-two", "name": "HDMI 2", "kind": "action", "componentType": "launcher",
+        "parentId": "quick-devices", "categoryId": "devices", "symbol": "2",
+        "action": {"schemaVersion": 1, "type": "switch-input", "input": 2},
+        "source": {"schemaVersion": 1, "provider": "isolde", "kind": "capture-input", "id": "2"},
+        "placement": {"x": 1, "y": 0, "width": 1, "height": 1},
+        "presentation": {"variant": "source", "radius": 12, "labelSize": 18}
+      }
+    ],
+    "theme": {"backgroundStart": "#0e151d", "backgroundEnd": "#17232c", "surfaceColor": "#20303b", "selectedColor": "#417d87", "textColor": "#f2f7f7", "focusColor": "#6ed6d6", "mutedColor": "#aebfc2"},
+    "composition": {"schemaVersion": 1, "enabled": true, "headerMode": "identity", "identity": "Live TV", "headerControls": ["search", "manage-tv", "settings", "edit"], "pageNavigation": "left", "columns": 1, "margin": 20, "gap": 18, "fit": false,     "grid": {"mode": "screen", "columns": 10, "rows": 9, "gap": 14, "margin": 20, "overlap": false}}
+  }
+}

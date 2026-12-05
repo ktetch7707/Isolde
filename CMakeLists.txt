@@ -232,6 +232,8 @@ qt_add_qml_module(isolde
         qml/AmbientScreen.qml
         qml/AmbientOverlay.qml
         qml/AmbientSettingsView.qml
+        qml/ScreensaverPagePicker.qml
+        qml/AmbientMediaWidget.qml
         qml/Screensaver.qml
         qml/AudioSettingsView.qml
         qml/InterfaceSoundSettingsView.qml
@@ -309,6 +311,10 @@ qt_add_resources(isolde "isolde_config"
         config/skins/scrolling-dashboard.json
         config/skins/poster-sidebar.json
         config/skins/minimal-pastel.json
+        config/skins/streaming-hub.json
+        config/skins/live-tv-dashboard.json
+        config/skins/music-dashboard.json
+        config/skins/games-dashboard.json
         config/packages/ambient-weather/manifest.json
         config/packages/living-room-radio/manifest.json
         config/packages/photo-gallery/manifest.json

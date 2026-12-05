@@ -33,19 +33,21 @@ Item {
     property bool simpleSwatch:false
     property int themeGroupIndex:0
     readonly property var simpleSettings:options.simpleStudio || ({})
-    readonly property var themeGroups:simpleSettings.themeGroups || []
+    readonly property var allThemeGroups:simpleSettings.themeGroups || []
+    readonly property var themeGroups:allThemeGroups.filter(group=>!group.advanced || root.advanced)
     readonly property var themeGroup:themeGroups[themeGroupIndex] || ({roles:[]})
     readonly property var allFields:((options.inspector || {}).fields || []).filter(f=>(!f.types || current && f.types.indexOf(current.componentType)>=0) && (!f.excludeTypes || !current || f.excludeTypes.indexOf(current.componentType)<0) && (!f.families || current && f.families.indexOf(current.family)>=0) && (!f.excludeFamilies || !current || f.excludeFamilies.indexOf(current.family)<0))
     // Only offer shelf label text when the shelf displays a label.
     function shelfFieldVisible(item, field) {
         if(!item || !["library","section"].includes(item.componentType))return field.key!=="libraryShowLabel"
+        if(field.key==="musicChartDays")return (item.presentation || {}).libraryKind==="listeningchart"
         return field.key!=="visibleLabel" || effective(item,{scope:"presentation",key:"libraryShowLabel",type:"toggle"})
     }
     readonly property var simpleFields:(current && current.family==="page-panel" ? ["panelPageId"] : []).concat(simpleSettings.basicFields || []).map(key=>allFields.find(f=>f.key===key)).filter(f=>!!f && (!f.types || current && f.types.includes(current.componentType)) && shelfFieldVisible(current,f) && (f.key!=="customLogo" || current && ["button","image","launcher","action-tile","media-shelf"].indexOf(current.componentType)>=0) && (f.key!=="visibleLabel" || current && ["text","shape"].indexOf(current.componentType)<0) && (f.key!=="action" || current && ["button","image","action-tile","launcher"].indexOf(current.componentType)>=0))
     function themeColors(){
         const stored=((rawPage.theme || {}).colorTheme || {}).colors || (page.appearance.colorTheme || {}).colors || {}
         const result={}
-        for(const group of themeGroups)result[group.id]=stored[group.id] || page.appearance[group.roles[0].key] || page.appearance.focusColor
+        for(const group of allThemeGroups)result[group.id]=stored[group.id] || page.appearance[group.roles[0].key] || page.appearance.focusColor
         return result
     }
     function themeOverrides(group){return group.roles.filter(role=>(rawPage.theme || {})[role.key]!==undefined).length}
@@ -63,15 +65,20 @@ Item {
         return composition.headerControls || (composition.headerMode==="identity"?["search","settings"]:["settings","edit"])
     }
     property var buttonDraft: []
-    readonly property var buttonCatalog: activeField.scope==="composition"
-        ? options.headerButtonChoices || [] : (options.guide || {}).toolbar || []
+    readonly property var buttonCatalog: activeField.key==="pageMenuPages"
+        ? ((session && session.model && session.model.studioPages) || []).map(entry=>({id:entry.id,label:entry.name}))
+        : activeField.scope==="composition"
+        ? (options.headerButtonChoices || []).concat((page?.items || [])
+            .filter(item=>item.componentType==="button" && item.actions && item.actions.length)
+            .map(item=>({id:"button:"+item.id,label:item.name})))
+        : (options.guide || {}).toolbar || []
     // Keep visible buttons in their authored order, followed by buttons available to add.
     readonly property var buttonRows: buttonDraft.map(id=>buttonCatalog.find(button=>button.id===id))
         .filter(Boolean).concat(buttonCatalog.filter(button=>!buttonDraft.includes(button.id)))
     // Edit a private list so Back cancels the entire change and Apply produces one undo entry.
     function beginButtonList() {
         const currentIds=pageMode ? headerControlIds() : local(current,activeField)
-        const aliases=pageMode ? {} : (options.guide || {}).toolbarAliases || {}
+        const aliases=pageMode || activeField.key==="pageMenuPages" ? {} : (options.guide || {}).toolbarAliases || {}
         buttonDraft=Array.isArray(currentIds)
             ? Array.from(new Set(currentIds.map(id=>aliases[id] || id)))
             : buttonCatalog.map(button=>button.id)
@@ -106,7 +113,7 @@ Item {
     function applyScheme(index){
         const scheme=(simpleSettings.schemes || [])[index];if(!scheme)return
         const value={colorTheme:{schemaVersion:1,colors:scheme.colors}}
-        for(const group of themeGroups)for(const role of group.roles)value[role.key]=null
+        for(const group of allThemeGroups)for(const role of group.roles)value[role.key]=null
         if(run("pagePatch",{scope:"theme",value:value})){view="theme";selected=0}
     }
     property string editingState:"base"
@@ -398,6 +405,18 @@ Item {
         if(targets.length>1 && ["geometry","layout","children","apps","order","grid","replaceComponent","buttonList"].indexOf(f.type)>=0){message="Choose one component for this structural operation. Shared appearance and links can edit all selected items.";return}
         activeField=f;returnSelection=selected
         if(f.type==="buttonList"){beginButtonList();return}
+        if(f.type==="ambientVideo"){
+            const model=session.model
+            const clips=model?model.ambientMediaChoices("video",""):[]
+            openChoices([{name:qsTr("Clear video"),value:""}].concat(clips.map(clip=>({name:clip.name,value:clip.id}))))
+            if(model)message=qsTr("Choose a local MP4, WebM or OGV in %1.").arg(model.ambientMediaDirectory())
+            return
+        }
+        if(f.key==="ambientAlbum"){
+            beginKeyboard("text",effective(current,f))
+            if(session.model)message=qsTr("Choose a folder within %1. Leave blank to use that folder.").arg(session.model.ambientMediaDirectory())
+            return
+        }
         if(f.type==="panelPage"){
             openChoices(panelPages.map(entry=>({name:entry.name,value:entry.id})))
             return
@@ -478,7 +497,8 @@ Item {
         if(view==="choices")return choices.map(c=>c.name)
         if(view==="buttonList")return buttonRows.map(button=>
             buttonDraft.includes(button.id)?qsTr("%1. %2").arg(buttonDraft.indexOf(button.id)+1).arg(button.label)
-                :qsTr("%1 · Hidden").arg(button.label)).concat([qsTr("Use these buttons")])
+                :qsTr("%1 · Hidden").arg(button.label)).concat(activeField.key==="pageMenuPages"
+                    ?[qsTr("Use these pages"),qsTr("Follow all pages")]:[qsTr("Use these buttons")])
         if(view==="guideChannels")return [qsTr("All channels"),qsTr("Use %1 selected channels").arg(channelSelection.length)].concat(
             guideChannels.map(channel=>(channelSelection.includes(channel.id)?"✓ ":"□ ")
                 +(channel.number ? channel.number+" · " : "")+(channel.name || channel.label || qsTr("Unnamed channel"))))
@@ -489,12 +509,17 @@ if(view==="colorWheel")return ["Back"]
         if(view==="pixelCrop")return ["Left: "+cropDraft.x,"Top: "+cropDraft.y,"Width: "+cropDraft.width,"Height: "+cropDraft.height,"Use this crop","Cancel"]
         if(view==="layout")return ["Layout: "+layoutDraft.mode,"Columns: "+layoutDraft.columns,"Rows: "+layoutDraft.rows,"Gap: "+layoutDraft.gap,"Padding: "+layoutDraft.padding,"Visible columns: "+(layoutDraft.visibleColumns || layoutDraft.columns),"Wrap navigation: "+(layoutDraft.wrap?"On":"Off"),"Use this arrangement","Cancel"]
         if(view==="apps")return ["All installed apps","Use "+appSelection.length+" selected apps"].concat(apps.map(a=>(appSelection.indexOf(a.action.appId)>=0?"✓ ":"□ ")+a.name))
-        if(view==="states")return ["Default","Normal","Focused","Selected","Pressed","Disabled","Unavailable"]
+        if(view==="states")return ["Default","Normal","Focused","Selected","Pressed","Disabled","Unavailable",
+            "Active / current","Loading","Empty","Error","Open / expanded","Pending","Succeeded","Playing","Paused",
+            "Buffering","Ended","In progress","Completed","Checked","Indeterminate","Offline","Stale","Hovered"]
         return []
     }
     function activate(){
         if(view==="buttonList"){
             if(buttonRows[selected])toggleDraftButton(buttonRows[selected].id)
+            else if(activeField.key==="pageMenuPages" && selected===buttonRows.length+1){
+                if(set(activeField,undefined,true)){view=fieldReturnView;selected=returnSelection}
+            }
             else applyButtonList()
             return
         }
@@ -570,7 +595,9 @@ if(view==="colorWheel")return ["Back"]
             if(selected>=fields.length){view=detailsOpen?"tabs":"simple";selected=detailsOpen?tab:0;return}
             activateField(fields[selected]);return
         }
-        if(view==="states"){editingState=["base","normal","focused","selected","pressed","disabled","unavailable"][selected];view="fields";selected=0;return}
+        if(view==="states"){editingState=["base","normal","focused","selected","pressed","disabled","unavailable",
+            "active","loading","empty","error","open","pending","succeeded","playing","paused","buffering","ended",
+            "in-progress","completed","checked","indeterminate","offline","stale","hovered"][selected];view="fields";selected=0;return}
 if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="choices"){
             const entry=choices[selected];if(!entry)return

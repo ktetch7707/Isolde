@@ -291,11 +291,12 @@ class StudioSession final : public QObject
                      const QString& categoryId = {},
                      const QString& parentId = {},
                      const QVariantMap& configuration = {},
-                     bool enableScrolling = false);
+                     bool enableScrolling = false,
+                     bool enableOverlap = false);
     bool
     applyAdditionProposalOptions(QJsonObject& document, const QString& type, const QString& pageId,
                                  bool enableScrolling, const QString& parentId,
-                                 const QString& categoryId);
+                                 const QString& categoryId, bool enableOverlap);
     bool
     applyPlacementProposals(QJsonArray& entries, const QVariantList& placements);
     bool

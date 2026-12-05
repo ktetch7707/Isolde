@@ -253,6 +253,8 @@ class StudioTestSetup : public QObject
     qmlEngineAvailable(QQmlEngine* engine)
     {
         engine->rootContext()->setContextProperty("studioFixture", this);
+        // Match the live shell when a skin preview returns the fixture-owned layout.
+        QQmlEngine::setObjectOwnership(&home, QQmlEngine::CppOwnership);
         engine->rootContext()->setContextProperty("homeLayout", &home);
         engine->rootContext()->setContextProperty("inputManager", &input);
         engine->rootContext()->setContextProperty("displaySettings", display.get());

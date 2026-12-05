@@ -262,7 +262,11 @@ Window {
             subtitleTrackPicker.handleCommand(command)
             return
         }
-        if (kodiMedia.playbackActive) {
+        if (kodiMedia.playbackInBackground && command === inputManager.playPause) {
+            kodiMedia.playbackControl("pause")
+            return
+        }
+        if (kodiMedia.playbackActive && !kodiMedia.playbackInBackground) {
             if (command === inputManager.home) kodiMedia.playbackControl("home")
             else if (command === inputManager.back) kodiMedia.playbackControl("stop")
             else if ((command === inputManager.menu || command === inputManager.confirm)

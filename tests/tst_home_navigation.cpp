@@ -3614,11 +3614,11 @@ HomeNavigationTests::studioRemoteGesturesCollisionsAndAnchors()
           InputManager::NavigateDown,
           InputManager::Confirm}},
         {"catalog", {InputManager::Search}},
-        {"noRoom",
+        {"move",
          {InputManager::Search,
           InputManager::NavigateRight,
           InputManager::Confirm,
-          InputManager::Confirm}} // App row is larger than this 4-column fixture.,
+          InputManager::Confirm}} // App row now fits the four-column fixture.,
     };
     for (const auto& entry : cancelCases)
     {

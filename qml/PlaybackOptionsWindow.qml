@@ -33,7 +33,7 @@ Window {
     // Keep Play centered even when the current title has no neighbors.
     readonly property var transportSlots: ({view: -3, audio: -2, previous: -1, pause: 0,
         audiooffset: 1, speed: 2, subtitleoffset: 3, chapters: 4,
-        shuffle: 1, repeat: 2, musicsettings: 3, next: 5, subtitles: 6, info: 7, stop: 8})
+        shuffle: 1, repeat: 2, musicsettings: 3, next: 5, subtitles: 6, info: 7, stop: 8, background: 9})
     readonly property var rows:{
         if(waitingAdjacent)return [{label:qsTr("Opening the adjacent title…"),kind:"none"}]
         if(mode==="info")return []
@@ -85,7 +85,10 @@ Window {
         if(["off","one","all"].includes(options.repeat))
             controls.push({label:options.repeat==="off"?qsTr("Repeat off"):options.repeat==="one"?qsTr("Repeat one"):qsTr("Repeat all"),
                            symbol:"↻",kind:"repeat",value:options.repeat==="off"?"one":options.repeat==="one"?"all":"off"})
-        if(kodiClient.playbackMediaType==="song")controls.push({label:qsTr("Music settings"),symbol:"♫",page:"musicsettings"})
+        if(kodiClient.playbackMediaType==="song"){
+            controls.push({label:qsTr("Music settings"),symbol:"♫",page:"musicsettings"})
+            controls.push({label:qsTr("Browse while listening"),symbol:"⌂",control:"background"})
+        }
         if(kodiClient.playbackMediaType!=="song")controls=controls.concat([{label:qsTr("Audio tracks"),symbol:"♪",page:"audio"},{label:qsTr("Audio offset"),symbol:"±",page:"audiooffset"},{label:qsTr("Playback speed"),symbol:"⏩",page:"speed"},{label:qsTr("Subtitle delay"),symbol:"◐",page:"subtitleoffset"},{label:qsTr("Chapters"),symbol:"📑",page:"chapters"},{label:qsTr("Subtitles"),symbol:"CC",page:"subtitles"},{label:qsTr("Picture size"),symbol:"▣",page:"view"}])
         return controls.concat([{label:qsTr("Stop and return"),symbol:"■",control:"stop"}])
     }
@@ -193,6 +196,7 @@ Window {
                     if(kodiClient.playAdjacent(row.adjacent)){selectedIndex=0;refreshTimer.stop()}else waitingAdjacent=false
                 }
             }
+            else if(row.control==="background"){if(kodiClient.backgroundAudio())closeControls(false)}
             else if(row.control){kodiClient.playbackControl(row.control);if(row.control==="stop")closeControls(false)}
             else if(row.kind==="offset"){kodiClient.setAudioOffset(kodiClient.audioOffset+row.value);selectedIndex=1}
             else if(row.kind==="speed")kodiClient.setPlaybackSpeed(row.value)
@@ -208,6 +212,8 @@ Window {
         list.positionViewAtIndex(selectedIndex,ListView.Contain)
     }
     onVisibleChanged:if(!visible){pendingConfirm=false;clearSeek();refreshTimer.stop();if(restoreVideo && kodiClient.playbackActive)kodiClient.requestVideoPresentation()}
+    // Reclaim keyboard input after the compositor grants focus to this separate window.
+    onActiveChanged: if(active && visible)body.forceActiveFocus()
     Connections {
         target:root.kodiClient
         function onPlaybackOptionsRequested(){root.showControls()}

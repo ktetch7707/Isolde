@@ -1000,9 +1000,10 @@ StudioSession::orderRemovePage(const QString& id, QJsonArray& pages)
 bool
 StudioSession::executeAddResolvedPlaced(const QString& operation, const QVariantMap& a, const QString& pageId)
 {
-    if (a.contains("enableScrolling") && a.value("enableScrolling").metaType().id() != QMetaType::Bool)
+    if ((a.contains("enableScrolling") && a.value("enableScrolling").metaType().id() != QMetaType::Bool) ||
+        (a.contains("enableOverlap") && a.value("enableOverlap").metaType().id() != QMetaType::Bool))
     {
-        setError(tr("Choose whether this page scrolls."));
+        setError(tr("Choose valid scrolling and overlap options."));
         return false;
     }
     auto configuration = a.value("configuration").toMap();
@@ -1026,7 +1027,8 @@ StudioSession::executeAddResolvedPlaced(const QString& operation, const QVariant
                                            a.value("categoryId").toString(),
                                            a.value("parentId").toString(),
                                            configuration,
-                                           a.value("enableScrolling", false).toBool());
+                                           a.value("enableScrolling", false).toBool(),
+                                           a.value("enableOverlap", false).toBool());
     if (!proposal.value("valid").toBool())
     {
         setError(proposal.value("reason").toString());

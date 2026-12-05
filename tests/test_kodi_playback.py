@@ -14,6 +14,111 @@ spec.loader.exec_module(module)
 
 
 class PlaybackTests(unittest.TestCase):
+    def test_listening_chart_opens_ranked_native_queue_at_selected_song(self):
+        """Keep every visible ranked song in Kodi's audio queue and recover it after a refused open."""
+        player = module.Playback(None, None, managed=True)
+        previous = [("song", 5, "/fixture/old.flac")]
+        ranked = [("song", 12, "/fixture/first.flac"), ("song", 8, "/fixture/second.flac")]
+        params = {"chartSongs": [12, 8], "selectedSong": 8}
+        with (patch.object(player, "rpc", side_effect=lambda method, _=None: "OK" if method == "Player.Open" else []) as rpc,
+              patch.object(player, "resolve_queue_items", return_value=ranked) as resolve,
+              patch.object(player, "library_queue", return_value=previous),
+              patch.object(player, "replace_library_queue") as replace,
+              patch.object(player, "track_native_queue", return_value={"state": "starting"}) as track):
+            with self.assertRaises(ValueError):
+                player.play_listening_chart(dict(params, selectedSong=5))
+            replace.assert_not_called()
+            self.assertEqual(player.play_listening_chart(params), {"state": "starting"})
+            resolve.assert_called_once_with([{"kind": "song", "id": 12}, {"kind": "song", "id": 8}], True)
+            replace.assert_called_once_with(ranked, True)
+            self.assertEqual(rpc.call_args.args[0], "Player.Open")
+            self.assertEqual(rpc.call_args.args[1]["item"], {"playlistid": 0, "position": 1})
+            track.assert_called_once_with(ranked, 1)
+            replace.reset_mock()
+            rpc.side_effect = lambda method, _=None: "Failed" if method == "Player.Open" else []
+            with self.assertRaises(ValueError):
+                player.play_listening_chart(params)
+            self.assertEqual([call.args for call in replace.call_args_list], [(ranked, True), (previous, True)])
+
+    def test_audio_queue_page_and_revision_preserve_duplicate_song_slots(self):
+        """Keep duplicate slots stable and protect the current track during live edits."""
+        with tempfile.TemporaryDirectory() as temporary:
+            song = Path(temporary) / "fixture.flac"
+            song.touch()
+            queue = [11, 12, 11]
+            active = False
+
+            def execute(raw):
+                """Use queue zero and simulate Kodi's native duplicate-preserving swap."""
+                request = json.loads(raw)
+                method, params = request["method"], request["params"]
+                if method == "Playlist.GetItems":
+                    self.assertEqual(params["playlistid"], 0)
+                    result = {"items": [{"type": "song", "id": value, "file": str(song), "label": str(value)}
+                                        for value in queue],
+                              "limits": {"start": 0, "end": len(queue), "total": len(queue)}}
+                elif method == "Playlist.Swap":
+                    self.assertEqual(params["playlistid"], 0)
+                    first, second = params["position1"], params["position2"]
+                    queue[first], queue[second] = queue[second], queue[first]
+                    result = "OK"
+                elif method == "Player.GetItem":
+                    result = {"item": {"type": "song", "id": queue[0]}}
+                elif method == "Player.GetProperties":
+                    result = {"playlistid": 0, "position": 0, "shuffled": False}
+                else:
+                    self.assertEqual(method, "Player.GetActivePlayers")
+                    result = [{"type": "audio", "playerid": 0}] if active else []
+                return json.dumps({"result": result})
+
+            player = module.Playback(execute, lambda _: None, managed=True)
+            page = player.audio_queue_page({"start": 0, "end": 50})
+            self.assertEqual([(item["songid"], item["queueIndex"]) for item in page["audioqueue"]],
+                             [(11, 0), (12, 1), (11, 2)])
+            move = {"index": 1, "direction": 1, "revision": page["queueRevision"]}
+            self.assertEqual(player.move_audio_queue(move), {"moved": True})
+            self.assertEqual(queue, [11, 11, 12])
+            with self.assertRaises(ValueError):
+                player.move_audio_queue(move)
+            self.assertEqual(queue, [11, 11, 12])
+            active = True
+            player.media_type, player.movie = "song", 11
+            player.ordered_video_queue = player.library_queue(True)
+            page = player.audio_queue_page({"start": 0, "end": 50})
+            self.assertEqual([item["queueMovable"] for item in page["audioqueue"]], [False, True, True])
+            with self.assertRaises(ValueError):
+                player.move_audio_queue({"index": 1, "direction": -1, "revision": page["queueRevision"]})
+            player.move_audio_queue(dict(move, revision=page["queueRevision"]))
+            self.assertEqual(queue, [11, 12, 11])
+            self.assertEqual(player.ordered_video_queue, player.library_queue(True))
+
+    def test_listening_threshold_ignores_seeks_pauses_and_duplicate_observations(self):
+        """Record each qualifying owned play once, measuring progress rather than the seek position."""
+        elapsed = 0
+        player = module.Playback(None, None, clock=lambda: elapsed)
+        seen = []
+        player.record_listening = lambda song: seen.append(song) is None
+        player.movie = 11
+        player.observe_listening(0, 12, 1)
+        elapsed = 1
+        player.observe_listening(5, 12, 1)
+        elapsed = 10
+        player.observe_listening(5, 12, 0)
+        for position in range(6, 11):
+            elapsed += 1
+            player.observe_listening(position, 12, 1)
+        self.assertEqual(seen, [])
+        elapsed += 1
+        player.observe_listening(11, 12, 1)
+        player.observe_listening(12, 12, 1)
+        self.assertEqual(seen, [11])
+        player.generation += 1
+        player.observe_listening(0, 12, 1)
+        for position in range(1, 7):
+            elapsed += 1
+            player.observe_listening(position, 12, 1)
+        self.assertEqual(seen, [11, 11])
+
     def test_audio_queue_never_touches_the_video_queue_or_accepts_a_movie(self):
         """Confirm songs append in order, including duplicates, only in Kodi queue zero."""
         with tempfile.TemporaryDirectory() as temporary:
@@ -26,7 +131,8 @@ class PlaybackTests(unittest.TestCase):
                 request = json.loads(raw)
                 method, params = request["method"], request["params"]
                 if method == "AudioLibrary.GetSongDetails":
-                    self.assertEqual(params, {"songid": 11, "properties": ["file"]})
+                    self.assertIn(params["songid"], (11, 12))
+                    self.assertEqual(params["properties"], ["file"])
                     result = {"songdetails": {"file": str(song)}}
                 elif method == "Player.GetActivePlayers":
                     result = []
@@ -34,6 +140,10 @@ class PlaybackTests(unittest.TestCase):
                     self.assertEqual(params["playlistid"], 0)
                     result = {"items": [{"type": "song", "id": ident, "file": str(song)} for ident in queue],
                               "limits": {"start": 0, "end": len(queue), "total": len(queue)}}
+                elif method == "Playlist.Clear":
+                    self.assertEqual(params["playlistid"], 0)
+                    queue.clear()
+                    result = "OK"
                 else:
                     self.assertEqual(method, "Playlist.Add")
                     self.assertEqual(params["playlistid"], 0)
@@ -49,6 +159,8 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual(player.append_video_queue([{"kind": "song", "id": 11}] * 2, audio=True),
                              {"appended": True, "count": 2, "queue": "audio"})
             self.assertEqual(queue, [11, 11, 11])
+            player.append_video_queue([{"kind": "song", "id": 12}], audio=True, play_next=True)
+            self.assertEqual(queue, [12, 11, 11, 11])
 
     def test_picture_player_only_starts_and_controls_a_granted_folder(self):
         """Require a real picture acknowledgement before allowing navigation and Stop."""
@@ -207,11 +319,15 @@ class PlaybackTests(unittest.TestCase):
             translatePath=lambda path: path,
             File=lambda _: self.fail("Callback test must not request an image"),
         )
+        def record_listening(_song):
+            """This callback-only fixture never credits a verified audio play."""
+            self.fail("The idle service must not record listening")
         modules = {"xbmc": fake, "xbmcvfs": vfs,
                    "bridge": types.SimpleNamespace(LocalBridge=Bridge), "playback": types.SimpleNamespace(Playback=Player),
                    "artwork": types.SimpleNamespace(Artwork=lambda *args: None),
                    "sources": types.SimpleNamespace(Sources=lambda *args: None),
-                   "playlists": types.SimpleNamespace(Playlists=lambda *args: None)}
+                   "playlists": types.SimpleNamespace(
+                       Playlists=lambda *args: types.SimpleNamespace(record_listening=record_listening))}
         with patch.dict(sys.modules, modules):
             runpy.run_path(str(Path(__file__).resolve().parents[1] / "kodi/service.isolde.bridge/service.py"))
         self.assertEqual(events, ["pump", "pause", "pump", "closed"])
@@ -626,6 +742,12 @@ class PlaybackTests(unittest.TestCase):
         self.assertIn(("Player.Seek", {"playerid": 1, "value": {"step": "smallforward"}}), self.calls)
         self.player.control("backward")
         self.assertIn(("Player.Seek", {"playerid": 1, "value": {"step": "smallbackward"}}), self.calls)
+        # Check that hiding occurs before the command that returns Kodi to its menu.
+        def check_hidden_before_stop(raw):
+            if json.loads(raw)["method"] == "Player.Stop":
+                self.assertEqual(self.builtins[-1], "Minimize")
+            return self.execute(raw)
+        self.player.execute = check_hidden_before_stop
         result = self.player.control("home")
         self.assertEqual(result, {"state": "ended", "home": True, "canPause": False, "canSeek": False, "naturalEnd": False})
         self.assertEqual(self.builtins, ["ActivateWindow(fullscreenvideo)", "Minimize"])

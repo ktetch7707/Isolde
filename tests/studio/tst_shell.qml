@@ -82,11 +82,15 @@ Item {
         property string errorString: ""
         property var pageIds: []
         property var photoUrls: []
-        function setPageIds(ids){pageIds=ids.slice();return true}
+        function setPageIds(ids,activate){pageIds=ids.slice();if(activate)mode="pages";return true}
     }
     Component {id:audioComponent;App.AudioSettingsView {width:800;height:600}}
     Component {id:ambientComponent;App.AmbientSettingsView {width:800;height:600}}
     Component {id:ambientScreenComponent;App.AmbientScreen {width:1280;height:720;settings:ambientSettings}}
+    Component {id:screensaverPagePickerComponent;App.ScreensaverPagePicker {
+        width:800;height:600;z:1;layoutModel:homeLayout;settingsModel:ambientSettings
+        Rectangle {anchors.fill:parent;z:-1;color:"#0d0f16"}
+    }}
     TestCase {
         name:"ShellAppearance";when:windowShown
         property var editor:null
@@ -288,6 +292,54 @@ Item {
             settings.handleCommand(inputManager.back);verify(!settings.pagePickerOpen)
             compare(ambientSettings.pageIds.length,2)
             ambientSettings.pageIds=["removed-page"];settle();compare(screen.currentPage,null)
+            ambientSettings.pageIds=[];ambientSettings.mode="slideshow"
+        }
+        // Confirm per-skin page selection, full-bleed geometry and opt-in for interactive components.
+        function test_screensaver_links_to_full_bleed_studio_page() {
+            verify(studioFixture.reset(false,false))
+            const safe=homeLayout.createPage("Photo wall","blank")
+            const unsafe=homeLayout.createPage("Movie wall","blank")
+            verify(safe.length>0 && unsafe.length>0)
+            const session=homeLayout.beginStudio()
+            verify(!!session)
+            const grid={columns:4,rows:3,mode:"screen",margin:0,gap:0,overlap:true,snap:true}
+            verify(session.execute("pagePatch",{scope:"composition",value:{margin:0,gap:0,grid:grid}},safe),session.errorString)
+            verify(session.execute("addResolved",{type:"slideshow",placement:{x:0,y:0,width:4,height:3}},safe),session.errorString)
+            verify(session.execute("addResolved",{type:"clock",placement:{x:3,y:0,width:1,height:1}},safe),session.errorString)
+            verify(session.execute("addResolved",{type:"looping-video",placement:{x:0,y:0,width:1,height:1}},safe),session.errorString)
+            verify(session.execute("addResolved",{type:"tv-guide",placement:{x:0,y:0,width:4,height:2}},unsafe),session.errorString)
+            verify(session.apply(),session.errorString)
+            session.invalidate()
+            const picker=createTemporaryObject(screensaverPagePickerComponent,parent)
+            verify(!!picker)
+            const choices=findChild(picker,"screensaverPageChoices")
+            tryVerify(()=>!!choices.currentItem)
+            verify(choices.currentItem.height>0)
+            verify(choices.currentItem.border.color.a>0)
+            if(studioFixture.artifacts)grabImage(picker).save(studioFixture.artifacts+"/studio-test-screensaver-page-choices.png")
+            picker.choose(picker.pages.findIndex(page=>page.id===safe))
+            compare(picker.pendingPageId,"")
+            compare(ambientSettings.mode,"pages")
+            compare(ambientSettings.pageIds,[safe])
+            const screen=createTemporaryObject(ambientScreenComponent,parent,{active:true,staticPreview:true})
+            verify(!!screen)
+            const model=homeLayout.pageModel(safe)
+            const slide=model.items.find(item=>item.family==="slideshow")
+            tryVerify(()=>!!findChild(screen,"placed-"+slide.id))
+            const rendered=findChild(screen,"placed-"+slide.id)
+            compare(rendered.mapToItem(screen,0,0),Qt.point(0,0))
+            compare(rendered.width,screen.width)
+            compare(rendered.height,screen.height)
+            picker.choose(picker.pages.findIndex(page=>page.id===unsafe))
+            compare(picker.pendingPageId,unsafe)
+            tryCompare(choices,"count",2)
+            if(studioFixture.artifacts)grabImage(picker).save(studioFixture.artifacts+"/studio-test-screensaver-confirmation.png")
+            picker.handleCommand(inputManager.back)
+            compare(ambientSettings.pageIds,[safe])
+            picker.choose(picker.pages.findIndex(page=>page.id===unsafe))
+            picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            compare(ambientSettings.pageIds,[unsafe])
             ambientSettings.pageIds=[];ambientSettings.mode="slideshow"
         }
         function test_shell_inspector_source_override_reset_and_cancel_are_private(){

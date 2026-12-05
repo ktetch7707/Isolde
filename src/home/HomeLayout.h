@@ -178,6 +178,12 @@ class HomeLayout final : public QObject
     skins() const;
     // Expose asset-free starter designs for the new-page chooser.
     Q_INVOKABLE QVariantList pageStarterChoices() const;
+    Q_INVOKABLE QObject*
+    openQuickSetupPreview(const QString& id, const QVariantMap& colors);
+    Q_INVOKABLE bool
+    applyQuickSetup(const QString& id, const QVariantMap& colors);
+    Q_INVOKABLE bool
+    undoQuickSetup();
     Q_INVOKABLE QString
     saveSkin(const QString& name);
     QString activeSkinId() const;
@@ -309,6 +315,8 @@ class HomeLayout final : public QObject
     wallpaperSource() const;
     Q_INVOKABLE QString
     resolveArtwork(const QString& relative) const;
+    Q_INVOKABLE QString ambientMediaDirectory() const;
+    Q_INVOKABLE QVariantList ambientMediaChoices(const QString& kind, const QString& album = {}) const;
     Q_INVOKABLE QVariantList
     captureArtworkChoices() const;
     Q_INVOKABLE QString
@@ -426,7 +434,8 @@ class HomeLayout final : public QObject
     QString
     skinDirectory() const;
     QJsonObject
-    skinSnapshot(const QString& id) const;
+    skinSnapshot(const QString& id, bool includeDeleted = false) const;
+    QByteArray refreshStarterPageLayouts(const QByteArray& data) const;
     bool writeSkinSnapshot(const QString& id, const QString& name);
     QVariantMap
     componentPresentation(const QVariantMap& authored) const;
@@ -438,6 +447,8 @@ class HomeLayout final : public QObject
     applySkinWrapSinglePage(QJsonObject document, const QJsonArray& mergedPages, const QByteArray& previous);
     bool
     applySkinValidateArtwork(QJsonObject& document, const QJsonObject& assets) const;
+    static QVariantMap
+    quickSetupTheme(const QVariantMap& colors);
     static bool
     isValidSkin(const QJsonObject& skin);
     bool
@@ -612,6 +623,7 @@ class HomeLayout final : public QObject
     HomeLayout* m_owner = nullptr;
     QString m_pageId;
     QString m_activeSkinId = QStringLiteral("builtin-default");
+    QByteArray m_quickSetupUndo;
     QString m_skinEditorId, m_skinEditorName;
     HomeLayout* m_skinEditor = nullptr;
     HomeLayout* m_skinPreview = nullptr;

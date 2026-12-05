@@ -80,6 +80,51 @@ Item {
     required property color backgroundEnd
     required property real tileRoundness
     property var appearance: ({})
+    property var componentContexts: ({})
+    property var componentFilters: ({})
+    // Filters owned by a bound group apply only to its descendant shelves.
+    function componentFilterFor(item) {
+        let id=item && item.id || "", parent=item && item.parentId || ""
+        if(componentFilters[id])return componentFilters[id]
+        for(let depth=0;parent && depth<8;++depth){
+            if(componentFilters[parent])return componentFilters[parent]
+            const ancestor=(items || []).find(entry=>entry.id===parent)
+            parent=ancestor?ancestor.parentId || "":""
+        }
+        return {}
+    }
+    // Cycle a bound filter without writing or changing provider-owned data.
+    function applyComponentFilter(owner,value) {
+        const binding=((owner.bindings || {}).appliedFilters || "")
+        const targets=Array.isArray(binding)?binding:[binding]
+        if(!targets.filter(Boolean).length)return false
+        const next=Object.assign({},componentFilters)
+        for(const target of targets.filter(Boolean))
+            next[target]=Object.assign({},next[target] || {},{libraryView:value})
+        componentFilters=next
+        updateComponentContext(owner.id,null,{filters:next[targets.filter(Boolean)[0]]})
+        return true
+    }
+    // Publish provider-confirmed selection state for independently placed consumers.
+    function updateComponentContext(id,item,context) {
+        const next=Object.assign({},componentContexts)
+        next[id]=Object.assign({},context || {},{item:item || null})
+        componentContexts=next
+    }
+    // Drop stale bound state when the source component unmounts.
+    function clearComponentContext(id) {
+        const next=Object.assign({},componentContexts);delete next[id];componentContexts=next
+    }
+    // Resolve stable authored identities while keeping broken bindings visibly empty.
+    function boundContext(item) {
+        const bindings=(item && item.bindings) || {}
+        const result={}
+        for(const key of ["focusedItem","selectedItem","activeDestination","appliedFilters"])
+            result[key]=Array.isArray(bindings[key])
+                ? bindings[key].map(id=>componentContexts[id] || null)
+                : bindings[key]?(componentContexts[bindings[key]] || null):null
+        return result
+    }
     property var composition: ({})
     property var grid: ({})
     property var placements: []
@@ -178,15 +223,34 @@ Item {
     readonly property var headerControlLabels:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerLabels || {}):({})
     readonly property var headerControlIcons:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerIcons || {}):({})
     readonly property var headerControlActions:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerActions || {}):({})
+    readonly property var headerWidgetControls:typeof homeLayout!=="undefined" && homeLayout?(homeLayout.studioOptions.headerWidgetControls || {}):({})
     readonly property var legacyHeaderControls:visibleHeaderControls(composition.headerControls || ["settings","edit"])
     readonly property int headerSourceCount:{const revision=sourceProvider?sourceProvider.revision:0;return sourceProvider?sourceProvider.projected(menuActiveId,"header-sources",true,sourceWorkflow).length:0}
     // Use the packaged label for authored shortcuts and keep the Sources count live.
     function headerControlLabel(control){
+        const button=headerPageButton(control)
+        if(button)return (button.presentation || {}).visibleLabel || button.name
         if(control==="sources")return (headerControlLabels.sources || "Sources")+(headerSourceCount?" · "+headerSourceCount:"")
         return headerControlLabels[control] || (control==="edit"?editLabel:control==="search"?"Search":"Settings")
     }
+    // Resolve shortcuts against live page items so edits and removals take effect everywhere.
+    function headerPageButton(control){
+        if(!control.startsWith("button:"))return null
+        return items.find(item=>item.id===control.slice(7) && item.componentType==="button" && item.actions && item.actions.length) || null
+    }
+    // Keep header icons in sync with their source button.
+    function headerControlIcon(control){
+        const button=headerPageButton(control)
+        return button?(button.presentation || {}).icon || "arrow-right":headerControlIcons[control] || ""
+    }
     // Send configured shortcuts through the same action boundary as page buttons.
     function activateHeaderControl(control){
+        const button=headerPageButton(control)
+        if(button){
+            if(unavailableReason(button))settingsRequested(1)
+            else actionActivated({actions:button.actions},"header-"+control)
+            return
+        }
         if(control==="sources" && sourceProvider)sourceProvider.requestSource("")
         const action=headerControlActions[control]
         if(action)actionActivated(action,"header-"+control)
@@ -196,6 +260,7 @@ Item {
     property var appProvider:typeof appRegistry!=="undefined"?appRegistry:null
     property var collectionDefaults:typeof homeLayout!=="undefined"?homeLayout.studioOptions.componentPresets || ({}):({})
     property bool previewOnly:false
+    property bool ambientPlayback:false
     property bool freezeData:false
     property bool samplePreview:false
     property var sampleItems:[]
@@ -218,7 +283,10 @@ Item {
     }
     property string editLabel: "Edit Home"
     property bool showEditHeaderControl: true
-    function visibleHeaderControls(controls){return (controls || []).filter(control=>showEditHeaderControl || control!=="edit")}
+    function visibleHeaderControls(controls){return (controls || []).filter(control=>(showEditHeaderControl || control!=="edit")
+        && (!control.startsWith("button:") || headerPageButton(control))
+        && (editMode || !headerWidgetControls[control] || items.some(item=>
+            (item.presentation || {}).libraryKind===headerWidgetControls[control].libraryKind)))}
     function focusRecoveryHeader(){
         const controls=composition.enabled?composed.headerControls:legacyHeaderControls
         recoveryIndex=Math.max(0,controls.indexOf("settings"))

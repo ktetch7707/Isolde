@@ -92,7 +92,15 @@ Item {
         focusedLibrary=widgets[activeWidget || sectionActionId || ((host.items || [])[host.focusedIndex] || {}).id] || null
     }
     readonly property var featuredMovie:!host.editMode && focusedLibrary && focusedLibrary.featuredItem || null
-    readonly property var featuredStyle:featuredMovie && focusedLibrary.style || ({})
+    // Older demo fixtures embedded a notice ahead of Kodi's actual synopsis.
+    readonly property string featuredSynopsis: (featuredMovie?.plot || "").replace(
+        /^STUDIO DEMO CLIP — synthetic video(?:, not the feature film or episode)?\.\s*/, "")
+    readonly property var featuredStyle:{
+        if(!featuredMovie)return ({})
+        const id=activeWidget || sectionActionId || ((host.items || [])[host.focusedIndex] || {}).id
+        const item=(host.items || []).find(entry=>entry.id===id)
+        return item && item.presentation || ({})
+    }
     readonly property string featuredBackground:featuredStyle.libraryHeroBackground || "theme"
     // Blend sampled hues toward the page's own lightness so themes keep readable text.
     function tintWithArtwork(base, paint, strength) {
@@ -170,7 +178,13 @@ Item {
         for(let depth=0;item && item.parentId && depth<4;++depth)item=(host.items || []).find(i=>i.id===item.parentId)
         if(item && item.placement)revealPlacement(item.placement,item.categoryId || "")
     }
-    function settleRuntimeFocus(){const generation=navigationGeneration;if(scrollingPage && !host.editMode)Qt.callLater(()=>{if(root && generation===root.navigationGeneration)revealFocusedPlacement()})}
+    function settleRuntimeFocus(){
+        const generation=navigationGeneration
+        if(scrollingPage && !host.editMode)Qt.callLater(()=>{
+            if(root && generation===root.navigationGeneration && typeof root.revealFocusedPlacement==="function")
+                root.revealFocusedPlacement()
+        })
+    }
     function editorViewport(){return {y:content.contentY,navigationX:navigationStrip.contentX}}
     function restoreEditorViewport(state){if(!state)return;content.cancelFlick();content.contentY=state.y;navigationStrip.cancelFlick();navigationStrip.contentX=state.navigationX}
     readonly property bool placementMode: {
@@ -407,7 +421,28 @@ Item {
         const control = headerControls[index]
         if (control === undefined) return
         if(host.editMode){host.editHeaderSelected(control);return}
+        const target=host.headerWidgetControls[control]
+        if(target){
+            const entry=focusEntries().find(candidate=>(host.items || []).some(item=>item.id===candidate.id &&
+                (item.presentation || {}).libraryKind===target.libraryKind))
+            if(!entry)return
+            selectContentForHeaderShortcut(entry)
+            return
+        }
         host.activateHeaderControl(control)
+    }
+    // Reveal a scoped library before opening its options, including shelves below the viewport.
+    function selectContentForHeaderShortcut(entry){
+        host.recoveryFocused=false
+        navigationFocused=false
+        focusEntry(entry)
+        revealFocusedPlacement()
+        const generation=navigationGeneration
+        Qt.callLater(()=>{
+            if(generation!==navigationGeneration || currentFocusEntry(focusEntries())?.id!==entry.id)return
+            const widget=widgets[entry.id]
+            if(widget && widget.openLibraryOptions){activeWidget=entry.id;widget.openLibraryOptions()}
+        })
     }
     function focusEntry(entry) {
         if(!entry)return
@@ -470,6 +505,7 @@ Item {
         const direction = FocusNavigation.directionFor(command, inputManager)
         if (!direction) previousFocusMove = null
         if (host.recoveryFocused || navigationFocused) activeWidget = ""
+        const wasEngaged = !!activeWidget
         if (activeWidget) {
             const widget = widgets[activeWidget]
             if (widget && widget.handleCommand(command)) return
@@ -503,11 +539,14 @@ Item {
         if (!current) { focusHeaderAtEdge(bottomNavigation); return }
         const focusedItem=(host.items || []).find(i=>i.id===current.id)
         const pageMenu=focusedItem && focusedItem.family==="page-menu"
-        if((current.widget || focusedItem && (focusedItem.componentType==="library" || focusedItem.appCollection || ["page-menu","carousel","detected-sources","source-notice"].indexOf(focusedItem.family)>=0)) && widgets[current.id]
-            && (command===inputManager.navigateLeft || command===inputManager.navigateRight || command===inputManager.confirm || focusedItem && ["detected-sources","source-notice"].indexOf(focusedItem.family)>=0 && command===inputManager.menu || pageMenu && (command===inputManager.navigateUp || command===inputManager.navigateDown))) {
+        const shelfMenu=focusedItem && focusedItem.componentType==="library" && (focusedItem.presentation || {}).libraryMenuActions===true
+        // A shelf revealed by scrolling may mount after focus moves. Let its first Down reach its rows.
+        const verticalMusic=widgets[current.id] && widgets[current.id].verticalMusicList
+        if(!wasEngaged && (current.widget || focusedItem && (focusedItem.componentType==="library" || focusedItem.appCollection || ["page-menu","carousel","detected-sources","source-notice"].indexOf(focusedItem.family)>=0)) && widgets[current.id]
+            && (command===inputManager.navigateLeft || command===inputManager.navigateRight || command===inputManager.confirm || (shelfMenu || focusedItem && ["detected-sources","source-notice"].indexOf(focusedItem.family)>=0) && command===inputManager.menu || (pageMenu || verticalMusic) && (command===inputManager.navigateUp || command===inputManager.navigateDown))) {
             activeWidget=current.id
             const handled=widgets[current.id].handleCommand(command)
-            if(!pageMenu || handled)return
+            if(handled || !direction && !pageMenu)return
             activeWidget=""
         }
         if (command === inputManager.confirm) {
@@ -515,6 +554,11 @@ Item {
             if (current.sectionAction) { const section = visibleSections.find(s => "section-"+s.id === current.id); if (section) root.activateSection(section); return }
             const item = host.items[host.itemIndex(current.id)]
             if(item && (item.componentType==="library" || item.appCollection || ["page-menu","carousel","page-panel"].includes(item.family))){const widget=widgets[item.id];if(widget && (!widget.canEngage || widget.canEngage())){activeWidget=item.id;widget.engage()}return}
+            if(item && ["dialog","drawer"].includes(item.family)){
+                const widget=widgets[item.id]
+                if(widget && (!widget.canEngage || widget.canEngage())){activeWidget=item.id;widget.engage()}
+                return
+            }
             if(item && item.componentType==="container"){
                 const children=(host.items || []).filter(i=>(i.parentId || "")===item.id && host.focusable(i))
                 if(children.length){activeGroup=item.id;host.focusedIndex=host.itemIndex(children[0].id)}
@@ -525,6 +569,15 @@ Item {
             return
         }
         if (!direction) return
+        const authored=(focusedItem && focusedItem.focusTargets || {})[direction]
+        if(authored){
+            const explicit=entries.find(entry=>entry.id===authored)
+            if(explicit){
+                previousFocusMove={from:current.id,to:explicit.id,direction:direction}
+                focusEntry(explicit)
+                return
+            }
+        }
         const group = activeGroup ? host.items.find(item => item.id === activeGroup) : null
         const wrap = group && !!((group.presentation || {}).layout || {}).wrap
         const vertical = direction === "up" || direction === "down"
@@ -576,7 +629,7 @@ Item {
                 anchors.left:parent.left;anchors.leftMargin:12*root.unit;anchors.verticalCenter:parent.verticalCenter
                 width:parent.width*.52;spacing:12*root.unit
                 Text {objectName:"focusedLibraryTitle";width:parent.width;text:root.featuredMovie?root.featuredMovie.title || root.featuredMovie.label || "":"";textFormat:Text.PlainText;elide:Text.ElideRight;color:host.appearance.textColor || "white";font.pixelSize:40*root.unit;font.weight:Font.DemiBold}
-                Text {objectName:"focusedLibrarySynopsis";width:parent.width;text:root.featuredMovie?root.featuredMovie.plot || "":"";textFormat:Text.PlainText;wrapMode:Text.WordWrap;maximumLineCount:4;elide:Text.ElideRight;color:host.appearance.textColor || "white";font.pixelSize:19*root.unit}
+                Text {objectName:"focusedLibrarySynopsis";width:parent.width;text:root.featuredSynopsis;textFormat:Text.PlainText;wrapMode:Text.WordWrap;maximumLineCount:4;elide:Text.ElideRight;color:host.appearance.textColor || "white";font.pixelSize:19*root.unit}
                 Text {
                     width:parent.width;textFormat:Text.PlainText;elide:Text.ElideRight;color:host.appearance.mutedColor || "white";font.pixelSize:16*root.unit
                     text:{const movie=root.featuredMovie;return movie?[movie.year || "",movie.runtime>0?qsTr("%1 min").arg(Math.round(movie.runtime/60)):"",movie.rating>0?Number(movie.rating).toFixed(1):""].filter(Boolean).join("  ·  "):""}
@@ -585,6 +638,7 @@ Item {
         }
         Item {
             id: header;objectName:"pageHeader"; width: parent.width
+            visible: !host.ambientPlayback
             height: Math.max((root.headerStyle.height || (root.identityHeader ? 58 : 42))*root.unit,
                 clock.visible?clock.height+2*(root.headerStyle.padding || 0)*root.unit:0)
             y:root.headerStyle.position==="bottom"?parent.height-height:0
@@ -636,7 +690,7 @@ Item {
                             readonly property string displayMode:root.headerStyle.controlDisplay || (root.identityHeader?"both":"label")
                             readonly property real labelSpace:(displayMode==="both"?32+(root.headerStyle.iconSize || 23):16)*root.unit
                             width:Math.max((root.headerStyle.controlWidth || (root.identityHeader ? 120 : 100))*root.unit,
-                                displayMode!=="icon" && host.headerControlIcons[modelData]?controlLabel.implicitWidth+labelSpace:0)
+                                displayMode!=="icon" && host.headerControlIcon(modelData)?controlLabel.implicitWidth+labelSpace:0)
                             height:parent.height; radius:(root.headerStyle.radius===undefined?(root.identityHeader ? 26:12):root.headerStyle.radius)*root.unit
                             color:root.identityHeader ? "transparent" : host.appearance.surfaceColor || "#28262F"
                             border.width:(!host.editMode && host.recoveryFocused && host.recoveryIndex === index || host.editMode && host.editHeaderSelection===modelData)?(root.headerStyle.focusWidth || 2)*root.unit:0; border.color:root.headerStyle.focusColor || host.appearance.focusColor || "#BD8198"
@@ -644,7 +698,7 @@ Item {
                             Accessible.name:controlLabel.text
                             Accessible.focused:host.recoveryFocused && host.recoveryIndex===index
                             Accessible.onPressAction:{root.selectHeaderTarget(false,index);root.activateControl(index)}
-                            LineIcon { visible:parent.displayMode!=="label"; x:parent.displayMode==="icon"?(parent.width-width)/2:16*root.unit; anchors.verticalCenter:parent.verticalCenter; width:(root.headerStyle.iconSize || 23)*root.unit; height:width; name:host.headerControlIcons[modelData] || (modelData==="search"?"search":"settings"); ink:root.headerInk }
+                            LineIcon { visible:parent.displayMode!=="label"; x:parent.displayMode==="icon"?(parent.width-width)/2:16*root.unit; anchors.verticalCenter:parent.verticalCenter; width:(root.headerStyle.iconSize || 23)*root.unit; height:width; name:host.headerControlIcon(modelData) || (modelData==="search"?"search":"settings"); ink:root.headerInk }
                             SettingsUpdateBadge { anchors.top: parent.top; anchors.right: parent.right; z: 5; settingsTarget: modelData === "settings"; unit: root.unit }
                             Text { id:controlLabel; visible:parent.displayMode!=="icon";anchors.verticalCenter:parent.verticalCenter; x:parent.displayMode==="both"?(24+(root.headerStyle.iconSize || 23))*root.unit:(parent.width-width)/2
                                 width:Math.min(implicitWidth,Math.max(0,parent.width-((root.headerStyle.controlDisplay || (root.identityHeader?"both":"label"))==="both"?32+(root.headerStyle.iconSize || 23):16)*root.unit));elide:Text.ElideRight
@@ -668,8 +722,8 @@ Item {
             }
         }
         Flickable {
-            id:content; objectName:"composedContent"; width:parent.width; height:Math.max(0,parent.height-header.height-root.gap-featured.height); contentHeight:root.placementMode && !root.sectionMode ? root.pageContentHeight : grid.implicitHeight; clip:true
-            y:(root.bottomNavigation?0:header.height+root.gap)+featured.height
+            id:content; objectName:"composedContent"; width:parent.width; height:Math.max(0,parent.height-(header.visible?header.height+root.gap:0)-featured.height); contentHeight:root.placementMode && !root.sectionMode ? root.pageContentHeight : grid.implicitHeight; clip:true
+            y:(!header.visible || root.bottomNavigation?0:header.height+root.gap)+featured.height
             boundsBehavior:Flickable.StopAtBounds
             onYChanged:root.settleRuntimeFocus()
             onHeightChanged:root.settleRuntimeFocus()
@@ -786,7 +840,7 @@ Item {
                                 metrics:root.measureGrid(width,height,Object.assign({},root.grid,sectionView.style.grid || {}))
                                 items:visible?(sectionView.modelData.items || []).filter(i=>!!i.placement).map(i=>({item:Object.assign({},i,{presentation:Object.assign({},sectionView.style,i.presentation || {})}),placement:i.placement})):[]
                                 host:root.host;unit:root.unit
-                                runtimeFocusEnabled:!root.sectionActionId && !root.navigationFocused
+                                runtimeFocusEnabled:!host.ambientPlayback && !root.sectionActionId && !root.navigationFocused
                                 runtimeFocusId:root.runtimeContentId
                                 onActivated:item=>root.activatePlaced(item)
                                 onFocused:card=>root.revealCard(card)
@@ -824,6 +878,7 @@ Item {
                 visible:root.placementMode && !root.sectionMode
                 width:content.width;height:content.height
                 items:visible?root.viewportItems:[];metrics:root.placementCell;host:root.host;unit:root.unit
+                runtimeFocusEnabled:!host.ambientPlayback
                 runtimeFocusId:root.runtimeContentId
                 onActivated:item=>root.activatePlaced(item)
                 // Delegates can announce selection while the viewport's

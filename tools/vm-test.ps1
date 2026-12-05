@@ -13,6 +13,8 @@ param(
     [switch]$ReplayGuideFixtures,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$ReuseFullRun,
     [switch]$ApplyStorageRetention,
+    [switch]$DemoMusicGames,
+    [switch]$InspectDemoMusic,
     [switch]$Capture,
     [switch]$Storage,
     [ValidateRange(0,2147483647)][int]$OrphanVisualPid=0,
@@ -28,6 +30,8 @@ $ErrorActionPreference = 'Stop'
 if ($Diagnostic -and ($Action -ne 'Visual' -or $Installed)) { throw 'Diagnostic visuals are staged-only; installation/deployment is prohibited.' }
 if ($ManualTest -and ($Action -ne 'Deploy' -or -not $RunId)) { throw 'ManualTest requires Deploy and an existing build RunId.' }
 if ($ApplyStorageRetention -and ($Action -ne 'Configure' -or $ConfigureTarget -ne 'storage-capacity')) { throw 'ApplyStorageRetention requires Configure storage-capacity.' }
+if ($DemoMusicGames -and ($Action -ne 'Configure' -or $ConfigureTarget -ne 'kodi-demo-art')) { throw 'DemoMusicGames requires Configure kodi-demo-art.' }
+if ($InspectDemoMusic -and -not $DemoMusicGames) { throw 'InspectDemoMusic requires DemoMusicGames.' }
 if ($ResumeRunId -and ($Action -ne 'Test' -or $Suite -ne 'all' -or $ReuseFullRun)) { throw 'Campaign resumption requires Test -Suite all, without coverage reuse.' }
 if ($OrphanVisualPid -and $Action -ne 'Recover') { throw 'OrphanVisualPid is Recover-only.' }
 $validCases = @('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','episode-return','audio-display','lounge','pastel','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')
@@ -202,6 +206,8 @@ try {
             $demoHash = (Get-FileHash -LiteralPath $demoHelper -Algorithm SHA256).Hash.ToLowerInvariant()
             $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($demoHelper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/kodi-demo-art-$demoHash.py")) -TimeoutSeconds 30 -Log $transport
             $command += " --demo-art-helper-digest $demoHash"
+            if ($DemoMusicGames) { $command += ' --demo-music-games' }
+            if ($InspectDemoMusic) { $command += ' --inspect-demo-music' }
         }
         if ($Action -eq 'Configure' -and $ConfigureTarget -in @('artifacts','desktop-prompts','storage-capacity')) {
             $maintenanceFiles = @('tools/install-appliance.py','tools/vm-oracle.py','tools/vm-test.ps1','tools/build-managed-kodi.py','tests/test_vm_oracle.py','tools/store-acceptance.py','tools/home-reference-acceptance.py','tools/home-components-acceptance.py','tools/reference_collections.py','tests/tst_home_navigation.cpp','tools/guide_features.py','tools/guide_lifecycle.py','tools/guide-soak-acceptance.py','qml/OnScreenKeyboard.qml','CMakeLists.txt','config/studio-defaults.json','tests/fixtures/shell-theme-routes.json')
@@ -210,26 +216,45 @@ try {
                 "$hash  $relative"
             }
             $maintenanceManifest = Join-Path $local 'maintenance-files.sha256'
-            [IO.File]::WriteAllText($maintenanceManifest,($maintenanceLines -join "`n")+"`n",[Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText($maintenanceManifest, ($maintenanceLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
             $maintenanceHash = (Get-FileHash -LiteralPath $maintenanceManifest -Algorithm SHA256).Hash.ToLowerInvariant()
             $bundle = "$guestHome/isolde-oracle/bin/maintenance-$driverHash-$maintenanceHash"
             $null = Invoke-OracleProcess -File ssh.exe -Arguments ($sshArgs + "mkdir -p $bundle/tools $bundle/tests $bundle/qml $bundle/config $bundle/tests/fixtures") -TimeoutSeconds 25 -Log $transport
             foreach ($relative in $maintenanceFiles) {
-                $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @((Join-Path $repo $relative),"isolde-dev@127.0.0.1:$bundle/$relative")) -TimeoutSeconds 30 -Log $transport
+                $sourceFile = Join-Path $repo $relative
+                $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($sourceFile,"isolde-dev@127.0.0.1:$bundle/$relative")) -TimeoutSeconds 30 -Log $transport
             }
             $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($maintenanceManifest,"isolde-dev@127.0.0.1:$bundle/files.sha256")) -TimeoutSeconds 30 -Log $transport
             $command += " --maintenance-tests-digest $maintenanceHash"
         }
         if ($WaitSeconds) { $command += " --wait-seconds $WaitSeconds" }
-        $seconds = if ($Action -eq 'Provision') { 2400 } elseif ($Action -eq 'Test') { 2100 } elseif ($ManualTest) { 1440 } elseif ($Action -eq 'Deploy') { 180 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -eq 'android') { 3900 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -in @('kodi-managed','kodi-managed-audit')) { 7500 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -eq 'games') { 2500 } elseif ($Action -eq 'Configure') { 1100 } elseif ($Action -eq 'Diagnose') { 90 } else { 45 }
+        $seconds = switch ($Action) {
+            'Provision' { 2400 }
+            'Test' { 2100 }
+            'Deploy' { if ($ManualTest) { 1440 } else { 180 } }
+            'Configure' {
+                switch ($ConfigureTarget) {
+                    'android' { 3900 }
+                    'kodi-managed' { 7500 }
+                    'kodi-managed-audit' { 7500 }
+                    'games' { 2500 }
+                    default { 1100 }
+                }
+            }
+            'Diagnose' { 90 }
+            default { 45 }
+        }
         $launched = $Action -in @('Test','Deploy')
         $seconds += $WaitSeconds
         $desktopPreparation = {
             param($line)
             if ($Action -eq 'Configure' -and $ConfigureTarget -eq 'desktop-prompts' -and $line -eq 'GUEST_DISK_IGNORE_FOCUSED') {
-                $null = Invoke-OracleProcess -File 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe' -Arguments @('controlvm','Isolde-Test','keyboardputscancode','39') -TimeoutSeconds 20 -Log (Join-Path $local 'guest-keys.log')
+                $vbox = 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe'
+                $keys = @('controlvm','Isolde-Test','keyboardputscancode')
+                $keyLog = Join-Path $local 'guest-keys.log'
+                $null = Invoke-OracleProcess -File $vbox -Arguments ($keys + '39') -TimeoutSeconds 20 -Log $keyLog
                 Start-Sleep -Milliseconds 100
-                $null = Invoke-OracleProcess -File 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe' -Arguments @('controlvm','Isolde-Test','keyboardputscancode','b9') -TimeoutSeconds 20 -Log (Join-Path $local 'guest-keys.log')
+                $null = Invoke-OracleProcess -File $vbox -Arguments ($keys + 'b9') -TimeoutSeconds 20 -Log $keyLog
             }
         }
         $actionResult = Invoke-OracleProcess -File ssh.exe -Arguments ($sshArgs + $command) -TimeoutSeconds $seconds -Log (Join-Path $local "$remoteAction.log") -OnLine $desktopPreparation

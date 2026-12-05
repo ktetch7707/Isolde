@@ -2123,6 +2123,10 @@ class OracleTests(unittest.TestCase):
         for key in ("realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","layoutUnchanged"):
             self.assertFalse(oracle.visual_result_passed("history",dict(history,**{key:False})))
         self.assertFalse(oracle.visual_result_passed("history",dict(history,captures=history['captures'][:-1])))
+        controls_history=dict(history,captures=history['captures'][:-2]+['historycontrols']+history['captures'][-2:],
+                              historyControlsPauseResume=True,historyOkOpensControls=True,unassistedHistoryReturn=True)
+        self.assertTrue(oracle.visual_result_passed("history",controls_history))
+        self.assertFalse(oracle.visual_result_passed("history",dict(controls_history,unassistedHistoryReturn=False)))
         guide=dict(passed=True,freshProfile=True,normalProfileUsed=False,pvrAddon="pvr.iptvsimple",sourceChannels=1,sourceListings=50,
                    remoteImport=True,actualPvrPlayback=True,returned=True,automaticNativeReturn=True,mediaUnchanged=True,syntheticSource=True,providerSubscriptionVerified=False,
                    captures=["guidestartup","guideorigin","guidehome","guideempty","guidesource","guidepvr","guidevideo","guidereturn"])

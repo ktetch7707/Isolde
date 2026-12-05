@@ -151,10 +151,11 @@ AmbientSettings::errorString() const
     return m_errorString;
 }
 
+// Save the page link and its runtime mode in one settings transaction.
 bool
-AmbientSettings::setPageIds(const QStringList& ids)
+AmbientSettings::setPageIds(const QStringList& ids, bool activatePages)
 {
-    if (ids.size() > 64)
+    if (ids.size() > 64 || (activatePages && ids.size() != 1))
     {
         m_errorString = tr("Select at most 64 pages.");
         emit changed();
@@ -174,16 +175,23 @@ AmbientSettings::setPageIds(const QStringList& ids)
     QSettings settings;
     settings.beginGroup(m_settingsGroup);
     const auto previous = settings.value(QStringLiteral("pageIds"));
+    const auto previousMode = settings.value(QStringLiteral("mode"));
     settings.setValue(QStringLiteral("pageIds"), unique);
+    if (activatePages)
+        settings.setValue(QStringLiteral("mode"), QStringLiteral("pages"));
     settings.sync();
     if (settings.status() != QSettings::NoError)
     {
         settings.setValue(QStringLiteral("pageIds"), previous);
+        if (activatePages)
+            settings.setValue(QStringLiteral("mode"), previousMode);
         m_errorString = tr("Screensaver pages could not be saved. Nothing changed.");
         emit changed();
         return false;
     }
     m_pageIds = unique;
+    if (activatePages)
+        m_mode = QStringLiteral("pages");
     m_errorString.clear();
     emit changed();
     return true;

@@ -25,6 +25,7 @@ class LayoutPersistenceTests : public QObject
     starterTemplateRolesRemainEditableWithoutProviders();
     void
     starterPageUpdatesPreserveDesignAndRollback();
+    void pastelsUnchangedPagesFollowThePackagedLayout();
     void
     skinsRejectInvalidAndFailedApplications();
     void
@@ -50,6 +51,83 @@ main(int argc, char* argv[])
 }
 
 #include "tst_layout_persistence.moc"
+
+// Check that existing Pastel profiles pick up current defaults and keep customized pages.
+void LayoutPersistenceTests::pastelsUnchangedPagesFollowThePackagedLayout()
+{
+    QTemporaryDir dir;
+    AppRegistry registry;
+    QVERIFY(registry.loadFromData(apps));
+    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto preset = QJsonDocument::fromJson(readFile(QFINDTESTDATA("../config/skins/pastel.json"))).object();
+    const auto updates = preset["pageLayoutUpdates"].toArray();
+    QVERIFY(updates.size() >= 3);
+    const auto path = dir.filePath("home.json");
+    HomeLayout home(&registry);
+    QVERIFY(home.load(defaults, path));
+    QVERIFY(home.activateSkin("builtin-pastel"));
+    auto document = QJsonDocument::fromJson(home.committedDocument()).object();
+    auto pages = document["pages"].toArray();
+    for (const auto& value : updates)
+    {
+        for (const bool customized : {false, true})
+        {
+            const auto update = value.toObject();
+            const auto pageId = update["pageId"].toString();
+            auto oldLayout = update["previousLayout"].toObject();
+            QVERIFY(!oldLayout.isEmpty());
+            if (customized)
+                oldLayout["theme"] = QJsonObject{{"focusColor", "#123456"}};
+            for (qsizetype index = 0; index < pages.size(); ++index)
+            {
+                auto entry = pages[index].toObject();
+                if (entry["id"] == pageId)
+                {
+                    entry["layout"] = oldLayout;
+                    pages[index] = entry;
+                }
+            }
+            document["pages"] = pages;
+            const auto bytes = QJsonDocument(document).toJson();
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(file.write(bytes), bytes.size());
+            file.close();
+            HomeLayout reopened(&registry);
+            QVERIFY(reopened.load(defaults, path));
+            auto* page = qobject_cast<PageModel*>(reopened.pageModel(pageId));
+            QVERIFY(page);
+            QVERIFY(reopened.pageModel("library-games"));
+            const bool music = pageId == "library-music";
+            const bool games = pageId == "library-games";
+            QCOMPARE(page->items().size(), customized ? oldLayout["components"].toArray().size() : music ? 6 : games ? 3 : 1);
+            if (games && !customized)
+            {
+                const auto catalog = page->items().first().toMap();
+                QCOMPARE(catalog.value("id").toString(), QStringLiteral("game-catalog"));
+                QVERIFY(catalog.value("presentation").toMap().value("libraryMenuActions").toBool());
+                QCOMPARE(page->composition().value("pageNavigation").toString(), QStringLiteral("none"));
+                QVERIFY(page->composition().value("headerControls").toList().contains("game-options"));
+            }
+            if (pageId == "live-tv")
+                QCOMPARE(page->composition().value("headerControls").toList().contains("manage-tv"), !customized);
+            if (music && !customized)
+            {
+                QCOMPARE(page->items().first().toMap().value("id").toString(), QStringLiteral("browse-music"));
+                const auto albumPresentation = page->items().first().toMap().value("presentation").toMap();
+                QVERIFY(albumPresentation.value("librarySquareArt").toBool());
+                QVERIFY(albumPresentation.value("libraryMenuActions").toBool());
+                const auto chart = page->items().at(1).toMap();
+                QCOMPARE(chart.value("id").toString(), QStringLiteral("top-songs"));
+                QCOMPARE(chart.value("presentation").toMap().value("musicChartDays").toInt(), 30);
+                QCOMPARE(page->items().at(2).toMap().value("id").toString(), QStringLiteral("music-player"));
+                QCOMPARE(page->items().at(4).toMap().value("id").toString(), QStringLiteral("audio-queue"));
+                QCOMPARE(page->composition().value("pageNavigation").toString(), QStringLiteral("none"));
+            }
+            QCOMPARE(readFile(path), bytes);
+        }
+    }
+}
 
 void
 LayoutPersistenceTests::pagesPersistAndRouteAndTravelWithSkins()
@@ -301,6 +379,16 @@ LayoutPersistenceTests::skinSnapshotsSurviveResetAndArtworkChanges()
     HomeLayout other(&registry);
     QVERIFY(other.load(defaults, dir.filePath("other/home.json")));
     QCOMPARE(other.skins(), builtInSkins);
+    QVERIFY(restored.activateSkin("builtin-pastel"));
+    QVERIFY(restored.deleteSkin("builtin-default"));
+    QVERIFY(!restored.activateSkin("builtin-default"));
+    QVERIFY(!restored.deleteSkin("builtin-pastel"));
+    HomeLayout afterDeletion(&registry);
+    QVERIFY(afterDeletion.load(defaults, dir.filePath("home.json")));
+    QCOMPARE(afterDeletion.activeSkinId(), QString("builtin-pastel"));
+    QCOMPARE(afterDeletion.skins().size(), builtInSkins.size() - 1);
+    QVERIFY(!afterDeletion.createSkin("Fresh skin").isEmpty());
+    QCOMPARE(other.skins(), builtInSkins);
 }
 
 void
@@ -315,7 +403,8 @@ LayoutPersistenceTests::starterTemplatesAreEditableAndPreservePages()
     const auto pageId = layout.createPage("Keep my page", "movies");
     QVERIFY(!pageId.isEmpty());
     const auto pages = layout.pages();
-    for (const auto& id : {"compact-launcher", "scrolling-dashboard", "poster-sidebar", "minimal-pastel", "arctic"})
+    for (const auto& id : {"compact-launcher", "scrolling-dashboard", "poster-sidebar", "minimal-pastel",
+                           "streaming-hub", "live-tv-dashboard", "music-dashboard", "games-dashboard", "arctic"})
     {
         QVERIFY2(layout.applySkin("builtin-" + QString::fromLatin1(id)), qPrintable(layout.errorString()));
         QCOMPARE(layout.pages(), pages);
@@ -346,7 +435,7 @@ LayoutPersistenceTests::starterTemplatesAreEditableAndPreservePages()
     writeFile(dir.filePath("config/skins/templates.json"), QJsonDocument(catalog).toJson());
     HomeLayout invalidCatalog(&registry);
     QVERIFY(invalidCatalog.load(dir.filePath("config/default.json"), dir.filePath("invalid/home.json")));
-    QCOMPARE(invalidCatalog.skins().size(), other.skins().size() - 4);
+    QCOMPARE(invalidCatalog.skins().size(), other.skins().size() - 8);
     const auto unchanged = invalidCatalog.committedDocument();
     QVERIFY(!invalidCatalog.applySkin("builtin-compact-launcher"));
     QCOMPARE(invalidCatalog.committedDocument(), unchanged);

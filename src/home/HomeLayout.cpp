@@ -9,6 +9,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -1138,6 +1139,74 @@ HomeLayout::managedArtworkSource(const QString& relative) const
         return {};
     return QUrl::fromLocalFile(path).toString();
 }
+
+// Expose the profile's media location for the Studio source picker.
+QString
+HomeLayout::ambientMediaDirectory() const
+{
+    if (m_userPath.isEmpty())
+        return {};
+    return QDir(QFileInfo(m_userPath).absolutePath()).filePath("ambient-media");
+}
+
+// Resolve bounded, regular media files from a managed folder without trusting URLs in layouts.
+QVariantList
+HomeLayout::ambientMediaChoices(const QString& kind, const QString& album) const
+{
+    if (kind == "artwork")
+    {
+        QVariantList photos;
+        for (const auto& choice : captureArtworkChoices())
+        {
+            const auto row = choice.toMap();
+            if (!row.value("id").toString().endsWith(".gif"))
+                photos.append(QVariantMap{{"id", row.value("id")}, {"name", row.value("name")},
+                                          {"source", resolveArtwork(row.value("id").toString())}});
+        }
+        return photos;
+    }
+    const bool video = kind == "video";
+    if ((!video && kind != "photos") || (!album.isEmpty() && !ComponentSchema::safeId(album)))
+        return {};
+    const auto base = ambientMediaDirectory();
+    if (base.isEmpty())
+        return {};
+    const QFileInfo root(base);
+    const QFileInfo directory(album.isEmpty() ? base : QDir(base).filePath(album));
+    const auto canonicalRoot = root.canonicalFilePath();
+    const auto canonical = directory.canonicalFilePath();
+    const auto profile = QFileInfo(QFileInfo(m_userPath).absolutePath()).canonicalFilePath();
+    if (canonicalRoot.isEmpty() || canonical.isEmpty() || profile.isEmpty() ||
+        QFileInfo(canonicalRoot).dir().absolutePath() != profile || root.isSymLink() ||
+        directory.isSymLink() || (!album.isEmpty() && QFileInfo(canonical).dir().absolutePath() != canonicalRoot))
+        return {};
+    const QStringList filters = video ? QStringList{"*.mp4", "*.webm", "*.ogv"} : QStringList{"*.png", "*.jpg", "*.jpeg", "*.webp"};
+    QDirIterator files(canonical, filters, QDir::Files | QDir::Readable | QDir::NoSymLinks);
+    QMap<QString, QVariantMap> choices;
+    const QRegularExpression namePattern("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\\.(png|jpg|jpeg|webp|mp4|webm|ogv)$");
+    for (int inspected = 0; inspected < 256 && files.hasNext(); ++inspected)
+    {
+        files.next();
+        const auto file = files.fileInfo();
+        if (!namePattern.match(file.fileName()).hasMatch() || file.size() <= 0 ||
+            file.size() > (video ? 64 * 1024 * 1024 : 20 * 1024 * 1024) ||
+            QFileInfo(file.canonicalFilePath()).dir().absolutePath() != canonical)
+            continue;
+        if (!video)
+        {
+            QImageReader reader(file.absoluteFilePath());
+            const auto size = reader.size();
+            if (!reader.canRead() || !size.isValid() || qint64(size.width()) * size.height() > 32 * 1024 * 1024)
+                continue;
+        }
+        choices.insert(file.fileName(), {{"id", file.fileName()}, {"name", file.completeBaseName()},
+                                        {"source", QUrl::fromLocalFile(file.absoluteFilePath()).toString()}});
+    }
+    QVariantList result;
+    for (const auto& row : choices)
+        result.append(row);
+    return result;
+}
 QString
 HomeLayout::resolveArtwork(const QString& relative) const
 {
@@ -1311,7 +1380,10 @@ HomeLayout::load(const QString& defaultPath, const QString& userPath)
         const auto defaultStart = m_backgroundStart;
         const auto defaultEnd = m_backgroundEnd;
         const auto defaultRoundness = m_tileRoundness;
-        if (!loadDocument(user.read(HomeLayout::MaxLayoutSize + 1), true))
+        const auto savedBytes = user.read(HomeLayout::MaxLayoutSize + 1);
+        const auto refreshedBytes = refreshStarterPageLayouts(savedBytes);
+        if (!loadDocument(refreshedBytes, true) &&
+            (refreshedBytes == savedBytes || !loadDocument(savedBytes, true)))
         {
             m_items = defaultItems;
             m_brandVisible = defaultBrand;

@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import "StudioTree.js" as StudioTree
+import "FocusNavigation.js" as FocusNavigation
 
 Item {
     id: studio
@@ -99,8 +100,11 @@ Item {
     property bool contextExpanded: false
     onModeChanged:{if(mode==="context")contextExpanded=false;if(mode!=="preview")trialTimer.stop()}
     readonly property var sizeSettings: layoutModel ? ((layoutModel.studioOptions.inspector || {}).size || {}) : ({})
-    readonly property bool proportionalSize: !!current && (sizeSettings.proportionalTypes || []).indexOf(current.componentType)>=0
+    readonly property bool proportionalSize: !addingType && !!current && (sizeSettings.proportionalTypes || []).indexOf(current.componentType)>=0
     property bool pendingScrollEnable:false
+    property bool pendingOverlapEnable:false
+    onAddingTypeChanged: if(!addingType)pendingOverlapEnable=false
+    onParentScopeIdChanged: if(parentScopeId)pendingOverlapEnable=false
     property bool scrollingDraft:false
     property var scrollingViewport:({})
     property var origin: ({})
@@ -137,10 +141,11 @@ Item {
     readonly property var draftModel: session ? ((mode==="reuseTools" && reuseTools.view==="review" || mode==="designTools" && designTools.previewing || gridEditing || mode==="flowMove" || mode==="scrolling" || mode==="arrange" || mode==="childLayout" || mode==="replaceReview" || (mode==="versionReview" || mode==="conflictCompare") && !comparingCurrent || mode==="defaultsReview" || mode==="inspector" && inspector.previewActive) && session.proposalModel ? session.proposalModel : session.model) : null
     readonly property var page: draftModel ? (pageId ? draftModel.pageModel(pageId) : draftModel) : null
     readonly property var items: page ? page.items : []
-    readonly property var pageGrid:page?page.grid:({})
+    readonly property var pageGrid:page?(pendingOverlapEnable?Object.assign({},page.grid,{overlap:true}):page.grid):({})
     readonly property bool scrollingEnabled:!sectionMode && (pendingScrollEnable || !!(page && page.composition.verticalScrolling))
     readonly property int placementRows:scrollingEnabled && !parentScopeId?layoutModel.studioOptions.maxScrollableRows:grid.rows || 1
     readonly property bool sectionMode:gridMode && pageGrid.mode==="sections"
+    readonly property bool canEnableAdditionOverlap:!!addingType && gridMode && !parentScopeId && !sectionMode && !pageGrid.overlap
     readonly property var selectedSection:page?(page.sections || []).find(s=>(s.id || "")===scopeId):null
     readonly property var parentGroup:items.find(i=>i.id===parentScopeId) || null
     readonly property var grid:parentGroup?Object.assign({},parentGroup.presentation.layout,{margin:parentGroup.presentation.layout.padding}):sectionMode && selectedSection?Object.assign({},pageGrid,(selectedSection.presentation || {}).grid || {}):pageGrid
@@ -167,7 +172,9 @@ Item {
         return true
     }
     readonly property var tools: ["Add", "Pages", "Layers", "Undo", "Redo", "Grid", "Fit", "Preview", "Apply", "Scope"]
-    readonly property var contextActions: ["Move", "Resize", "Rename", "Duplicate", "Remove", "Text", "Surface opacity", "Corners", "Position and size","Hide / show","Lock / unlock",gridMode?"Reading order before…":"Move before…",gridMode?"Reading order after…":"Move after…","Move to section…","Edit group contents","Ungroup","Move to group…","Select / deselect for grouping","Group internal layout…"]
+    readonly property var contextActions: ["Move", "Resize", "Rename", "Duplicate", "Remove", "Text", "Surface opacity", "Corners", "Position and size","Hide / show","Lock / unlock",gridMode?"Reading order before…":"Move before…",gridMode?"Reading order after…":"Move after…","Move to section…","Edit group contents","Ungroup","Move to group…","Select / deselect for grouping","Group internal layout…","Focus directions…","Item bindings…"]
+    property int focusDirection:0
+    property int bindingIndex:0
     readonly property var names: ["Clock", "Text", "Group", "Input slots (4 × 2)"]
     readonly property var current: items.find(i=>i.id===selectedId) || null
     readonly property var tileLayerItems: current && (current.componentType==="container" || current.componentType==="carousel") ? items.filter(i=>(i.parentId || "")===current.id && i.placement) : []
@@ -179,7 +186,7 @@ Item {
     }
     function editorReveals(item){if(!item.hidden)return true;if(mode==="preview")return false;let id=selectedId;for(let depth=0;id && depth<=4;++depth){if(id===item.id)return true;const node=items.find(i=>i.id===id);id=node?node.parentId || "":""}return false}
     readonly property string operationSummary:componentName(addingType?null:current)+" · row "+(candidate.y+1)+", column "+(candidate.x+1)+" · "+candidate.width+" × "+candidate.height+" cells"
-    readonly property string operationTitle:({headerContext:"Header",editorSettings:"Editor settings",replaceReview:"Replace component",restoreDefaults:"Reset page",applyFailed:"Couldn't save changes",versions:"History",manageVersions:"Manage history",manageVersion:"Manage version",versionReview:"Compare saved version",layerItem:"Page item",tileLayers:"Components on tile",dirty:"Unsaved changes",apply:trialReturned?"Keep these changes?":"Save changes?",trialDuration:"Try for",library:"Design library",more:"More tools",pages:"Pages",view:"Canvas view",noRoom:"No room",flowMove:"Move in this layout",moveOptions:"Move and size",anchors:"Resize anchor",destination:"Choose a section",groupDestination:"Move into a group",orderBefore:gridMode?"Reading order before":"Move before",orderAfter:gridMode?"Reading order after":"Move after",collision:"Resolve overlap",collisionDetails:"Affected components",geometry:"Position and size",conversionPreview:"Review page layout",gridExact:"Exact layout values"})[mode] || ""
+    readonly property string operationTitle:({headerContext:"Header",editorSettings:"Editor settings",replaceReview:"Replace component",restoreDefaults:"Reset page",applyFailed:"Couldn't save changes",versions:"History",manageVersions:"Manage history",manageVersion:"Manage version",versionReview:"Compare saved version",layerItem:"Page item",tileLayers:"Components on tile",dirty:"Unsaved changes",apply:trialReturned?"Keep these changes?":"Save changes?",trialDuration:"Try for",library:"Design library",more:"More tools",pages:"Pages",view:"Canvas view",noRoom:qsTr("Placement options"),flowMove:"Move in this layout",moveOptions:"Move and size",anchors:"Resize anchor",destination:"Choose a section",groupDestination:"Move into a group",orderBefore:gridMode?"Reading order before":"Move before",orderAfter:gridMode?"Reading order after":"Move after",collision:"Resolve overlap",collisionDetails:"Affected components",geometry:"Position and size",conversionPreview:"Review page layout",gridExact:"Exact layout values"})[mode] || ""
     readonly property string footerText: {
         if(preview.layoutError)return breadcrumb+" · "+preview.layoutError
         if(mode==="flowMove")return message
@@ -231,7 +238,7 @@ Item {
         if(pointerBoundaryError)return ({valid:false,reason:pointerBoundaryError})
         if(strategy==="swap" && mode!=="collision" && mode!=="collisionDetails")return ({})
         if((mode!=="collision" && mode!=="collisionDetails" && mode!=="move" && mode!=="resize" && mode!=="size") || !session)return ({})
-        return addingType?session.additionProposal(addingType,candidate,strategy,pageId,parentScopeId?"":sectionMode?scopeId:"",parentScopeId,addingConfiguration,pendingScrollEnable)
+        return addingType?session.additionProposal(addingType,candidate,strategy,pageId,parentScopeId?"":sectionMode?scopeId:"",parentScopeId,addingConfiguration,pendingScrollEnable,pendingOverlapEnable)
                          :session.placementProposal(selectedId,candidate,strategy,pageId,placementOptions)
     }
     readonly property var shiftPreview:collisionProposal("shift")
@@ -280,7 +287,7 @@ Item {
         +groupBreadcrumb()
     function groupBreadcrumb(){let result=[],id=parentScopeId;for(let depth=0;id && depth<4;++depth){const group=items.find(i=>i.id===id);if(!group)break;result.unshift(group.name || group.id);id=group.parentId || ""}return result.length?" / "+result.join(" / "):""}
     readonly property var libraryEntries:[{label:"Saved designs",action:"designs"},{label:"Shared styles & My components",action:"reuse"}]
-    readonly property var moreEntries:[{label:"Editor settings",action:"editorSettings"},{label:"Content stress testing",action:"stress"},{label:session && session.editorLocked?"Unlock editor":"Lock editor against accidental changes",action:"lock"},{label:"Recovery…",action:"recovery"}]
+    readonly property var moreEntries:[{label:"Test navigation",action:"navigation"},{label:"Editor settings",action:"editorSettings"},{label:"Content stress testing",action:"stress"},{label:session && session.editorLocked?"Unlock editor":"Lock editor against accidental changes",action:"lock"},{label:"Recovery…",action:"recovery"}]
     readonly property var menuEntries:[
         {label:"Editing: "+((pageEntries.find(p=>p.id===pageId)||{}).name || "Page")+" ▾",action:"pages"},
         {label:"Edit page →",action:"edit"},{label:"＋ Add component",action:"add"},
@@ -299,6 +306,7 @@ Item {
         else if(entry.action==="library")mode="library"
         else if(entry.action==="more")mode="more"
         else if(entry.action==="stress")mode="stress"
+        else if(entry.action==="navigation"){mode="navigationTest";choice=0;collectNavigationReport()}
         else if(entry.action==="recovery")mode="recovery"
         else if(entry.action==="lock"){session.setEditorLocked(!session.editorLocked);mode="canvas"}
         else if(entry.action==="exit"){if(session.dirty)mode="dirty";else close()}
@@ -317,6 +325,24 @@ Item {
     signal closed()
     function openDesign(id) {mode="designTools";designTools.begin();designTools.selectedDesign=id;designTools.chooseScope("design")}
     signal skinsRequested()
+    property var navigationReport:[]
+    // Describe every authored D-pad edge and flag unreachable controls before Apply.
+    function collectNavigationReport(){
+        const entries=scopedItems.filter(item=>item.placement).map(item=>({id:item.id,placement:item.placement}))
+        const result=[]
+        for(const item of scopedItems.filter(item=>item.placement)){
+            const current=entries.find(entry=>entry.id===item.id)
+            const targets={}
+            for(const direction of ["up","down","left","right"]){
+                const target=FocusNavigation.target(entries,Object.assign({},current,{focusTargets:item.focusTargets || {}}),direction,null,false)
+                targets[direction]=target?target.id:"edge"
+            }
+            const unreachable=Object.values(targets).every(target=>target==="edge")
+            result.push({componentId:item.id,name:item.name || item.id,targets:targets,unreachable:unreachable})
+        }
+        navigationReport=result
+        message=navigationReport.some(row=>row.unreachable)?"Unreachable control found. Review before Apply.":"Every component has at least one reachable direction."
+    }
     visible: open
     z: 100
     onPageIdChanged:renderedFindings=[]
@@ -355,7 +381,7 @@ Item {
     function openHeader(part) {
         headerSelection=part || "title"
         openInspector(true);inspector.openBasicTab("Header");inspector.controlsShown=true
-        const key=({title:"showTitle",clock:"showClock",search:"searchVisible",settings:"settingsVisible",edit:"editVisible",sources:"sourcesVisible","manage-tv":"manageTvVisible"})[headerSelection] || "headerMode"
+        const key=({title:"showTitle",clock:"showClock",search:"searchVisible",settings:"settingsVisible",edit:"editVisible",sources:"sourcesVisible","manage-tv":"manageTvVisible"})[headerSelection] || (headerSelection==="layout"?"headerMode":"headerControls")
         inspector.headerGroup=inspector.headerGroups.findIndex(group=>group.keys.includes(key))
         if(inspector.headerGroup<0)return
         inspector.view="headerFields";inspector.fieldReturnView="headerFields"
@@ -569,7 +595,7 @@ Item {
         if(mode==="size" && sizeError){message=sizeError;return}
         if(pointerBoundaryError){message=pointerBoundaryError;return}
         if (addingType) {
-            proposal=session.additionProposal(addingType,candidate,strategy || "shift",pageId,parentScopeId?"":sectionMode?scopeId:"",parentScopeId,addingConfiguration,pendingScrollEnable)
+            proposal=session.additionProposal(addingType,candidate,strategy || "shift",pageId,parentScopeId?"":sectionMode?scopeId:"",parentScopeId,addingConfiguration,pendingScrollEnable,pendingOverlapEnable)
             if(!proposal.valid){message=proposal.reason;if(mode!=="size"){mode="noRoom";choice=0}return}
             if(command("batch",{commands:proposal.commands})){selectedId=proposal.id;addingType="";pendingScrollEnable=false;mode="canvas"}
             return
@@ -581,8 +607,9 @@ Item {
         const accepted=sized?command("batch",{commands:[{operation:"place",arguments:{placements:proposal.placements},pageId:pageId},{operation:"patch",arguments:{id:selectedId,value:{presentation:{sizeAspectLocked:sizeAspectLocked}}},pageId:pageId}]}):command("place",{placements:proposal.placements})
         if(accepted){mode=inspectorReturn?"inspector":"canvas";inspectorReturn=false}
     }
+    // Use the same in-bounds sizing preview for new components and existing ones.
     function setDimension(axis,value) {
-        if(mode!=="size" || (axis!=="width" && axis!=="height"))return
+        if((mode!=="size" && !(addingType && mode==="geometry")) || (axis!=="width" && axis!=="height"))return
         const limit=axis==="width"?grid.columns:grid.rows
         if(value<1 || value>limit || Math.floor(value)!==value)return
         pointerBoundaryError=""
@@ -595,8 +622,9 @@ Item {
         }
         // Preview edge anchoring visibly, so the full page span is selectable
         // even when the component did not start in the first column/row.
-        next.x=Math.min(origin.x,grid.columns-next.width)
-        next.y=Math.min(origin.y,placementRows-next.height)
+        const anchor=addingType?candidate:origin
+        next.x=Math.max(0,Math.min(anchor.x,grid.columns-next.width))
+        next.y=Math.max(0,Math.min(anchor.y,placementRows-next.height))
         candidate=next;preview.revealPlacement(next,scopeId,parentScopeId);message=""
     }
     function sizeStep(axis) {
@@ -604,6 +632,23 @@ Item {
         let a=origin.width,b=origin.height
         while(b){const remainder=a%b;a=b;b=remainder}
         return origin[axis]/a
+    }
+    // A preset can be wider or taller than the destination. Start at the nearest available size when shrinking it.
+    function steppedDimension(axis,direction) {
+        const maximum=axis==="width"?grid.columns:grid.rows
+        return direction<0 && candidate[axis]>maximum ? maximum : candidate[axis]+sizeStep(axis)*direction
+    }
+    // Open the shared sliders without carrying over another component's aspect or validation state.
+    function beginAdditionSize() {
+        mode="size";choice=0;sizeControlsVisible=true;sizeAspectLocked=false;sizeError="";message=""
+    }
+    // Size a pending addition before finding a spot for it. Confirming placement is a separate draft edit.
+    function finishSize() {
+        if(!addingType){acceptCandidate();return}
+        if(sizeError || boundaryDistance(candidate)>0){message=sizeError || qsTr("Choose a size that fits the grid.");return}
+        const fits=collisionPreview.valid
+        mode="move";message=""
+        if(!fits)suggestAdditionPosition()
     }
     function beginKeyboard(action, value) { keyboardReturnMode=mode; keyboardAction=action; keyboard.value=value || ""; keyboard.selectedIndex=0; mode="keyboard" }
     // Offer a useful draft name without making the remote user type before placing content.
@@ -678,16 +723,26 @@ Item {
         else if(index===6)patchAppGallery("filterEnabled",presentation.filterEnabled===false)
         else if(index===7)patchAppGallery("favoritesEnabled",presentation.favoritesEnabled===false)
     }
+    // Resolve authoring defaults against the selected page, section or group without modifying the packaged prototype.
+    function initialAdditionPlacement(type,prototype) {
+        const placement=Object.assign({},prototype.root.placement,{x:0,y:0})
+        const fullWidth=layoutModel.studioOptions.fullWidthComponents || []
+        if(gridMode && (fullWidth.includes(type) || fullWidth.includes(type+"."+addingConfiguration.variant)))
+            placement.width=grid.columns
+        return placement
+    }
+    // Start a new placement transaction using the latest destination and catalog defaults.
     function startAddition(type,configuration) {
         pointerBoundaryError=""
-        pendingScrollEnable=false;addingType=type;addingConfiguration=configuration || ({})
+        pendingScrollEnable=false;pendingOverlapEnable=false;addingType=type;addingConfiguration=configuration || ({})
         const prototype=session.componentPrototype(type,addingConfiguration)
         if(!prototype.root){message=session.errorString;return}
         gestureViewport=preview.editorViewport();originScopeId=scopeId;originParentId=parentScopeId;originScopeOverview=scopeOverview
-        candidate=Object.assign({},prototype.root.placement,{x:0,y:0});origin=Object.assign({},candidate)
+        candidate=initialAdditionPlacement(type,prototype);origin=Object.assign({},candidate)
         gestureMode="move";headerSelection="";toolbarFocus=false;mode="move";message=""
         suggestAdditionPosition()
     }
+    // Prefer free cells, then offer a layer when the current grid permits overlap.
     function suggestAdditionPosition() {
         const occupied=new Set();let bottom=grid.rows
         for(const item of scopedItems){if(sectionMode && !parentScopeId && (item.categoryId || "")!==scopeId)continue;const p=item.placement;if(!p)continue;bottom=Math.max(bottom,p.y+p.height);for(let y=p.y;y<p.y+p.height;++y)for(let x=p.x;x<p.x+p.width;++x)occupied.add(y*grid.columns+x)}
@@ -697,7 +752,15 @@ Item {
             for(let dy=0;dy<candidate.height && free;++dy)for(let dx=0;dx<candidate.width;++dx)if(occupied.has((y+dy)*grid.columns+x+dx)){free=false;break}
             if(free){candidate=Object.assign({},candidate,{x:x,y:y});origin=Object.assign({},candidate);Qt.callLater(()=>preview.revealPlacement(candidate,scopeId,parentScopeId));return}
         }
-        message="No room for this component.";mode="noRoom";choice=0
+        if(grid.overlap && candidate.width<=grid.columns && candidate.height<=grid.rows){
+            candidate=Object.assign({},candidate,{x:0,y:0})
+            mode="move";message=qsTr("Position the new layer, then confirm.")
+            Qt.callLater(()=>preview.revealPlacement(candidate,scopeId,parentScopeId))
+            return
+        }
+        message=candidate.width>grid.columns || candidate.height>grid.rows
+            ?qsTr("Change size to fit this grid."):qsTr("All grid cells are occupied. Choose how to place this component.")
+        mode="noRoom";choice=0
     }
     function previewScrolling(enabled) {
         if(!session.previewCommand("scrolling",{enabled:enabled},pageId)){message=session.errorString;return}
@@ -789,11 +852,14 @@ Item {
         else if(index===15){if(command("ungroup",{id:selectedId})){selectedId="";mode="canvas";toolbarFocus=false}}
         else if(index===16){beginGestureInScope(false,true);if(mode==="move"){mode="groupDestination";choice=0}}
         else if(index===18)beginChildLayout()
+        else if(index===19){mode="focusDirections";choice=0;message="Choose one authored destination per direction. Missing targets fall back to spatial navigation."}
+        else if(index===20){mode="dataBindings";choice=0;message="Connect this component to the current focused item, selected item, active destination or applied filters."}
         else if(index===17){let selection=multiSelection.slice();const index=selection.indexOf(selectedId);if(index>=0)selection.splice(index,1);else if(selection.length<32)selection.push(selectedId);else{message="Select at most 32 components.";return}multiSelection=selection;mode="layers";choice=0;message="Choose Group selected at the end of Layers. Right expands; Left collapses."}
     }
     function dialogLabels() {
         if(mode==="replaceReview")return ["Use replacement in draft","Cancel"]
-        if(mode==="noRoom")return [!scrollingEnabled && !parentScopeId && !sectionMode?"Enable vertical scrolling":"Vertical scrolling unavailable here","Choose another position","Change size",sectionMode?"Choose another section":"Choose another group","Cancel"]
+        if(mode==="noRoom")return [!scrollingEnabled && !parentScopeId && !sectionMode?"Enable vertical scrolling":"Vertical scrolling unavailable here","Choose another position","Change size",sectionMode?"Choose another section":"Choose another group"]
+            .concat(canEnableAdditionOverlap?[qsTr("Allow overlap and place on top")]:[],["Cancel"])
 if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Templates"]
         if(mode==="navigation")return ["＋ Add navigation tab"].concat((page.composition.navigation || []).map(t=>t.name))
         if(mode==="sections")return ["＋ Add section"].concat((page.categories || []).map(s=>s.name))
@@ -822,12 +888,22 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         if(mode==="context") return (current && (current.componentType==="container" || current.componentType==="carousel")) ? ["Move","Edit component","Duplicate","Delete…","Edit contents"] : ["Move","Edit component","Duplicate","Delete…"]
         if(mode==="tileLayers") return tileLayerItems.map((i,index)=>(index+1)+" · "+componentName(i)).concat(["Back"])
         if(mode==="flowMove")return ["Move before…","Move after…","Convert to a grid…","Cancel"]
-        if(mode==="moveOptions")return ["Position and size",gridMode?"Reading order before…":"Move before…",gridMode?"Reading order after…":"Move after…",sectionMode?"Move to section…":"Sections unavailable in this layout","Resize anchor…","Move into group…","Return to "+gestureMode]
+        if(mode==="moveOptions")return [addingType?qsTr("Change size"):"Position and size",gridMode?"Reading order before…":"Move before…",gridMode?"Reading order after…":"Move after…",sectionMode?"Move to section…":"Sections unavailable in this layout","Resize anchor…","Move into group…","Return to "+gestureMode]
         if(mode==="anchors")return ["Top left","Top right","Bottom left","Bottom right"]
         if(mode==="destination")return destinationSections.map(s=>s.name+(s.id===originScopeId?" · Current section":""))
         if(mode==="groupDestination")return destinationGroups.map(g=>destinationGroupLabel(g)+(g.id===originParentId?" · Current":""))
         if(mode==="orderBefore" || mode==="orderAfter")return relativeItems.length?relativeItems.map(i=>i.name || i.widgetType || i.id):["No other components in this section · Back returns"]
         if(mode==="properties")return contextActions.slice(2)
+        if(mode==="focusDirections"){
+            const targets=(current && current.focusTargets) || ({}),directions=["up","down","left","right"]
+            return directions.map(direction=>direction.toUpperCase()+": "+(targets[direction] || "Spatial default")).concat(["Clear all overrides","Done"])
+        }
+        if(mode==="focusTarget")return ["Spatial default"].concat(scopedItems.filter(item=>item.id!==selectedId).map(item=>item.name || item.id))
+        if(mode==="dataBindings"){
+            const fields=["focusedItem","selectedItem","activeDestination","appliedFilters"],bindings=(current && current.bindings) || ({})
+            return fields.map(field=>field+": "+(bindings[field] || "None")).concat(["Done"])
+        }
+        if(mode==="bindingTarget")return ["None"].concat(scopedItems.filter(item=>item.id!==selectedId).map(item=>item.name || item.id))
         if(mode==="layers") return layerRows.map(row=>"  ".repeat(row.depth)+(row.item.componentType==="container"?(expandedGroups[row.item.id]?"▾ ":"▸ "):"  ")+(multiSelection.indexOf(row.item.id)>=0?"✓ ":"")+(row.item.name || row.item.widgetType || row.item.id)+(row.item.hidden?" · Hidden":"")+(row.item.locked?" · Locked":"")).concat(multiSelection.length>=2?["Group "+multiSelection.length+" selected components","Align / distribute selected…"]:[]).concat([selectingMultiple?"Finish selecting":"Select multiple","Advanced navigation","Header"])
         if(mode==="headerContext")return ["Edit header","Title and logo","Clock and date","Search and Settings","Header layout"]
         if(mode==="view")return ["Zoom · "+Math.round(camera.zoom*100)+"%","Fit / reset view","Pan left","Pan right","Pan up","Pan down","100%"]
@@ -858,6 +934,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         if(mode==="conflictCompare")return [comparingCurrent?"Show saved design":"Show current draft","Keep draft and return","Reload saved design..."]
         if(mode==="reloadConfirm")return ["Keep draft","Reload saved design; discard this draft"]
         if(mode==="health")return findings.length?findings.map(f=>f.message):["No design findings · Back returns"]
+        if(mode==="navigationTest")return navigationReport.map(row=>row.name+(row.unreachable?" · UNREACHABLE":"")+" · Up "+row.targets.up+" · Down "+row.targets.down+" · Left "+row.targets.left+" · Right "+row.targets.right)
         if(mode==="safety")return moreEntries.map(e=>e.label)
         if(mode==="stress")return ["Real content","Long titles","Missing artwork","Empty collections","Large collections (50)"]
         if(mode==="versions")return versionEntries.map(v=>v.name+" · "+v.created).concat(["Save a named version…","Manage history…"])
@@ -875,6 +952,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         if(mode==="trialDuration"){trialDurationIndex=choice;mode="apply";choice=2;return}
         if(mode==="stress"){gestureViewport=preview.editorViewport();stressScenario=["real","long","missing","empty","large"][choice];samplePreview=stressScenario!=="real";message="Editor-only scenario. Saving and export use real content.";mode="canvas";toolbarFocus=false;Qt.callLater(()=>Qt.callLater(()=>{if(studio && studio.open && preview)preview.restoreEditorViewport(gestureViewport)}));return}
         if(mode==="health"){if(findings.length)focusFinding(findings[choice]);return}
+        if(mode==="navigationTest"){if(navigationReport[choice])selectedId=navigationReport[choice].componentId;mode="canvas";toolbarFocus=false;return}
         if(mode==="manageVersions"){if(choice===0){mode="resetVersions";choice=0}else{mode="versions";choice=versionEntries.length+1}return}
         if(mode==="versions"){
             if(choice===versionEntries.length){beginKeyboard("saveVersion","");return}
@@ -937,8 +1015,13 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         if(mode==="noRoom"){
             if(choice===0){if(!scrollingEnabled && !parentScopeId && !sectionMode){pendingScrollEnable=true;mode="move";suggestAdditionPosition()}else message="Choose a position, a different size or another container."}
             else if(choice===1){mode="move";message=""}
-            else if(choice===2){mode="size";choice=0;sizeControlsVisible=true}
+            else if(choice===2)beginAdditionSize()
             else if(choice===3){mode=sectionMode?"destination":"groupDestination";choice=0}
+            else if(choice===4 && canEnableAdditionOverlap){
+                pendingOverlapEnable=true
+                if(candidate.width>grid.columns || candidate.height>grid.rows)beginAdditionSize()
+                else suggestAdditionPosition()
+            }
             else cancelGesture()
             return
         }
@@ -1010,6 +1093,35 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             return
         }
         if(mode==="properties"){context(choice+2);return}
+        if(mode==="focusDirections"){
+            if(choice<4){focusDirection=choice;mode="focusTarget";choice=0;return}
+            const targets={}
+            if(choice===4 && command("patch",{id:selectedId,value:{focusTargets:targets}}))message="Directional overrides cleared; spatial navigation restored."
+            else mode="context"
+            return
+        }
+        if(mode==="focusTarget"){
+            const targets=Object.assign({},current?current.focusTargets || {}:{})
+            const direction=["up","down","left","right"][focusDirection]
+            const available=scopedItems.filter(item=>item.id!==selectedId)
+            if(choice===0)delete targets[direction]
+            else targets[direction]=available[choice-1]?available[choice-1].id:""
+            if(command("patch",{id:selectedId,value:{focusTargets:targets}})){mode="focusDirections";choice=focusDirection}
+            return
+        }
+        if(mode==="dataBindings"){
+            if(choice<4){bindingIndex=choice;mode="bindingTarget";choice=0;return}
+            mode="context";return
+        }
+        if(mode==="bindingTarget"){
+            const keys=["focusedItem","selectedItem","activeDestination","appliedFilters"]
+            const bindings=Object.assign({},current?current.bindings || {}:{})
+            const available=scopedItems.filter(item=>item.id!==selectedId)
+            if(choice===0)delete bindings[keys[bindingIndex]]
+            else bindings[keys[bindingIndex]]=available[choice-1]?available[choice-1].id:""
+            if(command("patch",{id:selectedId,value:{bindings:bindings}})){mode="dataBindings";choice=bindingIndex}
+            return
+        }
         if(mode==="flowMove"){if(choice<2)beginRelative(choice===0);else if(choice===2)beginGrid();else mode="canvas";return}
         if(mode==="scopes") {
             scopeOverview=choice===0
@@ -1058,11 +1170,11 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             if(choice===pageEntries.length+1){mode="pageContext";choice=0;return}
             pageFocus[pageId]=selectedId;pageId=pageEntries[choice].id;selectedId=pageFocus[pageId] || "";mode="canvas";toolbarFocus=false;return
         }
-        if(mode==="add") {addingType=["clock","text","container","input-panel","shape"][choice];const prototype=session.componentPrototype(addingType);if(!prototype.root){message=session.errorString;return}origin={};originScopeId=scopeId;originParentId=parentScopeId;gestureMode="move";candidate=Object.assign({},prototype.root.placement,{x:0,y:0});mode="move";toolbarFocus=false;return}
+        if(mode==="add") {startAddition(["clock","text","container","input-panel","shape"][choice],{});return}
         if(mode==="collision") {if(choice===2)cancelGesture();else if(choice===3){if(collisionPreview.valid){mode="collisionDetails";choice=0;message="Proposed positions only · Back returns to Shift / Swap / Cancel. Nothing has changed."}else message=collisionPreview.reason}else if(collisionPreview.valid)acceptCandidate(choice===0 ? "shift":"swap");else message=collisionPreview.reason;return}
         if(mode==="collisionDetails")return
         if(mode==="moveOptions") {
-            if(choice===0){mode="geometry";choice=0}
+            if(choice===0){if(addingType)beginAdditionSize();else{mode="geometry";choice=0}}
             else if(choice===1 || choice===2)beginRelative(choice===1)
             else if(choice===3){if(sectionMode){mode="destination";choice=0}else message="Choose a scrolling section layout to move between sections."}
             else if(choice===4){if(gestureMode==="resize"){mode="anchors";choice=0}else message="Choose Width or Height to change the resize anchor."}
@@ -1160,9 +1272,9 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             if(!sizeControlsVisible){sizeControlsVisible=true;return}
             if(c===inputManager.navigateUp)choice=Math.max(0,choice-1)
             else if(c===inputManager.navigateDown)choice=Math.min(proportionalSize?6:5,choice+1)
-            else if((c===inputManager.navigateLeft || c===inputManager.navigateRight) && choice<2){const axis=choice===0?"width":"height";setDimension(axis,candidate[axis]+sizeStep(axis)*(c===inputManager.navigateRight?1:-1))}
+            else if((c===inputManager.navigateLeft || c===inputManager.navigateRight) && choice<2){const axis=choice===0?"width":"height";setDimension(axis,steppedDimension(axis,c===inputManager.navigateRight?1:-1))}
             else if(c===inputManager.confirm){
-                if(choice===2)acceptCandidate()
+                if(choice===2)finishSize()
                 else if(choice===3)sizeControlsVisible=false
                 else if(choice===4){mode="geometry";choice=0}
                 else if(choice===5)cancelGesture()
@@ -1236,6 +1348,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             }
             if(mode==="geometry" && choice<4 && (c===inputManager.navigateLeft || c===inputManager.navigateRight)) {
                 const key=["x","y","width","height"][choice],step=c===inputManager.navigateRight?1:-1
+                if(addingType && choice>=2){setDimension(key,steppedDimension(key,step));return}
                 let next=Object.assign({},candidate);next[key]+=step
                 if(next.x<0 || next.y<0 || next.width<1 || next.height<1 || next.x+next.width>grid.columns || next.y+next.height>placementRows || next.height>grid.rows){message="No room for that size or position.";return}
                 candidate=next;preview.revealPlacement(next,scopeId,parentScopeId);message="";return
@@ -1672,7 +1785,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         width:Math.min(parent.width-2*studio.spacing,studio.layoutModel.studioOptions.menuWidth*1.4*studio.textScale)
         height:sizeColumn.implicitHeight+2*studio.spacing
         readonly property var targetRect:{
-            if(!studio.gridMode || !studio.current)return {x:0,y:0,width:0,height:0}
+            if(!studio.gridMode || (!studio.current && !studio.addingType))return {x:0,y:0,width:0,height:0}
             const r=preview.placementRectFor(studio.candidate,studio.scopeId,studio.parentScopeId)
             const p=preview.mapToItem(studio,r.x,r.y),end=preview.mapToItem(studio,r.x+r.width,r.y+r.height)
             return {x:p.x,y:p.y,width:end.x-p.x,height:end.y-p.y}
@@ -1690,7 +1803,12 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
                     required property string modelData;required property int index
                     width:sizeColumn.width;spacing:studio.spacing/4
                     readonly property int maximum:studio.gridMode?(modelData==="width"?studio.grid.columns:studio.grid.rows):1
-                    Text {text:(parent.modelData==="width"?"Width":"Height")+" · "+studio.candidate[parent.modelData];color:studio.palette.textColor;font.pixelSize:18*studio.textScale}
+                    Text {
+                        readonly property int dimension:studio.candidate[dimensionRow.modelData] || 1
+                        text:(dimensionRow.modelData==="width"?qsTr("Width"):qsTr("Height"))+" · "+dimension
+                            +(dimension>dimensionRow.maximum?qsTr(" (maximum %1)").arg(dimensionRow.maximum):"")
+                        color:studio.palette.textColor;font.pixelSize:18*studio.textScale
+                    }
                     Slider {
                         id:dimensionSlider;objectName:"studioSize-"+dimensionRow.modelData;width:parent.width;height:2*studio.spacing
                         from:1;to:dimensionRow.maximum;stepSize:1;snapMode:Slider.SnapAlways;value:studio.candidate[dimensionRow.modelData]
@@ -1708,7 +1826,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             }
             Text {textFormat:Text.PlainText;visible:studio.sizeControlsVisible && (!!studio.sizeError || !studio.collisionPreview.valid);text:studio.sizeError || studio.collisionPreview.reason || studio.message;width:parent.width;wrapMode:Text.Wrap;color:studio.palette.textColor;font.pixelSize:16*studio.textScale}
             Repeater {
-                model:studio.sizeControlsVisible?["Done","Hide controls","Advanced…","Cancel"].concat(studio.proportionalSize?[(studio.sizeAspectLocked?"✓ ":"")+(studio.sizeSettings.proportionsLabel || "Keep proportions")]:[]):["Show size controls"]
+                model:studio.sizeControlsVisible?[studio.addingType?qsTr("Continue to placement"):"Done","Hide controls","Advanced…","Cancel"].concat(studio.proportionalSize?[(studio.sizeAspectLocked?"✓ ":"")+(studio.sizeSettings.proportionsLabel || "Keep proportions")]:[]):["Show size controls"]
                 delegate:Rectangle {
                     required property int index;required property string modelData
                     width:sizeColumn.width;height:2*studio.spacing;radius:studio.spacing/4

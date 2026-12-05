@@ -68,6 +68,11 @@ function flowTarget(entries, current, direction) {
 
 // A scope supplies its current rendered targets and an optional reversible edge.
 function target(entries, current, direction, previous, wrap) {
+    const authored = current && current.focusTargets ? current.focusTargets[direction] : ""
+    if (authored) {
+        const exact = entries.find(entry => entry.id === authored)
+        if (exact) return exact
+    }
     return reverseTarget(entries, current, direction, previous)
         || (current.placement ? spatialTarget(entries, current, direction) : flowTarget(entries, current, direction))
         || (wrap && (direction === "left" || direction === "right") ? wrapTarget(entries, current, direction) : null)
