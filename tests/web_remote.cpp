@@ -37,6 +37,8 @@ class WebRemoteTest final : public QObject
     void
     externalChromeRemoteBoundary()
     {
+        if (qEnvironmentVariableIntValue("ISOLDE_SKIP_EXTERNAL_CHROME_TEST") == 1)
+            QSKIP("External Chrome sandbox test disabled for this runner");
         QProcess check;
         QTemporaryDir fallback;
         const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS", fallback.path());
@@ -51,8 +53,12 @@ class WebRemoteTest final : public QObject
         QVERIFY2(check.waitForFinished(125000), "External Chrome remote driver exceeded its 125-second deadline");
         QCOMPARE(check.exitStatus(), QProcess::NormalExit);
         QFile diagnostics(artifacts + "/external-web-remote-driver.log");
-        diagnostics.open(QIODevice::ReadOnly);
-        const auto message = diagnostics.readAll();
+        QByteArray message;
+        if (diagnostics.open(QIODevice::ReadOnly))
+            message = diagnostics.readAll();
+        QFile browserLog(artifacts + "/external-web-remote.log");
+        if (check.exitCode() != 0 && browserLog.open(QIODevice::ReadOnly))
+            message += "\nBrowser sandbox log:\n" + browserLog.readAll();
         QVERIFY2(check.exitCode() == 0, message.constData());
     }
     void
