@@ -217,6 +217,26 @@ Item {
             command(inputManager.back);compare(editor.mode,"pageContext");compare(editor.choice,8)
             compare(studioFixture.disk(),diskBaseline)
         }
+        // Confirm edits the selected page's draft without changing the saved profile.
+        function test_page_wrapping_is_remote_editable_and_undoable() {
+            givenPage(false,false)
+            editor.mode="pageContext";editor.choice=1
+            command(inputManager.confirm)
+            compare(editor.mode,"inspector")
+            const inspector=findChild(editor,"studioInspector")
+            verify(inspector!==null)
+            inspector.selected=3
+            command(inputManager.confirm)
+            compare(inspector.tabs[inspector.tab],"Layout")
+            const row=inspector.fields.findIndex(field=>field.key==="navigationWrap")
+            verify(row>=0)
+            inspector.selected=row
+            command(inputManager.confirm)
+            compare(editor.page.composition.navigationWrap,true)
+            compare(studioFixture.disk(),diskBaseline)
+            verify(editor.session.undo())
+            verify(editor.page.composition.navigationWrap!==true)
+        }
         function test_all_apps_remote_presentation_preview_discard_apply_and_reopen() {
             scenario("gallery-presentation",()=>{
                 givenPage(false,false)
@@ -344,6 +364,116 @@ Item {
                 verify(editor.session.undo())
                 compare(document(), before)
                 compare(studioFixture.disk(), diskBaseline)
+            })
+        }
+        // A full-width shelf can still be narrowed before placement on a packed page.
+        function test_pastel_games_media_shelf_can_be_sized_before_placement() {
+            verify(studioFixture.resetPastel())
+            diskBaseline=studioFixture.disk()
+            editor=createTemporaryObject(editorComponent,tests.parent)
+            verify(!!editor)
+            editor.show("library-games","game-store")
+            tryCompare(editor,"pageId","library-games")
+            compare(editor.grid.columns,4)
+            const before=document()
+            editor.startAddition("library",{})
+            compare(editor.mode,"noRoom")
+            compare(editor.candidate.width,editor.grid.columns)
+            command(inputManager.navigateDown)
+            command(inputManager.navigateDown)
+            command(inputManager.confirm)
+            compare(editor.mode,"size")
+            command(inputManager.navigateLeft)
+            compare(editor.candidate.width,3)
+            command(inputManager.navigateDown)
+            command(inputManager.navigateDown)
+            command(inputManager.confirm)
+            compare(editor.mode,"noRoom")
+            compare(document(),before)
+            command(inputManager.confirm)
+            compare(editor.mode,"move")
+            verify(editor.pendingScrollEnable)
+            command(inputManager.confirm)
+            compare(editor.mode,"canvas")
+            compare(editor.current.placement.width,3)
+            compare(editor.current.componentType,"library")
+            compare(editor.session.changeCount,1)
+            compare(studioFixture.disk(),diskBaseline)
+            verify(editor.session.undo())
+            compare(document(),before)
+        }
+        // Overlap is a reversible placement choice, including when the new component first needs resizing.
+        function test_full_page_can_add_a_layer_without_moving_other_components() {
+            verify(studioFixture.resetPastel())
+            diskBaseline=studioFixture.disk()
+            editor=createTemporaryObject(editorComponent,tests.parent)
+            verify(!!editor)
+            editor.show("library-games","game-store")
+            tryCompare(editor,"pageId","library-games")
+            const before=document()
+            const existing=editor.items.map(item=>({id:item.id,placement:item.placement}))
+            for(const accept of [false,true]) {
+                editor.startAddition("library",{})
+                compare(editor.mode,"noRoom")
+                for(let index=0;index<4;++index)command(inputManager.navigateDown)
+                command(inputManager.confirm)
+                compare(editor.mode,"move")
+                compare(editor.candidate.width,editor.grid.columns)
+                verify(editor.pendingOverlapEnable)
+                compare(document(),before)
+                command(accept?inputManager.confirm:inputManager.back)
+                compare(editor.mode,"canvas")
+                verify(!editor.pendingOverlapEnable)
+                if(!accept)compare(document(),before)
+            }
+            verify(editor.grid.overlap)
+            compare(editor.current.placement.x,0)
+            compare(editor.current.placement.y,0)
+            for(const old of existing)compare(editor.items.find(item=>item.id===old.id).placement,old.placement)
+            compare(editor.session.changeCount,1)
+            compare(studioFixture.disk(),diskBaseline)
+            editor.startAddition("library",{})
+            compare(editor.mode,"move")
+            command(inputManager.back)
+            verify(editor.session.undo())
+            compare(document(),before)
+        }
+        // A wide preset follows the destination columns while a compact shortcut stays one cell wide.
+        function test_wide_additions_follow_each_page_grid() {
+            verify(studioFixture.resetPastel())
+            editor=createTemporaryObject(editorComponent,tests.parent)
+            verify(!!editor)
+            editor.show("library-games","game-store")
+            tryCompare(editor,"pageId","library-games")
+            for(const pageId of ["library-games","live-tv"]) {
+                editor.pageId=pageId
+                tryVerify(()=>!!editor.page)
+                const columns=editor.grid.columns
+                verify(columns>=4)
+                for(const preset of [["library",{}],["recently-viewed",{}],["button",{variant:"wide"}],["button",{variant:"round"}]]) {
+                    editor.startAddition(preset[0],preset[1])
+                    compare(editor.candidate.width,preset[1].variant==="round"?1:columns)
+                    command(inputManager.back)
+                }
+            }
+        }
+        // Additions that fit still get the same sizing controls from the placement menu.
+        function test_pending_component_uses_shared_size_controls() {
+            scenario("addition-size-cancel",()=>{
+                givenPage(false,false)
+                const before=document()
+                editor.startAddition("text",{})
+                compare(editor.mode,"move")
+                command(inputManager.menu)
+                command(inputManager.confirm)
+                compare(editor.mode,"size")
+                const width=editor.candidate.width
+                command(inputManager.navigateRight)
+                compare(editor.candidate.width,width+1)
+                command(inputManager.back)
+                compare(editor.mode,"canvas")
+                compare(document(),before)
+                compare(studioFixture.disk(),diskBaseline)
             })
         }
         function test_add_button_uses_selected_section_not_other_sections() {

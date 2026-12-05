@@ -50,6 +50,59 @@ class KodiImportTests(unittest.TestCase):
         for expected in ('skin.fixture','Media sources: 1','User add-ons: 1','Playlists: 1','Watch/resume databases: 1'):self.assertIn(expected,text)
         self.assert_preserved();self.assertFalse(self.operation.receipt.exists())
 
+    def test_private_export_leaves_import_receipt_and_profile_unchanged(self):
+        """Check the shipped snapshot operation publishes verified bytes and removes a failed draft."""
+        self.operation.backup()
+        original_receipt = self.operation.receipt.read_bytes()
+        published = self.operation.export()
+        self.assertEqual(module.inventory(published), self.previous)
+        self.assertEqual(published.stat().st_mode & 0o077, 0)
+        self.assertEqual(module.inventory(self.operation.target), self.previous)
+        self.assertEqual(self.operation.receipt.read_bytes(), original_receipt)
+        before_failure = set(self.operation.base.iterdir())
+        with patch.object(self.operation, 'fault', side_effect=RuntimeError('failure before publish')):
+            with self.assertRaises(RuntimeError):
+                self.operation.export()
+        self.assertEqual(set(self.operation.base.iterdir()), before_failure)
+        self.assert_preserved()
+
+    def test_export_restore_uses_exact_review_and_can_roll_back(self):
+        """Verify round-trip, refusal of altered exports and rollback on a failed swap."""
+        gui = Path('userdata/guisettings.xml')
+        self.write(self.operation.target / gui, b'<settings/>')
+        published = self.operation.export()
+        expected = module.inventory(published)
+        self.write(self.operation.target / gui, b'<settings><local /></settings>')
+        before = module.inventory(self.operation.target)
+        identity, preview = self.operation.export_preview()
+        self.assertIn(published.name, preview)
+        self.assertFalse(self.operation.receipt.exists())
+        self.assertEqual(module.inventory(self.operation.target), before)
+        self.write(published / gui, b'<settings')
+        with self.assertRaisesRegex(ValueError, 'guisettings.xml contains malformed XML'):
+            self.operation.export_preview()
+        self.assertEqual(module.inventory(self.operation.target), before)
+        self.write(published / gui, b'<settings><changed /></settings>')
+        with self.assertRaisesRegex(ValueError, 'changed after preview'):
+            self.operation.restore_export(identity)
+        self.assertEqual(module.inventory(self.operation.target), before)
+        self.write(published / gui, b'<settings/>')
+        def fail_export_swap(phase):
+            """Fail after publishing the candidate to exercise journal recovery."""
+            if phase == 'target-replaced':
+                raise RuntimeError('injected swap failure')
+
+        with patch.object(self.operation, 'fault', side_effect=fail_export_swap):
+            with self.assertRaisesRegex(RuntimeError, 'injected swap failure'):
+                self.operation.restore_export(identity)
+        self.assertEqual(module.inventory(self.operation.target), before)
+        self.assertFalse(self.operation.receipt.exists())
+        self.operation.restore_export(identity)
+        self.assertEqual(module.inventory(self.operation.target), expected)
+        self.operation.rollback()
+        self.assertEqual(module.inventory(self.operation.target), before)
+        self.assert_preserved()
+
     def test_recursive_backup_import_cold_reopen_and_rollback(self):
         foreign=self.data/'native-profiles/6b30896f-2192-47f4-bc93-f71977515e95/kodi/home/.kodi/userdata/keep'
         self.write(foreign,b'other profile')

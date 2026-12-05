@@ -21,6 +21,7 @@ class KodiImporter final : public QObject
     Q_PROPERTY(QString previewText READ previewText NOTIFY changed)
     Q_PROPERTY(bool canImport READ canImport NOTIFY changed)
     Q_PROPERTY(bool canRollback READ canRollback NOTIFY changed)
+    Q_PROPERTY(bool exportPreviewAvailable READ exportPreviewAvailable NOTIFY changed)
     Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY changed)
   public:
     explicit KodiImporter(const QString& profile, QObject* parent = nullptr);
@@ -68,6 +69,8 @@ class KodiImporter final : public QObject
     }
     bool
     recoveryPending() const;
+    // Enable confirmation only while this profile owns an exact export preview.
+    bool exportPreviewAvailable() const { return !m_exportIdentity.isEmpty(); }
     void
     setBackendGuard(std::function<bool()> prepare, std::function<void()> release, std::function<bool()> preparing = {})
     {
@@ -91,6 +94,10 @@ class KodiImporter final : public QObject
     Q_INVOKABLE void
     rollback();
     Q_INVOKABLE void
+    exportSettings();
+    Q_INVOKABLE void previewExport();
+    Q_INVOKABLE void restoreExport();
+    Q_INVOKABLE void
     clearConflicts();
     Q_INVOKABLE void
     cancel();
@@ -106,6 +113,8 @@ class KodiImporter final : public QObject
     importCompleted(bool success, const QString& message);
     void
     rollbackCompleted(bool success, const QString& message);
+    void
+    exportCompleted(bool success, const QString& message);
 
   private:
     QString
@@ -140,6 +149,7 @@ class KodiImporter final : public QObject
     QString m_importStatus = "Not started";
     QStringList m_conflicts;
     QString m_previewText;
+    QString m_exportIdentity;
     bool m_canImport = false;
     bool m_canRollback = false;
 };

@@ -99,10 +99,12 @@ main(int argc, char** argv)
                              app.exit((stopping || expectReturn) && status == QProcess::NormalExit && code == 0 ? 0
                                                                                                                 : 1);
                          });
-        QTimer::singleShot(45000,
+        // Allow the driver to complete the physical input and framebuffer checks on a loaded VM.
+        QTimer::singleShot(105000,
                            &app,
                            [&]
                            {
+                               qCritical() << "Chrome fixture exceeded its 105-second remote journey deadline";
                                child.kill();
                                app.exit(1);
                            });

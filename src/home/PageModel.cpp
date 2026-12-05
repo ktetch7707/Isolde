@@ -246,11 +246,11 @@ PageModel::resolveItemUnavailableReason(const QVariantMap& item, const QVariantL
                                      m_owner ? m_owner->m_collections : QVariantList{});
     if (unavailable.isEmpty() && !actionList.isEmpty() &&
         actionList.first().toMap().value("type").toString() == QStringLiteral("switch-input") &&
-        (!m_owner || !m_owner->m_captureInputsReady))
+        (!m_owner || !m_owner->m_captureInputsReady.contains(actionList.first().toMap().value("input").toInt())))
     {
         unavailable = QCoreApplication::translate("PageModel", "Configure Settings → System → HDMI Inputs");
     }
-    if (item.value("requiredCapability") == "capture-inputs" && (!m_owner || !m_owner->m_captureInputsReady))
+    if (item.value("requiredCapability") == "capture-inputs" && (!m_owner || m_owner->m_captureInputsReady.isEmpty()))
         unavailable =
             QCoreApplication::translate("PageModel", "HDMI capture unavailable · configure inputs in Settings");
     return unavailable;

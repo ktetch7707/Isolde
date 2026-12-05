@@ -15,7 +15,7 @@ PREFIX = "/opt/isolde"
 RUNTIME_DEPENDENCIES = (
     "bubblewrap", "dbus-daemon", "libglib2.0-bin", "libqt6sql6-sqlite",
     "python3", "pkexec", "network-manager", "pulseaudio-utils", "wireplumber",
-    "pipewire-pulse", "wmctrl", "kodi", "gstreamer1.0-tools",
+    "pipewire-pulse", "wmctrl", "kodi", "ffmpeg", "openssl", "gstreamer1.0-tools",
     "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
     "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-gl",
     "qml6-module-qtquick", "qml6-module-qtquick-window",

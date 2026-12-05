@@ -25,11 +25,21 @@ class Monitor(xbmc.Monitor):
                 except queue.Full: pass
 
 monitor = Monitor()
-playback = Playback(xbmc.executeJSONRPC, xbmc.executebuiltin, os.environ.get("ISOLDE_MANAGED_KODI") == "1",
+
+def playback_builtin(command):
+    """Prepare the player's GUI before Isolde can present the native window."""
+    xbmc.executebuiltin(command, command == "Minimize" or command.startswith("ActivateWindow("))
+
+
+playback = Playback(xbmc.executeJSONRPC, playback_builtin, os.environ.get("ISOLDE_MANAGED_KODI") == "1",
                     subtitle_loader=lambda path: xbmc.Player().setSubtitles(path))
+playlists = Playlists(xbmcvfs.translatePath("special://profile/"), playback.managed,
+                      xbmcvfs.translatePath("special://xbmc/system/library/video/"))
+if playback.managed:
+    playback.record_listening = playlists.record_listening
 bridge = LocalBridge(xbmcvfs.translatePath("special://profile/isolde"), xbmc.executeJSONRPC, playback,
                      Artwork(xbmc.executeJSONRPC, xbmcvfs.translatePath("special://profile/Thumbnails"), xbmcvfs.File),
-                     Playlists(xbmcvfs.translatePath("special://profile/"),playback.managed),
+                     playlists,
                      Sources(xbmcvfs.translatePath("special://profile/"),xbmc.executeJSONRPC,xbmc.executebuiltin,playback.managed,
                              json.loads(os.environ.get("ISOLDE_LIBRARY_ROOTS","[]"))))
 try:

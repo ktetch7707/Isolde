@@ -1,5 +1,15 @@
 # Isolde user setup guide — version 0.0.1.2
 
+## Install on an existing Ubuntu desktop
+
+Use these steps on Ubuntu 26.04 Desktop when an Isolde desktop package is available from the official download page.
+
+1. On the Isolde download page, choose **Download for Ubuntu**. The downloaded filename ends in `.deb`.
+2. Open **Downloads** in Files and double-click the package. In Ubuntu’s package installer, select **Install** and enter your computer password if prompted.
+3. Open your applications menu and select **Isolde (Desktop)**. Follow the on-screen setup guide.
+
+The desktop package installs Isolde alongside your existing Ubuntu apps. The USB instructions below describe a separate appliance installation.
+
 Isolde is a TV-first appliance shell for a dedicated computer. It is not a general desktop with an extra app: once set up, you use it with a remote from the couch, and Isolde owns normal navigation, volume, apps and playback. This guide walks you through obtaining the image, installing it, completing first-run setup, playing local media, and using updates and recovery.
 
 This guide matches Isolde **0.0.1.2**. It ships with the installer and is readable offline. No programming, terminal or developer-account steps are needed for the ordinary product journey.

@@ -21,6 +21,25 @@ void KodiMedia::loadSmartPlaylist(const QString& name)
     request("Isolde.PreviewPlaylistRule", {{"name", name}, {"load", true}});
 }
 
+// Publish the validated draft as a native Kodi filter only after the viewer confirms Save.
+void KodiMedia::saveLibraryNode(const QVariantMap& draft)
+{
+    if (m_busy || m_playbackActive || m_retired)
+        return;
+    if (!ProfileManager::allows("edit"))
+    {
+        m_playlistStatus = tr("Library node editing is restricted in this profile.");
+        emit changed();
+        return;
+    }
+    ++m_generation;
+    m_busy = true;
+    m_stage = 56;
+    m_playlistStatus = tr("Saving the library node in Kodi…");
+    emit changed();
+    request("Isolde.CreateLibraryNode", {{"draft", QJsonObject::fromVariantMap(draft)}});
+}
+
 // Read a bounded preview from Kodi without writing a playlist file.
 void KodiMedia::previewSmartPlaylist(const QVariantMap& draft)
 {
@@ -103,6 +122,27 @@ KodiMedia::renamePlaylist(const QString& name, const QString& newName)
     request("Isolde.RenamePlaylist", {{"name", name.trimmed()}, {"newName", newName.trimmed()}});
 }
 
+// Rename the displayed playlist title without invalidating shelves bound to its filename.
+void
+KodiMedia::renamePlaylistTitle(const QString& name, const QString& title)
+{
+    const auto trimmed = title.trimmed();
+    if (m_busy || m_playbackActive || !ProfileManager::allows("edit") || !validPlaylistName(name) ||
+        (!name.endsWith(".xsp", Qt::CaseInsensitive) && !name.endsWith(".m3u8", Qt::CaseInsensitive)) ||
+        trimmed.isEmpty() || trimmed.size() > 80)
+    {
+        m_playlistStatus = "Choose a managed playlist and a title of 1–80 characters.";
+        emit changed();
+        return;
+    }
+    ++m_generation;
+    m_busy = true;
+    m_stage = 10;
+    m_playlistStatus = "Renaming Kodi playlist…";
+    emit changed();
+    request("Isolde.RenamePlaylist", {{"name", name}, {"title", trimmed}});
+}
+
 bool
 KodiMedia::canRenamePlaylist(const QString& name, const QString& newName) const
 {
@@ -130,10 +170,12 @@ KodiMedia::canDeletePlaylist(const QString& name) const
 {
     return !m_busy && !m_playbackActive && validPlaylistName(name);
 }
+// Validate a complete permutation before writing against the loaded Kodi revision.
 void
 KodiMedia::reorderPlaylist(const QString& name, const QVariantList& order)
 {
-    if (m_busy || m_playbackActive || !validPlaylistName(name) || order.isEmpty() || order.size() > 256 ||
+    m_playlistOrderSaved = false;
+    if (m_busy || m_playbackActive || !validPlaylistName(name) || order.isEmpty() || order.size() != m_playlistMembers.size() ||
         name != m_playlistOrderName || m_playlistRevision.size() != 64)
     {
         m_playlistStatus = "Cannot reorder this playlist. Choose a valid playlist and order, then retry.";
@@ -141,27 +183,19 @@ KodiMedia::reorderPlaylist(const QString& name, const QVariantList& order)
         return;
     }
     QJsonArray ints;
-    for (const auto& v : order)
-    {
-        if (!v.canConvert<int>())
-        {
-            m_playlistStatus = "Playlist order must be whole-number indices.";
-            emit changed();
-            return;
-        }
-        ints.append(v.toInt());
-    }
     QSet<int> seen;
-    for (const auto& value : ints)
+    for (const auto& value : order)
     {
-        const int i = value.toInt();
-        if (seen.contains(i))
+        const QJsonValue index = QJsonValue::fromVariant(value);
+        const int position = index.toInt(-1);
+        if (position < 0 || position >= order.size() || seen.contains(position))
         {
-            m_playlistStatus = "Playlist order contains duplicate indices.";
+            m_playlistStatus = "Playlist order must include every member exactly once.";
             emit changed();
             return;
         }
-        seen.insert(i);
+        ints.append(position);
+        seen.insert(position);
     }
     ++m_generation;
     m_busy = true;
@@ -615,4 +649,340 @@ KodiMedia::openCollection(const QString& id)
             return;
         }
     }
+}
+
+/** Capture the native audio queue from music views and the native video queue elsewhere. */
+void
+KodiMedia::saveQueue(const QString& name)
+{
+    const auto title = name.trimmed();
+    if (m_busy || m_playbackActive || !ProfileManager::allows("edit") || title.isEmpty() || title.size() > 80)
+        return;
+    ++m_generation;
+    m_busy = true;
+    m_stage = 31;
+    const bool audio = QStringList{"songs", "albums", "artists", "musicgenres", "musicplaylists"}.contains(m_mediaKind);
+    m_playlistStatus = audio ? tr("Saving Kodi audio queue…") : tr("Saving Kodi video queue…");
+    emit changed();
+    QJsonObject params{{"name", title}};
+    if (audio)
+        params.insert("queue", "audio");
+    request("Isolde.SaveVideoQueue", params);
+}
+
+// Only advertise cross-page playback for a real Kodi query with a bounded remainder.
+bool
+KodiMedia::canPlayVideoQueryRemainder() const
+{
+    const int remaining = m_totalMovies - m_pageStart - m_selectedIndex;
+    return m_connected && !m_busy && !m_playbackActive && !m_videoPageQuery.isEmpty() &&
+           m_mediaKind != "history" && !QStringList{"manual", "playlist"}.contains(m_viewKind) &&
+           m_selectedIndex >= 0 && m_selectedIndex < m_movies.size() &&
+           remaining > m_movies.size() - m_selectedIndex && remaining <= 256;
+}
+
+// Resolve queue entries from the selected row and the current page, preserving Kodi's query order.
+bool
+KodiMedia::appendCurrentQueue(const QString& kind, int id, bool pageRemainder, bool playPage,
+                                  bool queryRemainder, bool playNext)
+{
+    if (m_retired || m_busy || m_playbackActive || !m_connected || !ProfileManager::allows("edit") ||
+        id < 1 || m_selectedIndex < 0 || m_selectedIndex >= m_movies.size())
+        return false;
+    const auto selected = m_movies[m_selectedIndex].toMap();
+    if (selected.value("mediaType").toString() != kind || selected.value("mediaId").toInt() != id)
+        return false;
+    const bool audio = kind == "song";
+    if (audio && (playPage || queryRemainder))
+        return false;
+    if (playNext && (!audio || pageRemainder))
+        return false;
+    const auto supportedKinds = audio ? QStringList{"song"} : QStringList{"movie", "episode", "musicvideo"};
+    QJsonArray items;
+    const auto end = pageRemainder || playPage ? m_movies.size() : qsizetype(m_selectedIndex) + 1;
+    for (qsizetype index = m_selectedIndex; index < end; ++index)
+    {
+        const auto row = m_movies[index].toMap();
+        const auto itemKind = row.value("mediaType").toString();
+        const auto itemId = row.value("mediaId").toInt();
+        if (!supportedKinds.contains(itemKind) || itemId < 1 || items.size() == 50)
+            return false;
+        items.append(QJsonObject{{"kind", itemKind}, {"id", itemId}});
+    }
+    if (playPage)
+    {
+        QJsonObject request{{"items", items}};
+        if (queryRemainder)
+        {
+            if (!canPlayVideoQueryRemainder())
+                return false;
+            request.insert("method", m_videoPageQuery.value("method"));
+            request.insert("query", m_videoPageQuery.value("query"));
+            request.insert("start", m_pageStart + m_selectedIndex);
+            request.insert("total", m_totalMovies);
+        }
+        playLibraryItem(kind, id, false, false, request);
+        return m_playbackActive;
+    }
+    ++m_generation;
+    m_busy = true;
+    m_stage = 55;
+    m_playlistStatus = audio ? tr("Adding to the Kodi audio queue…") : tr("Adding to the Kodi video queue…");
+    emit changed();
+    QJsonObject params{{"items", items}};
+    if (audio)
+        params.insert("queue", "audio");
+    if (playNext)
+        params.insert("next", true);
+    request("Isolde.AppendVideoQueue", params);
+    return true;
+}
+
+// Change only the active profile's private chart settings, then reread the selected window.
+void
+KodiMedia::configureListeningHistory(bool enabled, bool clear)
+{
+    if (m_retired || m_busy || m_mediaKind != "listeningchart" || !ProfileManager::allows("edit"))
+        return;
+    ++m_generation;
+    m_busy = true;
+    m_stage = 57;
+    emit changed();
+    request("Isolde.ConfigureListeningHistory", clear ? QJsonObject{{"clear", true}} : QJsonObject{{"enabled", enabled}});
+}
+
+// Dispatch a one-step queue edit only when the visible page still supplies a revision.
+void
+KodiMedia::moveAudioQueue(int index, int direction)
+{
+    if (m_retired || m_busy || m_mediaKind != "audioqueue" || !ProfileManager::allows("edit") ||
+        index < 0 || index > 255 || (direction != -1 && direction != 1) || m_audioQueueRevision.size() != 64)
+        return;
+    ++m_generation;
+    m_busy = true;
+    m_stage = 58;
+    m_playlistStatus = tr("Moving track…");
+    emit changed();
+    request("Isolde.MoveAudioQueue", {{"index", index}, {"direction", direction}, {"revision", m_audioQueueRevision}});
+}
+
+// Start the chosen queue slot on the shared player rather than replacing the current queue.
+void
+KodiMedia::playAudioQueue(int index, const QString& revision)
+{
+    if (!m_retired && index >= 0 && index <= 255 && revision.size() == 64)
+        playLibraryItem("song", 0, false, false, {{"index", index}, {"revision", revision}});
+}
+
+// Give Kodi the ranked chart membership and selected track in a single playback request.
+void
+KodiMedia::playListeningChart(const QJsonArray& songs, int selectedSong)
+{
+    if (!m_retired && !songs.isEmpty() && songs.size() <= 50 && selectedSong > 0)
+        playLibraryItem("song", selectedSong, false, false, {{"chartSongs", songs}, {"selectedSong", selectedSong}});
+}
+
+/** Restore the selected saved queue and start it only after explicit playback confirmation. */
+void
+KodiMedia::restoreQueue(const QString& name, bool play)
+{
+    if (m_retired || m_busy || m_playbackActive || !ProfileManager::allows("edit") || !validPlaylistName(name))
+        return;
+    if (play)
+    {
+        playLibraryItem({}, 0, false, false, {{"name", name}, {"play", true}});
+        return;
+    }
+    ++m_generation;
+    m_busy = true;
+    m_stage = 32;
+    m_playlistStatus = tr("Restoring saved Kodi queue…");
+    emit changed();
+    request("Isolde.RestoreVideoQueue", {{"name", name}});
+}
+
+/** Adds an entry to a playlist.
+ * @brief Adds an entry to a playlist.
+ * @details Appends a media item to the playlist's member list. Uses
+ * revision-based stale-write protection.
+ * @param name Playlist name.
+ * @param mediaType Media type ("movie", "episode", "song").
+ * @param mediaId Media item ID.
+ */
+void
+KodiMedia::addPlaylistEntry(const QString& name, const QString& mediaType, int mediaId)
+{
+    if (m_busy || m_playbackActive || m_queueOperationInProgress || !validPlaylistName(name) || mediaId < 1 ||
+        !QStringList{"movie", "episode", "song"}.contains(mediaType))
+        return;
+    ++m_generation;
+    m_queueOperationInProgress = true;
+    m_queueSaveName = name.trimmed();
+    m_queueRevision.clear();
+    m_addEntryMediaType = mediaType;
+    m_addEntryMediaId = mediaId;
+    m_busy = true;
+    m_stage = 33;
+    m_playlistStatus = "Adding entry to playlist…";
+    emit changed();
+    request("Isolde.GetPlaylistOrder", {{"name", m_queueSaveName}});
+}
+
+/** Removes an entry from a playlist by index.
+ * @brief Removes an entry from a playlist by index.
+ * @details Removes the member at the given index. Uses revision-based
+ * stale-write protection.
+ * @param name Playlist name.
+ * @param index Zero-based member index.
+ */
+void
+KodiMedia::removePlaylistEntry(const QString& name, int index)
+{
+    if (m_busy || m_playbackActive || m_queueOperationInProgress || name != m_playlistOrderName ||
+        m_playlistRevision.size() != 64 || index < 0 || index >= m_playlistMembers.size())
+        return;
+    ++m_generation;
+    m_queueOperationInProgress = true;
+    m_queueSaveName = name.trimmed();
+    m_queueRevision = m_playlistRevision;
+    m_playlistOrderSaved = false;
+    m_busy = true;
+    m_stage = 36;
+    m_playlistStatus = "Removing entry from playlist…";
+    emit changed();
+    request("Isolde.RemovePlaylistEntry", {{"name", m_queueSaveName}, {"index", index}, {"revision", m_queueRevision}});
+}
+
+/** Sets shuffle mode for music playback.
+ * @brief Sets shuffle mode for music playback.
+ * @details Toggles shuffle on/off for the current music queue through
+ * Kodi's player. Rejects when no music is playing.
+ * @param enabled Whether shuffle is enabled.
+ */
+void
+KodiMedia::setShuffle(bool enabled)
+{
+    if (m_playbackActive && m_playingKind == "song")
+        setPlaybackOption("shuffle", enabled);
+}
+
+/** Sets repeat mode for music playback.
+ * @brief Sets repeat mode for music playback.
+ * @details Cycles repeat mode (off / one / all) for the current music
+ * queue through Kodi's player. Rejects when no music is playing.
+ * @param mode Repeat mode string ("off", "one", "all").
+ */
+void
+KodiMedia::setRepeatMode(const QString& mode)
+{
+    if (m_playbackActive && m_playingKind == "song" &&
+        QStringList{"off", "one", "all"}.contains(mode))
+        setPlaybackOption("repeat", mode);
+}
+
+/** Returns whether shuffle is enabled.
+ * @brief Returns shuffle state.
+ * @return true when shuffle is enabled.
+ */
+bool
+KodiMedia::shuffleEnabled() const
+{
+    return m_shuffleEnabled;
+}
+
+/** Returns the current repeat mode.
+ * @brief Returns repeat mode.
+ * @return Repeat mode string ("off", "one", "all").
+ */
+QString
+KodiMedia::repeatMode() const
+{
+    return m_repeatMode;
+}
+
+/** Loads lyrics for the current song.
+ * @brief Loads lyrics for the current song.
+ * @details Requests lyrics from Kodi's lyrics add-on or embedded tags.
+ * Returns empty when no lyrics provider is available. Skinnable slot.
+ * @return Lyrics text or empty string when unavailable.
+ */
+QString
+KodiMedia::loadLyrics()
+{
+    if (m_playbackActive && m_playingKind == "song" && m_lyricsAvailable)
+        return m_lyricsText;
+    return QString();
+}
+
+/** Returns whether a lyrics provider is available.
+ * @brief Returns lyrics availability.
+ * @return true when lyrics can be loaded.
+ */
+bool
+KodiMedia::lyricsAvailable() const
+{
+    return m_lyricsAvailable;
+}
+
+/** Loads visualization for the current song.
+ * @brief Loads visualization for the current song.
+ * @details Requests the current visualization add-on and state from Kodi.
+ * Returns empty when no visualization provider is available. Skinnable slot.
+ * @return Visualization name or empty string when unavailable.
+ */
+QString
+KodiMedia::loadVisualization()
+{
+    if (m_playbackActive && m_playingKind == "song" && m_visualizationAvailable)
+        return m_visualizationName;
+    return QString();
+}
+
+/** Returns whether a visualization provider is available.
+ * @brief Returns visualization availability.
+ * @return true when visualization can be loaded.
+ */
+bool
+KodiMedia::visualizationAvailable() const
+{
+    return m_visualizationAvailable;
+}
+
+/** Starts a picture slideshow from a source path.
+ * @brief Starts a picture slideshow.
+ * @details Launches Kodi's slideshow for a picture source path. Rejects
+ * when no pictures source is configured or playback is active.
+ * @param path Absolute picture source path.
+ * @return true when slideshow was requested, false otherwise.
+ */
+bool
+KodiMedia::startSlideshow(const QString& path)
+{
+    if (m_retired || m_busy || m_playbackActive || path.size() > 4096 || !path.startsWith('/'))
+        return false;
+    ++m_generation;
+    m_playingKind = "picture";
+    m_playingId = -1;
+    m_returnHomeRequested = false;
+    m_scheduledPlayback = m_orderedVideoPage = false;
+    m_optionsRequest = 0;
+    m_playbackOptions.clear();
+    m_presentationError.clear();
+    m_playbackVisible = false;
+    m_playbackActive = m_busy = true;
+    m_stage = 5;
+    m_playbackStatus = tr("Opening the Kodi slideshow…");
+    emit changed();
+    request("Isolde.StartPictures", {{"directory", path}});
+    return true;
+}
+
+/** Returns whether a slideshow is active.
+ * @brief Returns slideshow state.
+ * @return true when a slideshow is active.
+ */
+bool
+KodiMedia::slideshowActive() const
+{
+    return m_playbackActive && m_playbackVisible && m_playingKind == "picture";
 }

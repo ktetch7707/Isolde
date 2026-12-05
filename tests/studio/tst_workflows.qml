@@ -21,14 +21,18 @@ Item {
             property string playlistStatus:""
             property var savedDraft:null
             property string savedFilename:""
+            property var savedNodeDraft:null
             signal changed()
             signal playlistSaved(string name)
+            signal libraryNodeSaved(string name)
             // Stub Kodi's response while exercising the editor's D-pad and draft paths.
             function previewSmartPlaylist(draft){playlistPreview=[{title:"A decade film"}];changed()}
             // Loaded rules keep the filename used by an existing media shelf.
             function loadSmartPlaylist(name){smartPlaylist=savedDraft;changed()}
             // Capture the draft passed to persistence without writing shared test data.
             function saveSmartPlaylist(name,draft){savedFilename=name;savedDraft=draft;playlistSaved(name || "example.xsp");changed()}
+            // A node acknowledgement must never overwrite the playlist fixture identity.
+            function saveLibraryNode(draft){savedNodeDraft=draft;libraryNodeSaved("filter.xml");changed()}
         }
         Component {
             id: arcticHome
@@ -49,7 +53,7 @@ Item {
                 property bool busy: false
                 property string status: ""
                 property int selectedIndex: 0
-                property var items: ["Northbound", "Night Crossing", "Signal Light", "Low Tide", "The Last Tram", "Blue Hour", "Snowline", "First Light", "Outpost"].map((title,index)=>({title:title,plot:title+" synopsis",mediaType:"movie",mediaId:index+1,year:2026,runtime:6240}))
+                property var items: ["Northbound", "Night Crossing", "Signal Light", "Low Tide", "The Last Tram", "Blue Hour", "Snowline", "First Light", "Outpost"].map((title,index)=>({title:title,plot:(index===0?"STUDIO DEMO CLIP — synthetic video, not the feature film or episode.\n\n":"")+title+" synopsis",mediaType:"movie",mediaId:index+1,year:2026,runtime:6240}))
                 signal changed()
                 // Emulate selection while leaving playback outside this visual fixture.
                 function selectIndex(index) { selectedIndex=index;changed() }
@@ -143,6 +147,52 @@ Item {
             compare(playlistFixture.savedFilename,"example.xsp")
             compare(playlistFixture.savedDraft.title,"Eighties movies")
         }
+        // Use the same remote editor to preview and save a native filter through its own command.
+        function test_library_node_preview_and_save_use_the_separate_route() {
+            const component=createTemporaryObject(smartPlaylistComponent,tests.parent,{client:playlistFixture})
+            verify(!!component)
+            playlistFixture.savedNodeDraft=null
+            const initialPlaylist=playlistFixture.savedFilename
+            component.begin("","shows",true)
+            verify(!component.fields.some(field=>field.id==="playlist"))
+            for(let index=0;index<6;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            compare(component.screen,"preview")
+            compare(playlistFixture.savedNodeDraft,null)
+            component.handleCommand(inputManager.back)
+            for(let index=0;index<7;++index)component.handleCommand(inputManager.navigateDown)
+            compare(component.rows()[component.selected],"Save library node")
+            component.handleCommand(inputManager.confirm)
+            compare(playlistFixture.savedNodeDraft.kind,"shows")
+            compare(playlistFixture.savedFilename,initialPlaylist)
+        }
+        // Review duplicate titles and keep the exact filename across a live catalog reorder.
+        function test_nested_playlist_picker_keeps_reviewed_kodi_identity() {
+            const savedChoices=[{title:"Local films",playlistName:"Original.xsp"},
+                                {title:"Local films",playlistName:"Other.xsp"}]
+            const component=createTemporaryObject(smartPlaylistComponent,tests.parent,
+                {client:playlistFixture,playlistChoices:savedChoices})
+            verify(!!component)
+            component.begin("","movies")
+            for(let index=0;index<3;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            component.handleCommand(inputManager.confirm)
+            for(let index=1;index<component.fields.length;++index)component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.navigateDown)
+            component.handleCommand(inputManager.confirm)
+            compare(component.screen,"playlist-reference")
+            component.handleCommand(inputManager.navigateDown)
+            verify(component.rows()[component.selected].includes("Original.xsp"))
+            component.playlistChoices=[savedChoices[1],savedChoices[0]]
+            component.handleCommand(inputManager.confirm)
+            compare(component.rule.field,"playlist")
+            compare(component.rule.value,"Original.xsp")
+            verify(component.rows()[2].includes("Local films"))
+            component.playlistChoices=[savedChoices[1]]
+            verify(component.rows()[2].includes("Unavailable"))
+        }
         // Reach Add new skin from the bottom of the list and activate the result independently.
         function test_skin_picker_add_and_activate() {
             verify(studioFixture.reset(),homeLayout.errorString)
@@ -164,6 +214,97 @@ Item {
             picker.handleCommand(inputManager.confirm)
             compare(homeLayout.activeSkinId,id)
             compare(picker.mode,"list")
+        }
+        function test_quick_setup_previews_four_starters_and_applies_palette_atomically() {
+            verify(studioFixture.reset(),homeLayout.errorString)
+            const original=studioFixture.disk()
+            const picker=createTemporaryObject(skinPickerComponent,tests.parent)
+            verify(!!picker)
+            picker.begin()
+            while(picker.choice.id!=="__quick-setup")picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.mode,"quick")
+            compare(picker.quickStarters.length,4)
+            verify(!!picker.previewHome)
+            compare(studioFixture.disk(),original)
+            picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.quickStep,"palette")
+            picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.quickStep,"preview")
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.mode,"quickApplied")
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.mode,"list")
+            compare(studioFixture.disk(),original)
+            while(picker.choice.id!=="__quick-setup")picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            picker.handleCommand(inputManager.confirm)
+            picker.handleCommand(inputManager.confirm)
+            picker.handleCommand(inputManager.confirm)
+            compare(picker.mode,"quickApplied")
+            picker.handleCommand(inputManager.navigateDown)
+            picker.handleCommand(inputManager.confirm)
+            verify(studioFixture.disk()!==original)
+            compare(homeLayout.appearance.surfaceColor,picker.quickColors.cards)
+        }
+        // Exercise cancellation, explicit replacement and deletion in the same Settings pane.
+        function test_skin_picker_deletes_skin() {
+            verify(studioFixture.reset(),homeLayout.errorString)
+            const picker=createTemporaryObject(skinPickerComponent,tests.parent,{width:700,height:600})
+            verify(!!picker)
+            const replacement=homeLayout.createSkin("Replacement skin")
+            verify(!!replacement,homeLayout.errorString)
+            const personal=homeLayout.createSkin("Inactive personal")
+            const activePersonal=homeLayout.createSkin("Active personal")
+            for(const id of [personal,activePersonal]) {
+                verify(!!id,homeLayout.errorString)
+                const active=id===activePersonal
+                if(active)verify(homeLayout.activateSkin(id),homeLayout.errorString)
+                picker.begin(id)
+                picker.handleCommand(inputManager.confirm)
+                const remove=picker.actions.findIndex(action=>action.id==="delete")
+                verify(remove>=0)
+                const actions=findChild(picker,"skinActions")
+                tryVerify(()=>actions.height+0.5>=picker.actions.length*actions.rowHeight+(picker.actions.length-1)*actions.spacing)
+                for(let index=0;index<remove;++index)picker.handleCommand(inputManager.navigateDown)
+                picker.handleCommand(inputManager.confirm)
+                compare(picker.mode,active?"replace":"delete")
+                const dialog=findChild(picker,"skinDeleteDialog")
+                verify(dialog.visible)
+                const choices=findChild(dialog,"skinDeleteChoices")
+                tryVerify(()=>!!choices.currentItem && choices.currentItem.visible && choices.currentItem.height>0)
+                if(active && studioFixture.artifacts)
+                    grabImage(picker).save(studioFixture.artifacts+"/studio-test-active-skin-delete.png")
+                picker.handleCommand(inputManager.confirm)
+                compare(picker.mode,"actions")
+                verify(!dialog.visible)
+                verify(homeLayout.skins.some(skin=>skin.id===id))
+                compare(homeLayout.activeSkinId,active?id:"builtin-default")
+                picker.handleCommand(inputManager.confirm)
+                picker.handleCommand(inputManager.navigateDown)
+                if(active) {
+                    compare(picker.displayedActions.length,3)
+                    verify(picker.displayedActions[2].disabled)
+                    picker.handleCommand(inputManager.confirm)
+                    verify(picker.replacementMenuOpen)
+                    picker.handleCommand(inputManager.back)
+                    verify(!picker.replacementMenuOpen)
+                    picker.handleCommand(inputManager.confirm)
+                    const option=picker.replacements.findIndex(skin=>skin.id===replacement)
+                    verify(option>=0)
+                    for(let index=0;index<option;++index)picker.handleCommand(inputManager.navigateDown)
+                    picker.handleCommand(inputManager.confirm)
+                    compare(picker.replacementId,replacement)
+                    compare(homeLayout.activeSkinId,id)
+                    verify(homeLayout.skins.some(skin=>skin.id===id))
+                }
+                picker.handleCommand(inputManager.confirm)
+                compare(picker.mode,"list")
+                compare(homeLayout.activeSkinId,active?replacement:"builtin-default")
+                verify(!homeLayout.skins.some(skin=>skin.id===id))
+            }
         }
         // Browsing built-in skins previews the model without applying it or writing the draft.
         function test_skin_picker_preview_follows_action_focus() {
@@ -227,6 +368,7 @@ Item {
             const artwork=findChild(preview,"focusedLibraryArtwork")
             const background=findChild(preview,"focusedLibraryBackground")
             tryCompare(title,"text",arcticLibrary.fixtureShelf.items[0].title)
+            compare(synopsis.text,"Northbound synopsis")
             tryVerify(()=>!!artwork.backdropColor && background.visible)
             compare(artwork.x,0)
             compare(artwork.y,0)
@@ -399,6 +541,65 @@ Item {
             inspector.selected = 1
             command(inputManager.confirm)
             compare(editor.current.presentation.guideChannels, "sports")
+            compare(studioFixture.disk(), diskBaseline)
+            verify(editor.session.undo())
+            compare(document(), before)
+        }
+        // Verify the shared editor applies toolbar order atomically and rejects a page with no recovery button.
+        function test_header_and_guide_button_lists_apply_and_undo() {
+            givenPage(false, false)
+            editor.openInspector(true)
+            const inspector = findChild(editor, "studioInspector")
+            const options = homeLayout.studioOptions
+            const header = options.inspector.pageFields.find(field => field.tab === "Header" && field.type === "buttonList")
+            const original = document()
+            inspector.activateField(header)
+            compare(inspector.view, "buttonList")
+            const initialOrder = inspector.buttonDraft.slice()
+            inspector.selected = 1
+            command(inputManager.navigateLeft)
+            compare(inspector.buttonDraft[0], initialOrder[1])
+            compare(document(), original)
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(editor.page.composition.headerControls[0], initialOrder[1])
+            verify(editor.session.undo())
+            compare(document(), original)
+
+            inspector.activateField(header)
+            for (const id of ["settings", "edit"]) {
+                if (!inspector.buttonDraft.includes(id)) continue
+                inspector.selected = inspector.buttonRows.findIndex(button => button.id === id)
+                command(inputManager.confirm)
+            }
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(inspector.view, "buttonList")
+            compare(document(), original)
+            command(inputManager.back)
+
+            verify(editor.command("addResolved", {type:"tv-guide",placement:{x:0,y:1,width:4,height:2}}), editor.session.errorString)
+            editor.selectedId = editor.items.find(item => item.family === "tv-guide").id
+            editor.openInspector(false)
+            const guide = options.inspector.fields.find(field => field.key === "guideToolbar")
+            const before = document()
+            inspector.activateField(guide)
+            inspector.selected = 2
+            command(inputManager.navigateLeft)
+            compare(inspector.buttonDraft[1], "browse")
+            command(inputManager.confirm)
+            compare(document(), before)
+            command(inputManager.back)
+            compare(document(), before)
+            inspector.activateField(guide)
+            inspector.selected = 1
+            command(inputManager.navigateLeft)
+            inspector.selected = inspector.buttonRows.findIndex(button => button.id === "browse")
+            command(inputManager.confirm)
+            inspector.selected = inspector.buttonRows.length
+            command(inputManager.confirm)
+            compare(editor.current.presentation.guideToolbar[0], "manage")
+            verify(!editor.current.presentation.guideToolbar.includes("browse"))
             compare(studioFixture.disk(), diskBaseline)
             verify(editor.session.undo())
             compare(document(), before)

@@ -15,6 +15,8 @@ Item {
     property int selectedIndex:-1
     property string selectedChannelId:""
     readonly property string variant:style.guideVariant || "mini"
+    readonly property bool timelineVariant:variant==="timeline"
+    readonly property bool timelineOpen:timeline.item !== null && timeline.item.open
     readonly property bool horizontal:variant==="on-now" || style.libraryLayout==="row"
     readonly property var rows:buildRows()
     readonly property real labelSize:(style.labelSize || options.labelSize)*(appearance.typographyScale || 1)
@@ -35,14 +37,23 @@ Item {
     function select(index){selectedIndex=index;selectedChannelId=rows[index]?rows[index].id:""}
     function progressFor(current){const duration=current.endUtc-current.startUtc;const elapsed=current.clockUtc===undefined?current.offsetSeconds:current.clockUtc-current.startUtc;return Number.isFinite(duration) && duration>0 && Number.isFinite(elapsed)?Math.max(0,Math.min(1,elapsed/duration)):0}
     function programLabel(current){return current.title?(current.title+(current.status==="unavailable"?" · Unavailable":"")):((current.launchKind==="kodi_pvr" || current.launchKind==="guide_stream")?"No listings · Watch live":"No available scheduled program")}
+    // Enter the authored schedule in place so the page retains its layout and focus origin.
     function openGuide(surface){
         if(readOnly || !dispatcher)return
+        if(timelineVariant && !surface){
+            if(timeline.item)timeline.item.showFocused(originId,style,selectedChannelId)
+            return
+        }
         const action={type:"open-guide",presentation:Object.assign({},style,surface?{guideSurface:surface}:{})}
         if(selectedChannelId)action.focusChannelId=selectedChannelId
         dispatcher.dispatch(action,originId)
     }
     function handleCommand(command){
         if(readOnly)return false
+        if(timelineOpen){
+            timeline.item.handleCommand(command)
+            return timeline.item.open
+        }
         if(command===inputManager.back)return false
         if(command===inputManager.menu){openGuide("overlay");return true}
         if(command===inputManager.navigateUp){if(selectedIndex<0)return false;select(selectedIndex-1);return true}
@@ -53,18 +64,19 @@ Item {
     }
     Rectangle {anchors.fill:parent;color:root.style.surfaceColor || widgetTheme.surface;opacity:root.style.surfaceOpacity===undefined?1:root.style.surfaceOpacity;radius:root.roundness}
     Flow {
+        visible:!root.timelineOpen
         anchors.fill:parent;anchors.margins:root.labelSize/2;spacing:root.labelSize/3
         Rectangle {
             objectName:"guideWidgetHeader"
             width:parent.width;height:root.labelSize*2.4;color:widgetTheme.selected;radius:root.roundness
             Accessible.role:Accessible.Button
-            Accessible.name:root.style.label || "TV Guide · Full guide / Add channel"
+            Accessible.name:root.style.label || "TV Guide"
             Accessible.description:"Confirm opens the configured guide view. Menu opens the expanded overlay."
             Accessible.focusable:!root.readOnly
             Accessible.focused:root.visible && root.engaged && root.selectedIndex<0
             Accessible.onPressAction:{root.engage();root.select(-1);root.openGuide()}
             border.width:root.engaged && root.selectedIndex<0?(root.style.focusWidth || 2):0;border.color:widgetTheme.focus
-            Text {anchors.fill:parent;anchors.margins:root.labelSize/3;verticalAlignment:Text.AlignVCenter;textFormat:Text.PlainText;text:root.style.label || "TV Guide · Full guide / Add channel";font.pixelSize:root.labelSize;color:widgetTheme.selectedText;elide:Text.ElideRight}
+            Text {anchors.fill:parent;anchors.margins:root.labelSize/3;verticalAlignment:Text.AlignVCenter;textFormat:Text.PlainText;text:root.style.label || "TV Guide";font.pixelSize:root.labelSize;color:widgetTheme.selectedText;elide:Text.ElideRight}
             MouseArea {anchors.fill:parent;onClicked:{root.engage();root.select(-1);root.openGuide()}}
         }
         Repeater {
@@ -104,6 +116,24 @@ Item {
                 MouseArea {anchors.fill:parent;onClicked:{root.engage();root.activate(index)}}
             }
         }
-        Text {visible:!root.rows.length;width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.controller && root.controller.errorString?root.controller.errorString:"Create a local channel or add a source in Full guide.";color:widgetTheme.muted;font.pixelSize:root.labelSize}
+        Text {visible:!root.rows.length;width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.controller && root.controller.errorString?root.controller.errorString:"Open TV Guide to add a channel or source.";color:widgetTheme.muted;font.pixelSize:root.labelSize}
     }
+    Loader {
+        id:timeline
+        anchors.fill:parent
+        active:root.timelineVariant && !root.readOnly
+        sourceComponent:GuideView {
+            objectName:"embeddedGuideView"
+            embedded:true
+            controller:root.controller
+            dispatcher:root.dispatcher
+            options:root.options
+            appearance:root.appearance
+            groupMedia:typeof kodiMedia!=="undefined"?kodiMedia:null
+            colorSettings:typeof homeLayout!=="undefined"?homeLayout.studioOptions.colorPicker:({})
+        }
+    }
+    // Stop the shared guide-window queries when navigation leaves this component.
+    onEngagedChanged:if(!engaged && timeline.item && timeline.item.open)timeline.item.close()
+    onVisibleChanged:if(!visible && timeline.item && timeline.item.open)timeline.item.close()
 }

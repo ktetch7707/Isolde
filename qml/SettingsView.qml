@@ -164,10 +164,7 @@ Item {
         if (route === "studio") { homePage.handleCommand(command); return }
         if (route === "skins") { skinPicker.handleCommand(command); return }
         if (route === "skin-screensaver") {
-            if (skinScreensaver.item) {
-                if(command===inputManager.back && !skinScreensaver.item.editing)backToParent()
-                else skinScreensaver.item.handleCommand(command)
-            }
+            if (skinScreensaver.item) skinScreensaver.item.handleCommand(command)
             return
         }
         if (route === "media") {
@@ -226,41 +223,6 @@ Item {
         z: 5
         onPageRequested: id => root.pageRequested(id)
         onClosed: root.backToParent()
-    }
-
-    SkinPicker {
-        id: skinPicker
-        anchors.fill: parent
-        visible: open && root.inPage && root.route === "skins"
-        layoutModel: root.layoutModel
-        ambientModel: ambientSettings
-        appearance:root.appearance
-        z: 6
-        onClosed: if (root.route === "skins") root.backToParent()
-        onEditSkin: id => {
-            const model=root.layoutModel.openSkinEditor(id)
-            if(!model){message=root.layoutModel.errorString;return}
-            root.skinEditor=model; root.editingSkinId=id
-            root.route = "studio"
-        }
-        onScreensaverRequested:id=>{
-            const model=root.layoutModel.openSkinEditor(id)
-            if(!model){message=root.layoutModel.errorString;return}
-            root.skinEditor=model;root.editingSkinId=id
-            root.screensaverEditor=id===root.layoutModel.activeSkinId?ambientSettings:ambientSettings.openSkinEditor(id)
-            root.route="skin-screensaver"
-        }
-        onDuplicated:(sourceId,copyId)=>ambientSettings.copySkinSettings(sourceId,copyId)
-    }
-    Loader {
-        id:skinScreensaver;anchors.fill:parent;z:7
-        active:root.inPage && root.route==="skin-screensaver" && !!root.screensaverEditor && !!root.skinEditor
-        sourceComponent:AmbientSettingsView {
-            appearance:root.appearance;settingsModel:root.screensaverEditor || ambientSettings
-            layoutModel:root.skinEditor || root.layoutModel
-            canPreview:root.editingSkinId===root.layoutModel.activeSkinId
-            onPreviewRequested:root.previewAmbientRequested()
-        }
     }
 
     Row {
@@ -327,7 +289,7 @@ Item {
                     anchors.fill:parent; clip:true
                     contentHeight:categoryContents.implicitHeight
                     boundsBehavior:Flickable.StopAtBounds
-                    visible: !root.paneRoute || (!root.inPage && root.paneRoute==="skins")
+                    visible: !root.paneRoute
                 Column {
                     id: categoryContents
                     width:parent.width
@@ -363,42 +325,46 @@ Item {
                             MouseArea { anchors.fill:parent; enabled:!root.arranging; onClicked:{root.inPage=true;root.selectRow(index);root.openRoute(modelData.route)} }
                         }
                     }
-                    Repeater {
-                        model: !root.inPage && root.category.route === "skins" ? skinPicker.entries : []
-                        delegate: Rectangle {
-                            required property int index
-                            required property var modelData
-                            objectName: "settingsSkin-" + modelData.id
-                            width: parent.width
-                            height: Math.max(54 * shell.textScale, skinName.implicitHeight + 20)
-                            radius: shell.radius
-                            color: shell.surface
-                            Text {
-                                id: skinName
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                verticalAlignment: Text.AlignVCenter
-                                text: modelData.name + (modelData.id === root.layoutModel.activeSkinId ? qsTr(" · Active") : "")
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                font.family: shell.fontFamily
-                                font.pixelSize: 20 * shell.textScale
-                                color: shell.text
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: !root.arranging
-                                onClicked: {
-                                    const skinIndex = index
-                                    root.openCategory(root.category.id, "")
-                                    skinPicker.selected = skinIndex
-                                    skinPicker.selectEntry()
-                                }
-                            }
-                        }
-                    }
                     Text { visible:!root.categoryRows.length && root.category.route !== "skins"; width:parent.width; wrapMode:Text.Wrap; text:qsTr("Confirm to open"); font.family:shell.fontFamily; font.pixelSize:20*shell.textScale; color:shell.elevatedMuted }
                 }
+                }
+                SkinPicker {
+                    id: skinPicker
+                    anchors.fill: parent
+                    visible: root.visible && root.paneRoute === "skins"
+                    navigationActive: root.inPage
+                    onNavigationRequested: root.openCategory(root.category.id, "")
+                    layoutModel: root.layoutModel
+                    ambientModel: ambientSettings
+                    appearance:root.appearance
+                    z: 6
+                    onClosed: if (root.route === "skins") root.backToParent()
+                    onEditSkin: id => {
+                        const model=root.layoutModel.openSkinEditor(id)
+                        if(!model){message=root.layoutModel.errorString;return}
+                        root.skinEditor=model; root.editingSkinId=id
+                        root.route = "studio"
+                    }
+                    onScreensaverRequested:id=>{
+                        const model=root.layoutModel.openSkinEditor(id)
+                        if(!model){message=root.layoutModel.errorString;return}
+                        root.skinEditor=model;root.editingSkinId=id
+                        root.screensaverEditor=id===root.layoutModel.activeSkinId?ambientSettings:ambientSettings.openSkinEditor(id)
+                        root.route="skin-screensaver"
+                    }
+                    onDuplicated:(sourceId,copyId)=>ambientSettings.copySkinSettings(sourceId,copyId)
+                }
+                Loader {
+                    id:skinScreensaver
+                    anchors.fill:parent
+                    active:root.inPage && root.route==="skin-screensaver" && !!root.screensaverEditor && !!root.skinEditor
+                    sourceComponent:ScreensaverPagePicker {
+                        appearance:root.appearance
+                        settingsModel:root.screensaverEditor
+                        layoutModel:root.skinEditor
+                        onClosed:root.backToParent()
+                        onEditPagesRequested:root.route="studio"
+                    }
                 }
                 NetworkSettingsView {id:networkPage;anchors.fill:parent;appearance:root.appearance;visible:root.inPage && root.route==="network"}
                 VpnSettingsView {id:vpnPage;anchors.fill:parent;appearance:root.appearance;visible:root.inPage && root.route==="vpn"}

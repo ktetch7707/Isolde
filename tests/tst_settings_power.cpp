@@ -3,11 +3,13 @@
 #include <QProcess>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <algorithm>
 #include "../src/home/ComponentSchema.h"
 #include "../src/home/HomeLayout.h"
 #include "../src/settings/PowerSettings.h"
+#include "../src/settings/LocalCast.h"
 #include "../src/settings/ProfileManager.h"
 #include "../src/settings/SearchSettings.h"
 #include "tst_component_common.h"
@@ -64,6 +66,16 @@ class SettingsPowerTests : public QObject
     powerCapabilitiesGuardAndActions();
     void
     settingsNavigationIsBoundedAndProfileLocal();
+    void
+    settingsRejectsUnsupportedValues();
+    void
+    settingsDeniedActionsAndProfileSwitch();
+    void
+    settingsRestrictionsCanBeCleared();
+    void
+    settingsRestrictionsPersistAfterReopen();
+    void localCastAllowsSharedPasswordsAndStartsClosed();
+    void localCastSelectsViewsIndependently();
 };
 
 int
@@ -75,6 +87,44 @@ main(int argc, char* argv[])
 }
 
 #include "tst_settings_power.moc"
+
+// Verify that password edits stay local and allow the same credential for both views.
+void SettingsPowerTests::localCastAllowsSharedPasswordsAndStartsClosed()
+{
+    LocalCast cast;
+    QVERIFY(!cast.isListening());
+    QVERIFY(cast.address().isEmpty());
+    QVERIFY(cast.tvPassword().size() >= 8);
+    QVERIFY(cast.remotePassword().size() >= 8);
+
+    const QString password = QStringLiteral("FamilyCast2026");
+    cast.setPassword(false, password);
+    cast.setPassword(true, password);
+    QCOMPARE(cast.tvPassword(), password);
+    QCOMPARE(cast.remotePassword(), password);
+    cast.setPassword(false, QStringLiteral("short"));
+    QVERIFY(!cast.error().isEmpty());
+    QCOMPARE(cast.tvPassword(), password);
+    QVERIFY(!cast.isListening());
+}
+
+// Changing one selection must preserve the other and leave the main switch off.
+void SettingsPowerTests::localCastSelectsViewsIndependently()
+{
+    LocalCast cast;
+    QVERIFY(cast.tvSelected());
+    QVERIFY(cast.remoteSelected());
+    cast.setViewEnabled(false, false);
+    QVERIFY(!cast.tvSelected());
+    QVERIFY(cast.remoteSelected());
+    cast.setViewEnabled(true, false);
+    QVERIFY(!cast.tvSelected());
+    QVERIFY(!cast.remoteSelected());
+    cast.setViewEnabled(false, true);
+    QVERIFY(cast.tvSelected());
+    QVERIFY(!cast.remoteSelected());
+    QVERIFY(!cast.isListening());
+}
 
 void SettingsPowerTests::powerCapabilitiesGuardAndActions()
 {
@@ -154,4 +204,113 @@ void SettingsPowerTests::settingsNavigationIsBoundedAndProfileLocal()
     QVERIFY(!home.setComposition(composition)); QCOMPARE(home.composition(), before);
     QCOMPARE(readFile(user + ".held"), original);
     QVERIFY(QDir().rmdir(user)); QVERIFY(QFile::rename(user + ".held", user));
+}
+
+// Use disposable profile state to verify the persisted policy contract.
+void
+SettingsPowerTests::settingsRejectsUnsupportedValues()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
+    QVERIFY(manager.createProfile("test-profile"));
+    const auto testId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(testId));
+
+    // Restricted destinations accepts only safe IDs.
+    QVERIFY(manager.setRestrictedDestinations({"movies", "shows"}));
+    QCOMPARE(manager.restrictedDestinations().size(), 2);
+
+    // Unsafe destination IDs are rejected.
+    QVERIFY(!manager.setRestrictedDestinations({";rm -rf /", "../escape", ""}));
+    QCOMPARE(manager.restrictedDestinations().size(), 2);
+
+    // EditingAllowed accepts only boolean.
+    QVERIFY(manager.setEditingAllowed(true));
+    QVERIFY(manager.editingAllowed());
+    QVERIFY(manager.setEditingAllowed(false));
+    QVERIFY(!manager.editingAllowed());
+}
+
+// Use disposable profile state to verify the persisted policy contract.
+void
+SettingsPowerTests::settingsDeniedActionsAndProfileSwitch()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
+    QVERIFY(manager.createProfile("deny-profile"));
+    const auto denyId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(denyId));
+
+    // Runtime policy denies access to a restricted destination.
+    QVERIFY(manager.setRestrictedDestinations({"web-access"}));
+    QVERIFY(manager.restrictedDestinations().contains("web-access"));
+    QVERIFY(!ProfileManager::allows("destination", "web-access"));
+
+    // Editing policy is stored independently in each profile.
+    QVERIFY(manager.createProfile("switch-profile"));
+    const auto switchId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(switchId));
+    QVERIFY(manager.setEditingAllowed(true));
+    QVERIFY(manager.editingAllowed());
+
+    // Switch to another profile and back - editing state is profile-scoped.
+    QVERIFY(manager.createProfile("other-profile"));
+    const auto otherId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(otherId));
+    QVERIFY(manager.editingAllowed());
+    QVERIFY(manager.setEditingAllowed(false));
+    QVERIFY(manager.selectProfile(switchId));
+    QCOMPARE(manager.activeId(), switchId);
+    QVERIFY(manager.selectProfile(otherId));
+    QVERIFY(!manager.editingAllowed());
+    QVERIFY(manager.selectProfile(switchId));
+    QVERIFY(manager.editingAllowed());
+}
+
+// Use disposable profile state to verify the persisted policy contract.
+void
+SettingsPowerTests::settingsRestrictionsCanBeCleared()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
+    QVERIFY(manager.createProfile("recovery-profile"));
+    const auto recoveryId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(recoveryId));
+
+    // The active profile can recover by clearing a destination restriction.
+    QVERIFY(manager.setRestrictedDestinations({"sources"}));
+    QVERIFY(manager.restrictedDestinations().contains("sources"));
+
+    // Remove restriction to recover.
+    QVERIFY(manager.setRestrictedDestinations({}));
+    QCOMPARE(manager.restrictedDestinations().size(), 0);
+
+    // Editing can proceed after recovery.
+    QVERIFY(manager.setEditingAllowed(true));
+    QVERIFY(manager.editingAllowed());
+}
+
+// Use disposable profile state to verify the persisted policy contract.
+void
+SettingsPowerTests::settingsRestrictionsPersistAfterReopen()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    ProfileManager manager(directory.path());
+    QVERIFY(manager.createProfile("pointer-profile"));
+    const auto pointerId = manager.profiles().last().toMap().value("id").toString();
+    QVERIFY(manager.selectProfile(pointerId));
+
+    // Web access toggle is profile-scoped and persists after reopen.
+    QVERIFY(manager.setRestrictedDestinations({"web-access"}));
+    QVERIFY(manager.restrictedDestinations().contains("web-access"));
+    QVERIFY(!ProfileManager::allows("destination", "web-access"));
+
+    // Reopen profile - restriction persists.
+    ProfileManager reopened(directory.path());
+    QCOMPARE(reopened.activeId(), pointerId);
+    QVERIFY(reopened.restrictedDestinations().contains("web-access"));
 }

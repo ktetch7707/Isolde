@@ -26,6 +26,7 @@
 #include "settings/DisplaySettings.h"
 #include "settings/InterfaceSounds.h"
 #include "settings/NetworkSettings.h"
+#include "settings/LocalCast.h"
 #include "settings/PowerSettings.h"
 #include "settings/ProfileManager.h"
 #include "settings/RemoteSettings.h"
@@ -40,6 +41,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -75,10 +77,11 @@ struct ProfileRuntime
     PowerSettings powerSettings;
     AudioSettings& audioSettings;
     std::unique_ptr<InterfaceSounds> interfaceSounds;
-    CaptureController& captureController;
+    CaptureController captureController;
     RemoteSettings remoteSettings;
     AmbientSettings ambientSettings;
     NetworkSettings networkSettings;
+    LocalCast localCast;
     VpnSettings vpnSettings{qApp->property("isoldeProfile").toString()};
     AppVpn appVpn;
     SearchSettings searchSettings;
@@ -115,12 +118,11 @@ struct ProfileRuntime
     std::unique_ptr<GuideController> guide;
     ActionDispatcher actions{&registry, &sessions, &kodi, &kodiService, &catalog, &captureController};
     QQmlApplicationEngine engine;
+    QPointer<QProcess> kodiWindowRequest;
 
-    explicit ProfileRuntime(ProfileManager& profiles,
-                            bool initialLaunch,
-                            AudioSettings& audio,
-                            CaptureController& capture)
-        : profileManager(profiles), launchAtStartup(initialLaunch), audioSettings(audio), captureController(capture),
+    explicit ProfileRuntime(ProfileManager& profiles, bool initialLaunch, AudioSettings& audio)
+        : profileManager(profiles), launchAtStartup(initialLaunch), audioSettings(audio),
+          captureController(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("capture.ini")),
           appVpn(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("app-vpn.json"), profiles.activeId()),
           input(QFileInfo(profiles.layoutPath()).absoluteDir().filePath("remote-bindings.json"))
     {
@@ -214,6 +216,13 @@ setupKodiImporterGuard()
         [this]
         {
             kodiService.endFolderEditing();
+            // Keep the settings page in front while the managed backend maps its startup window.
+            QTimer::singleShot(1200, &engine, [this]
+            {
+                if (!kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active() &&
+                    kodiService.frontend() == "isolde")
+                    presentKodiWindow(false);
+            });
         },
         [this]
         {
@@ -275,6 +284,8 @@ setupQmlContextProperties()
     engine.rootContext()->setContextProperty(QStringLiteral("appRegistry"), &registry);
     engine.rootContext()->setContextProperty(QStringLiteral("sessionManager"), &sessions);
     engine.rootContext()->setContextProperty(QStringLiteral("appCatalog"), &catalog);
+    // The skin preview and editor can return the live model, whose lifetime belongs to C++.
+    QQmlEngine::setObjectOwnership(&homeLayout, QQmlEngine::CppOwnership);
     engine.rootContext()->setContextProperty(QStringLiteral("homeLayout"), &homeLayout);
     engine.rootContext()->setContextProperty(QStringLiteral("displaySettings"), &displaySettings);
     engine.rootContext()->setContextProperty(QStringLiteral("powerSettings"), &powerSettings);
@@ -283,6 +294,7 @@ setupQmlContextProperties()
     engine.rootContext()->setContextProperty(QStringLiteral("remoteSettings"), &remoteSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("ambientSettings"), &ambientSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("networkSettings"), &networkSettings);
+    engine.rootContext()->setContextProperty(QStringLiteral("localCast"), &localCast);
     engine.rootContext()->setContextProperty(QStringLiteral("vpnSettings"), &vpnSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("appVpn"), &appVpn);
     engine.rootContext()->setContextProperty(QStringLiteral("sourceManager"), &sourceManager);
@@ -310,6 +322,7 @@ void
 setupKodiShelvesConnections()
 {
     QObject::connect(&kodiService, &KodiService::unavailable, &pageData, &PageData::unavailable);
+    QObject::connect(&kodi, &KodiMedia::watchStateUpdated, &kodiShelves, &KodiShelves::refresh);
     homeLayout.setCollections(kodi.collections());
     QObject::connect(&kodi,
                      &KodiMedia::collectionsChanged,
@@ -349,13 +362,13 @@ setupKodiShelvesConnections()
 void
 setupCaptureInputs()
 {
-    homeLayout.setCaptureInputsReady(captureController.canSwitchInput(1));
+    homeLayout.setCaptureInputsReady(captureController.availableInputs());
     QObject::connect(&captureController,
                      &CaptureController::changed,
                      &homeLayout,
                      [this]
                      {
-                         homeLayout.setCaptureInputsReady(captureController.canSwitchInput(1));
+                         homeLayout.setCaptureInputsReady(captureController.availableInputs());
                      });
 }
 
@@ -597,12 +610,14 @@ setupQmlEngineAndPresentKodi()
                      });
     QObject::connect(&kodiService, &KodiService::ready, &engine, [this]
     {
-        if (sessions.hasActiveSession())
+        if (kodi.playbackActive() || sessions.hasActiveSession() || desktopMode.active() ||
+            kodiService.frontend() != "isolde")
             return;
         presentKodiWindow(false);
         QTimer::singleShot(3500, &engine, [this]
         {
-            if (!kodi.playbackActive() && !sessions.hasActiveSession())
+            if (!kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active() &&
+                kodiService.frontend() == "isolde")
                 presentKodiWindow(false);
         });
         if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
@@ -618,6 +633,15 @@ setupQmlEngineAndPresentKodi()
                      {
                          presentKodiWindow(true);
                      });
+    QObject::connect(&kodi, &KodiMedia::playbackBackgroundRequested, &engine, [this]
+    {
+        presentKodiWindow(false);
+        if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
+        {
+            window->raise();
+            window->requestActivate();
+        }
+    });
     QObject::connect(&kodi,
                      &KodiMedia::playbackReturned,
                      &engine,
@@ -633,12 +657,21 @@ setupQmlEngineAndPresentKodi()
                      });
 }
 
+// Supersede an outstanding activation before returning focus to the Isolde shell.
 void
 presentKodiWindow(bool show)
 {
     // Supported X11/XWayland host only. Require exactly one Kodi window;
     // never activate an arbitrary match or execute a shell command.
+    if (kodiWindowRequest && kodiWindowRequest->state() != QProcess::NotRunning)
+    {
+        auto* stale = kodiWindowRequest.data();
+        kodiWindowRequest.clear();
+        stale->kill();
+        stale->waitForFinished(150);
+    }
     auto* query = new QProcess(&engine);
+    kodiWindowRequest = query;
     auto environment = QProcessEnvironment::systemEnvironment();
     const QDir runtime(environment.value("XDG_RUNTIME_DIR"));
     const auto auth = runtime.entryList({".mutter-Xwaylandauth.*"}, QDir::Files | QDir::Hidden, QDir::Time);
@@ -651,9 +684,12 @@ presentKodiWindow(bool show)
                      [this, query, show](int code, QProcess::ExitStatus)
                      {
                          query->deleteLater();
+                         if (kodiWindowRequest != query)
+                             return;
+                         kodiWindowRequest.clear();
                          if (show && code != 0 && kodi.playbackActive())
                              kodi.presentationFailed();
-                         if (!show && !kodi.playbackActive())
+                         if (!show && !kodi.playbackActive() && !sessions.hasActiveSession() && !desktopMode.active())
                          {
                              if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(0)))
                              {
@@ -670,7 +706,10 @@ presentKodiWindow(bool show)
                          if (error == QProcess::FailedToStart)
                          {
                              query->deleteLater();
-                             if (show)
+                             if (kodiWindowRequest != query)
+                                 return;
+                             kodiWindowRequest.clear();
+                             if (show && kodi.playbackActive())
                                  kodi.presentationFailed();
                          }
                      });
@@ -767,9 +806,8 @@ main(int argc, char* argv[])
     switchCover.setFlags(Qt::Window | Qt::FramelessWindowHint);
     ProfileManager profiles;
     AudioSettings audio;
-    CaptureController captureController;
     audio.initialize();
-    auto runtime = std::make_unique<ProfileRuntime>(profiles, true, audio, captureController);
+    auto runtime = std::make_unique<ProfileRuntime>(profiles, true, audio);
     QObject::connect(&app,
                      &QGuiApplication::lastWindowClosed,
                      &app,
@@ -795,7 +833,7 @@ main(int argc, char* argv[])
                              [&, onceQueued]
                              {
                                  runtime.reset();
-                                 runtime = std::make_unique<ProfileRuntime>(profiles, false, audio, captureController);
+                                 runtime = std::make_unique<ProfileRuntime>(profiles, false, audio);
                                  auto* window = qobject_cast<QQuickWindow*>(runtime->engine.rootObjects().first());
                                  QObject::connect(
                                      window,

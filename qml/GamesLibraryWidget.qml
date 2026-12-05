@@ -15,6 +15,7 @@ Item {
     property var appearance:({})
     property bool engaged:false
     property bool readOnly:false
+    property bool optionsInHeader:false
     property var items:[]
     property int selected:-1
     property int toolbar:0
@@ -74,6 +75,12 @@ Item {
     property int field:0
     readonly property var runtimes:library?library.runtimes:[]
     readonly property var tools:["Add game","All","Favorites","Recent","Filters","Search","Previous",canNextPage?"Next":"End","Emulator setup","Import folder","Continue","Collections","Catalog backup"]
+    readonly property bool compact:style.libraryMenuActions===true
+    readonly property var primaryViews:[{id:"all",label:qsTr("All")},{id:"favorites",label:qsTr("Favorites")},{id:"recent",label:qsTr("Recent")}]
+    readonly property string viewLabel:primaryViews.find(view=>view.id===queryView)?.label || qsTr("Filtered")
+    readonly property var browseTools:compact?["Cycle view"].concat(optionsInHeader?[]:["Game library options"]):tools
+    readonly property var libraryTools:tools.filter(tool=>!["All","Favorites","Recent","End"].includes(tool)
+        && (tool!=="Previous" || offset>0))
     readonly property var importActions:["Import all reviewed games","Cancel · save nothing","Previous preview page","Next preview page"].concat(importItems.map(g=>g.title+" · "+g.target))
     readonly property bool steamDetail:detail && library && library.editions(detail.id).some(e=>e.runtimeId==="steam")
     readonly property var steamRecoveryStatus: {
@@ -237,9 +244,14 @@ Item {
         }
         return false
     }
-    function activateTool(){
+    // Keep browse filters and management actions on the same dispatcher.
+    function activateTool(tool=browseTools[toolbar]){
         message=""
-        const tool=tools[toolbar]
+        if(tool==="Game library options"){mode="libraryTools";choice=0;return}
+        if(tool==="Cycle view"){
+            const current=primaryViews.findIndex(view=>view.id===queryView)
+            tool=["All","Favorites","Recent"][(current+1)%primaryViews.length]
+        }
         if(tool==="Add game"){beginAdd();return}
         if(tool==="Emulator setup"){mode="emulators";choice=0;var coverage=library?library.emulatorCoverage:{};var target=coverage.target || ({});var budgets=coverage.budgets || ({});var budgetText=budgets.catalogEntries?"Catalog budgets: "+budgets.catalogEntries+" games, "+budgets.pageEntries+" per page, "+budgets.platforms+" platforms, "+budgets.collections+" collections, "+budgets.editionsPerGame+" editions per game, "+Math.round(budgets.catalogArchiveBytes/1048576)+" MiB per archive, "+Math.round(budgets.artworkRestoreBytes/1048576)+" MiB artwork restore, "+Math.round(budgets.artworkStoreBytes/1048576)+" MiB artwork store.":"Catalog budget contract unavailable.";message="Integrated: "+(coverage.integratedPlatforms || []).join(", ")+". Not integrated: "+(coverage.notIntegrated || []).join(", ")+". Target: "+(target.os || "unknown")+" "+(target.version || "")+" "+(target.architectures || []).join(", ")+". "+budgetText+" Runtime availability does not guarantee game compatibility, controller mapping or performance. Settings and saves are profile-private; games and firmware are never downloaded.";return}
         if(tool==="Import folder"){beginAdd(true);return}
@@ -583,6 +595,15 @@ Item {
     function handleCommand(command){
         if(readOnly)return false
         if(mode==="keyboard"){keyboard.handleCommand(command);return true}
+        if(mode==="libraryTools"){
+            if(command===inputManager.back || command===inputManager.menu)mode="browse"
+            else if(command===inputManager.navigateUp)choice=Math.max(0,choice-1)
+            else if(command===inputManager.navigateDown)choice=Math.min(libraryTools.length-1,choice+1)
+            else if(command===inputManager.confirm && libraryTools[choice]){
+                const tool=libraryTools[choice];mode="browse";activateTool(tool)
+            }
+            return true
+        }
         if(command===inputManager.back && mode==="steamRecoveryReview"){mode="details";choice=0;return true}
         if(command===inputManager.back && mode==="managedRecoveryReview"){mode="managedRecoveryList";choice=0;return true}
         if(command===inputManager.back && mode==="emulatorInstallReview"){mode="emulators";choice=emulators.length;message="Installation canceled. Existing runtimes, games and saves are unchanged.";return true}
@@ -598,18 +619,21 @@ Item {
             return true
         }
         if(selected<0){
-            if(command===inputManager.navigateUp || command===inputManager.navigateLeft && toolbar===0)return false
+            if(command===inputManager.navigateUp || command===inputManager.navigateDown && !items.length
+                || command===inputManager.navigateLeft && toolbar===0
+                || command===inputManager.navigateRight && toolbar===browseTools.length-1)return false
             if(command===inputManager.navigateLeft)toolbar=Math.max(0,toolbar-1)
-            else if(command===inputManager.navigateRight)toolbar=Math.min(tools.length-1,toolbar+1)
+            else if(command===inputManager.navigateRight)toolbar=Math.min(browseTools.length-1,toolbar+1)
             else if(command===inputManager.navigateDown && items.length){selected=0;selectedId=items[0].id}
             else if(command===inputManager.confirm)activateTool()
+            else if(command===inputManager.menu && compact)activateTool("Game library options")
             return true
         }
         if(command===inputManager.confirm || command===inputManager.menu){openDetails();return true}
         if(command===inputManager.navigateUp)selected=selected<columns?-1:selected-columns
         else if(command===inputManager.navigateDown){if(selected+columns>=items.length)return false;selected+=columns}
-        else if(command===inputManager.navigateLeft){if(selected===0)return false;selected--}
-        else if(command===inputManager.navigateRight)selected=Math.min(items.length-1,selected+1)
+        else if(command===inputManager.navigateLeft){if(selected%columns===0)return false;selected--}
+        else if(command===inputManager.navigateRight){if((selected+1)%columns===0 || selected+1>=items.length)return false;selected++}
         if(items[selected])selectedId=items[selected].id
         return true
     }
@@ -617,19 +641,23 @@ Item {
         anchors.fill:parent;spacing:8;visible:root.mode==="browse"
         Row {
             width:parent.width;height:44;spacing:4
-            Repeater {model:root.tools
+            Repeater {model:root.browseTools
                 delegate:Rectangle {
                     required property int index;required property string modelData
-                    width:(parent.width-4*(root.tools.length-1))/root.tools.length;height:44;radius:root.style.radius || 8;color:root.surface
+                    width:root.compact?Math.min(parent.width/root.browseTools.length,toolLabel.implicitWidth+36)
+                        :(parent.width-4*(root.browseTools.length-1))/root.browseTools.length
+                    height:44;radius:root.style.radius || 8;color:root.surface
                     border.color:root.focusColor;border.width:root.engaged && root.selected<0 && root.toolbar===index?2:0
-                    Text {anchors.centerIn:parent;textFormat:Text.PlainText;text:modelData;color:root.foreground;font.pixelSize:14*root.scale}
+                    Text {id:toolLabel;anchors.centerIn:parent;textFormat:Text.PlainText
+                        text:modelData==="Cycle view"?qsTr("View · %1").arg(root.viewLabel):modelData
+                        color:root.foreground;font.pixelSize:14*root.scale}
                     MouseArea {anchors.fill:parent;enabled:!root.readOnly;onClicked:{root.engage();root.selected=-1;root.toolbar=index;root.activateTool()}}
                 }
             }
         }
         GridView {
-            id:grid;width:parent.width;height:Math.max(50,parent.height-100);clip:true
-            cellWidth:width/root.columns;cellHeight:root.style.libraryLayout==="list"?78:Math.max(140,root.style.artHeight || 230)
+            id:grid;width:parent.width;height:Math.max(50,parent.height-(root.compact?52:100));clip:true
+            cellWidth:width/root.columns;cellHeight:root.style.libraryLayout==="list"?78:root.style.libraryPosterHeight || Math.max(140,root.style.artHeight || 230)
             model:root.items;currentIndex:root.selected;highlightMoveDuration:0
             delegate:Item {
                 required property int index;required property var modelData
@@ -643,14 +671,30 @@ Item {
             }
             Text {
                 anchors.centerIn:parent;width:parent.width-32;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter
-                visible:!grid.count;textFormat:Text.PlainText;text:root.library && root.library.ready?"No games in this view. Choose Add game, or Back to return to the page.":root.library?root.library.errorString:"Games preview is unavailable."
+                visible:!grid.count;textFormat:Text.PlainText;text:root.library && root.library.ready
+                    ?root.compact?(root.queryView==="all"?qsTr("Add a game from Game library options"):qsTr("No games in this view"))
+                        :"No games in this view. Choose Add game, or Back to return to the page."
+                    :root.library?root.library.errorString:"Games preview is unavailable."
                 color:root.muted;font.pixelSize:18*root.scale
             }
         }
-        Text {width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.message || (root.queryView==="franchise"?"Franchise contains: "+root.search+" · Filters to change or clear":root.queryView==="tag"?"Exact tag: "+root.search+" · Filters to change or clear":"OK details · Menu details · Back leaves library");color:root.muted;font.pixelSize:15*root.scale}
+        Text {visible:!root.compact || !!root.message;width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.message || (root.queryView==="franchise"?"Franchise contains: "+root.search+" · Filters to change or clear":root.queryView==="tag"?"Exact tag: "+root.search+" · Filters to change or clear":"OK details · Menu details · Back leaves library");color:root.muted;font.pixelSize:15*root.scale}
+    }
+    ListView {
+        anchors.fill:parent;visible:root.mode==="libraryTools";clip:true
+        model:visible?root.libraryTools:[];currentIndex:root.choice;spacing:3
+        delegate:Rectangle {
+            required property int index
+            required property string modelData
+            width:ListView.view.width;height:42;radius:root.style.radius ?? 8
+            color:root.surface;border.color:root.focusColor;border.width:index===root.choice?2:0
+            Text {anchors.verticalCenter:parent.verticalCenter;anchors.left:parent.left;anchors.leftMargin:14
+                text:modelData;color:root.foreground;font.pixelSize:16*root.scale}
+            MouseArea {anchors.fill:parent;onClicked:{root.choice=index;root.handleCommand(inputManager.confirm)}}
+        }
     }
     Rectangle {
-        anchors.fill:parent;visible:root.mode!=="browse";color:root.surface;radius:root.style.radius || 12
+        anchors.fill:parent;visible:root.mode!=="browse" && root.mode!=="libraryTools";color:root.surface;radius:root.style.radius || 12
         Column {
             anchors.fill:parent;anchors.margins:20;spacing:12;visible:root.mode!=="keyboard"
             Text {id:reviewTitle;width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.mode==="details" && root.detail?root.detail.title:root.mode==="steamRecoveryReview"?"Review Steam recovery warning":root.mode==="managedRecoveryRuntime"?"Choose file runtime":root.mode==="managedRecoveryList"?"Recover unregistered managed install":root.mode==="managedRecoveryReview"?"Restore verified Games entry?":root.mode==="runtime"?"Choose game runtime":root.mode==="remove"?"Remove library entry":root.mode==="uninstalling"?"Safe managed uninstall":root.mode==="emulators"?"Emulator setup":root.mode==="emulatorSettings"?"Console settings":root.mode==="emulatorRebuildReview"?"Rebuild imported data?":root.mode==="emulatorInstallReview"?"Install emulators":root.mode==="emulatorInstallStatus"?"Emulator installation":root.mode==="restoreReview"?"Replace Games catalog?":root.mode==="catalogTools"?"Games catalog tools":root.mode==="compatibilityStatus"?"Compatibility installer requirements":root.mode==="windowsInspecting"?"Inspect Windows executable":root.mode==="uninstallRecovery"?"Recover pending uninstall":root.mode==="uninstallRecoveryReview"?"Restore remaining files?":root.mode==="steamLibraries"?"External Steam libraries":root.mode==="steamLibraryActions"?"Steam library access":root.mode==="steamLibraryRemoveReview"?"Revoke Steam library access?":root.mode==="opticalChooser"?"Mounted PC optical discs":root.mode==="opticalDetails"?"Optical source · review":root.mode==="opticalEjectReview"?"Safely eject optical disc?":root.mode==="installerRuntime"?"Choose portable game runtime":root.mode==="installerReview"?(root.installingDirectory?"Review local game directory copy":"Review portable game install"):root.mode==="installerInstalling"?"Portable game installation":"Review game";color:root.foreground;font.pixelSize:24*root.scale}

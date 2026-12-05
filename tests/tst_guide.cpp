@@ -335,6 +335,11 @@ GuideTests::feedImportPreservesSourceTimesAndRollsBackFailures()
                      stamp(Now - 600) + "\" stop=\"" + stamp(Now + 1200) + "\"><title>Current</title></programme></tv>";
     auto parsed = GuideFeeds::parse(playlist, xml, "my-source", Now);
     QVERIFY2(parsed.value("ok").toBool(), qPrintable(parsed.value("error").toString()));
+    // A configured stream can be tuned and imported without any listings.
+    const auto withoutListings = GuideFeeds::parse(playlist, {}, "my-source", Now);
+    QVERIFY(withoutListings.value("ok").toBool());
+    QVERIFY(withoutListings.value("listings").toMap().isEmpty());
+    QCOMPARE(withoutListings.value("entries").toList().size(), 2);
     const auto entries = parsed.value("entries").toList();
     QCOMPARE(entries.size(), 2);
     QCOMPARE(entries.first().toMap().value("programs").toList().first().toMap().value("startUtc").toLongLong(),

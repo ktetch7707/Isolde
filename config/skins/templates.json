@@ -19,6 +19,26 @@
       "description": "A quiet pastel launcher with editable installed apps",
       "id": "minimal-pastel",
       "name": "Minimal pastel"
+    },
+    {
+      "description": "Top tabs, a featured panel and cinematic media shelves",
+      "id": "streaming-hub",
+      "name": "Streaming hub"
+    },
+    {
+      "description": "Full-width channel guide with compact device and source controls",
+      "id": "live-tv-dashboard",
+      "name": "Live TV dashboard"
+    },
+    {
+      "description": "Albums, listening chart, queue and playlists in one music dashboard",
+      "id": "music-dashboard",
+      "name": "Music dashboard"
+    },
+    {
+      "description": "Game catalog, recent games and installed game applications",
+      "id": "games-dashboard",
+      "name": "Games dashboard"
     }
   ],
   "schemaVersion": 1

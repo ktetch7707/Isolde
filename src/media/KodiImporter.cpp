@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 #include <QStandardPaths>
 #include <QUuid>
 #include "KodiImporter.h"
@@ -208,7 +209,9 @@ KodiImporter::runAction(const QString& action)
         emit changed();
         return;
     }
-    if (!m_lock)
+    // Preview reads only the exported snapshot. Acquire the backend guard on Confirm, before restoring.
+    const bool readOnlyPreview = action == "preview-export";
+    if (!readOnlyPreview && !m_lock)
     {
         if (m_prepareBackend && !m_prepareBackend())
         {
@@ -239,7 +242,7 @@ KodiImporter::runAction(const QString& action)
         emit changed();
         return;
     }
-    if (!QDir().mkpath(home))
+    if (!readOnlyPreview && !QDir().mkpath(home))
     {
         m_importStatus = tr("Could not prepare private Kodi storage.");
         releaseBackend();
@@ -247,15 +250,16 @@ KodiImporter::runAction(const QString& action)
         return;
     }
     const auto dataRoot = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (!QFile::setPermissions(dataRoot, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
-        !QFile::setPermissions(home, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
+    if (!readOnlyPreview &&
+        (!QFile::setPermissions(dataRoot, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
+         !QFile::setPermissions(home, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)))
     {
         m_importStatus = tr("Could not protect private Kodi storage.");
         releaseBackend();
         emit changed();
         return;
     }
-    if (!m_lock)
+    if (!readOnlyPreview && !m_lock)
     {
         m_lock = std::make_unique<QLockFile>(home + "/.isolde-managed.lock");
         if (!m_lock->tryLock())
@@ -268,6 +272,11 @@ KodiImporter::runAction(const QString& action)
         }
     }
     m_action = action;
+    if (action == "preview-export")
+    {
+        m_exportIdentity.clear();
+        m_previewText.clear();
+    }
     ++m_generation;
     m_cancelled = false;
     m_releaseRequested = false;
@@ -276,14 +285,13 @@ KodiImporter::runAction(const QString& action)
     m_importStatus = tr("Working on the private Kodi snapshot…");
     emit changed();
     m_process.setProgram(python);
-    m_process.setArguments({helper,
-                            "--profile",
-                            m_profile,
-                            "--config-root",
-                            QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation),
-                            "--data-root",
-                            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation),
-                            action});
+    QStringList arguments{helper, "--profile", m_profile, "--config-root",
+                          QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation), "--data-root",
+                          QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)};
+    if (action == "restore-export")
+        arguments << "--export-identity" << m_exportIdentity;
+    arguments << action;
+    m_process.setArguments(arguments);
     m_deadline.start();
     m_process.start();
 }
@@ -298,6 +306,8 @@ KodiImporter::finish(bool success)
     const auto result = QJsonDocument::fromJson(m_output).object();
     success = success && result.value("ok").toBool();
     m_importInProgress = false;
+    m_exportIdentity = success && !m_cancelled && !m_releaseRequested && m_action == "preview-export"
+                         ? result.value("exportIdentity").toString() : QString{};
     if (success)
     {
         m_backupAvailable = result.value("backupAvailable").toBool();
@@ -310,6 +320,11 @@ KodiImporter::finish(bool success)
         for (const auto& entry : result.value("conflicts").toArray())
             m_conflicts.append(entry.toString());
         m_importStatus = result.value("importStatus").toString();
+        if (m_action == "restore-export")
+        {
+            m_previewText.clear();
+            m_importStatus = tr("Restored the reviewed export. Rollback restores this profile's previous settings.");
+        }
         if (m_cancelled)
             m_importStatus =
                 tr("The operation finished before cancellation. Use Rollback to restore an imported profile.");
@@ -320,8 +335,9 @@ KodiImporter::finish(bool success)
         m_importStatus = result.value("error").toString(
             tr("Kodi import did not complete. Choose Scan to verify recovery, then retry."));
     }
-    const bool held = success && !m_cancelled && !m_releaseRequested && m_backupAvailable && !m_canRollback &&
-                      (m_action == "backup" || m_action == "preview");
+    const bool held = exportPreviewAvailable() ||
+                      (success && !m_cancelled && !m_releaseRequested && m_backupAvailable && !m_canRollback &&
+                       (m_action == "backup" || m_action == "preview"));
     if (recoveryPending())
     {
         m_lock.reset();
@@ -331,15 +347,20 @@ KodiImporter::finish(bool success)
     }
     else if (!held)
         releaseBackend();
-    else
+    else if (!exportPreviewAvailable())
         m_importStatus =
             tr("Verified snapshot ready. The library is paused during review. Back resumes without importing.");
     if (m_action == "backup" && success)
         emit backupCreated(m_backupPath);
-    if (m_action == "import")
+    if (m_action == "import" || m_action == "restore-export")
         emit importCompleted(success, m_importStatus);
     if (m_action == "rollback")
         emit rollbackCompleted(success, m_importStatus);
+    if (m_action == "export")
+        emit exportCompleted(success, m_importStatus);
+    // Report completed preview state without recording names, paths or settings.
+    if (m_action == "preview-export")
+        qInfo("%s", exportPreviewAvailable() ? "ISOLDE_KODI_EXPORT_PREVIEW_READY" : "ISOLDE_KODI_EXPORT_PREVIEW_REFUSED");
     emit changed();
 }
 
@@ -381,6 +402,25 @@ KodiImporter::rollback()
     runAction("rollback");
 }
 void
+KodiImporter::exportSettings()
+{
+    runAction("export");
+}
+// Resolve and validate the newest export before the user can replace the active profile.
+void
+KodiImporter::previewExport()
+{
+    runAction("preview-export");
+}
+
+// Commit only the export that this profile previously previewed.
+void
+KodiImporter::restoreExport()
+{
+    if (exportPreviewAvailable())
+        runAction("restore-export");
+}
+void
 KodiImporter::clearConflicts()
 {
     m_conflicts.clear();
@@ -398,6 +438,14 @@ KodiImporter::releaseBackend()
 void
 KodiImporter::releasePreview()
 {
+    const bool hadExportPreview = exportPreviewAvailable();
+    m_exportIdentity.clear();
+    if (hadExportPreview)
+    {
+        m_previewText.clear();
+        m_importStatus = tr("Export preview closed. No configuration changed.");
+        emit changed();
+    }
     m_releaseRequested = true;
     if (m_importInProgress)
         cancel();

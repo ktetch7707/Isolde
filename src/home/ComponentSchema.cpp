@@ -315,7 +315,7 @@ constexpr int MaxHomeLayoutColumns = 2;
 
 // Page composition bounds.
 constexpr int MaxNavigationTabs = 64;
-constexpr int MaxHeaderControls = 4;
+constexpr int MaxHeaderControls = 5;
 constexpr int MinDesignHeight = 480;
 constexpr int MaxDesignHeight = 1440;
 } // namespace
@@ -458,6 +458,15 @@ ComponentSchema::validChildLayoutModeConsistency(const QVariantMap& value)
            !(value["mode"] == "column" && value["columns"].toInt() != 1);
 }
 
+// Ambient timing and movement size are bounded authored values, never strings or fractional values.
+static bool validAmbientInteger(const QVariant& value, int minimum, int maximum)
+{
+    bool ok = false;
+    const auto number = value.toDouble(&ok);
+    return ok && value.metaType().id() != QMetaType::QString && value.metaType().id() != QMetaType::Bool &&
+           number >= minimum && number <= maximum && number == std::floor(number);
+}
+
 bool
 ComponentSchema::validPresentation(const QVariantMap& value, bool section, bool container)
 {
@@ -486,13 +495,32 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
     if (key == "historySourceBadges")
         return validPresentationHistorySourceBadges(value, section);
     if (key == "responsive")
-        return validPresentationResponsive(value, section);
+        return validPresentationResponsive(value, section || container);
     if (key == "libraryChrome")
         return validPresentationLibraryChrome(value, section);
     if (key == "showHeading" || key == "labelPill" || key == "headingBold")
         return validPresentationHeadingFlags({{key, v}}, section, container);
     if (key == "trailingAction")
         return validPresentationTrailingAction(value, section);
+    if (key == "pageMenuPages")
+    {
+        // Keep links bounded and declarative. The empty ID denotes the root page.
+        if (!container || v.metaType().id() != QMetaType::QVariantList || v.toList().size() > 65)
+            return false;
+        QSet<QString> visited;
+        for (const auto& entry : v.toList())
+        {
+            const auto id = entry.toString();
+            if (entry.metaType().id() != QMetaType::QString || (!id.isEmpty() && !safeId(id)) ||
+                visited.contains(id))
+                return false;
+            visited.insert(id);
+        }
+        return true;
+    }
+    if (key == "pageMenuEntryStyle")
+        return container && v.metaType().id() == QMetaType::QString &&
+               QStringList{"text", "summary", "orb", "tabs"}.contains(v.toString());
     const QVariantMap presentationMap = (key == "states" || key == "layout" || key == "grid")
                                             ? v.toMap()
                                             : QVariantMap{{key, v}};
@@ -541,6 +569,30 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"bodyWrap", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
         {"focusEnabled", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
         {"animateArtwork", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
+        {"ambientPhotoSource", [](const QVariantMap& m, bool, bool) {
+            return QStringList{"artwork", "photos"}.contains(m.value("ambientPhotoSource").toString());
+        }},
+        {"ambientAlbum", [](const QVariantMap& m, bool, bool) {
+            const auto album = m.value("ambientAlbum");
+            return album.metaType().id() == QMetaType::QString &&
+                   (album.toString().isEmpty() || ComponentSchema::safeId(album.toString()));
+        }},
+        {"ambientVideo", [](const QVariantMap& m, bool, bool) {
+            const auto video = m.value("ambientVideo");
+            static const QRegularExpression file("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,115}\\.(mp4|webm|ogv)$");
+            return video.metaType().id() == QMetaType::QString &&
+                   (video.toString().isEmpty() || file.match(video.toString()).hasMatch());
+        }},
+        {"ambientInterval", [](const QVariantMap& m, bool, bool) {
+            return validAmbientInteger(m.value("ambientInterval"), 2, 300);
+        }},
+        {"ambientShuffle", [](const QVariantMap& m, bool s, bool c) { return validPresentationBoolToggle(m, s, c); }},
+        {"ambientMotion", [](const QVariantMap& m, bool, bool) {
+            return QStringList{"still", "bounce"}.contains(m.value("ambientMotion").toString());
+        }},
+        {"ambientFootprint", [](const QVariantMap& m, bool, bool) {
+            return validAmbientInteger(m.value("ambientFootprint"), 10, 100);
+        }},
         {"artFocalX", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"artFocalY", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"artZoom", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
@@ -548,6 +600,18 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"borderWidth", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"labelLines", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
         {"libraryLimit", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationArtFocal(m); }},
+        {"libraryTrackRows", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("libraryTrackRows").metaType().id() == QMetaType::Bool;
+        }},
+        {"libraryMenuActions", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("libraryMenuActions").metaType().id() == QMetaType::Bool;
+        }},
+        {"librarySquareArt", [](const QVariantMap& m, bool library, bool) {
+            return library && m.value("librarySquareArt").metaType().id() == QMetaType::Bool;
+        }},
+        {"musicChartDays", [](const QVariantMap& m, bool library, bool) {
+            return library && validAmbientInteger(m.value("musicChartDays"), 1, 90);
+        }},
         {"borderColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
         {"focusColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
         {"labelSurfaceColor", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationBorderColor(m); }},
@@ -573,6 +637,7 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         {"guideFilter", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideGroup", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideChannels", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
+        {"guideToolbar", [](const QVariantMap& m, bool, bool) { return validPresentationGuideFields(m); }},
         {"styleId", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationStyleId(m); }},
         {"guideSurface", [](const QVariantMap& m, bool s, bool c) { Q_UNUSED(s); Q_UNUSED(c); return validPresentationGuideFields(m); }},
         {"guideStart", [](const QVariantMap& m, bool, bool) { return validPresentationGuideFields(m); }},
@@ -649,13 +714,22 @@ ComponentSchema::validPresentationHistorySourceBadges(const QVariantMap& value, 
 bool
 ComponentSchema::validPresentationStates(const QVariantMap& states)
 {
-    static const QSet<QString> stateKeys{"normal", "focused", "selected", "pressed", "disabled", "unavailable"};
+    static const QSet<QString> stateKeys{
+        "normal", "focused", "selected", "pressed", "disabled", "unavailable",
+        "active", "loading", "empty", "error", "open", "pending", "succeeded",
+        "playing", "paused", "buffering", "ended", "in-progress", "completed",
+        "checked", "indeterminate", "offline", "stale", "hovered"};
     static const QSet<QString> fieldKeys{"surfaceColor", "surfaceOpacity", "labelColor", "iconColor",
                                          "focusColor", "borderColor", "borderWidth", "focusWidth", "radius",
                                          "labelSize", "labelBold", "labelSurfaceColor"};
     for (auto state = states.cbegin(); state != states.cend(); ++state)
     {
-        if (!stateKeys.contains(state.key()) || state.value().metaType().id() != QMetaType::QVariantMap)
+        const auto parts = state.key().split('+', Qt::SkipEmptyParts);
+        const bool validState = stateKeys.contains(state.key()) ||
+            (parts.size() >= 2 && parts.size() <= 3 &&
+             std::all_of(parts.cbegin(), parts.cend(),
+                         [&](const QString& part) { return stateKeys.contains(part); }));
+        if (!validState || state.value().metaType().id() != QMetaType::QVariantMap)
             return false;
         const auto fields = state.value().toMap();
         for (auto f = fields.cbegin(); f != fields.cend(); ++f)
@@ -682,7 +756,7 @@ ComponentSchema::validPresentationGrid(const QVariantMap& grid, bool section)
 bool
 ComponentSchema::validPresentationVariant(const QVariantMap& v)
 {
-    return QStringList{"banner", "media", "source", "summary", "launcher", "orb", "recent", "library", "text",
+    return QStringList{"banner", "media", "source", "summary", "launcher", "orb", "tabs", "recent", "library", "text",
                        "image"}.contains(v.value("variant").toString());
 }
 
@@ -973,7 +1047,9 @@ bool
 ComponentSchema::validPresentationLibraryKind(const QVariant& val)
 {
     return val.metaType().id() == QMetaType::QString &&
-           QStringList{"movies", "shows", "history", "albums", "channels", "games"}.contains(val.toString());
+           QStringList{"movies", "shows", "history", "albums", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart",
+                       "audioqueue", "nowplaying",
+                       "channels", "games"}.contains(val.toString());
 }
 
 bool
@@ -1052,6 +1128,26 @@ ComponentSchema::validPresentationGuideFields(const QVariantMap& v)
 bool
 ComponentSchema::validPresentationGuideField(const QString& key, const QVariant& val)
 {
+    // Preserve the authored action order while bounding it to known Guide controls.
+    if (key == "guideToolbar")
+    {
+        // Old layouts may still carry Add and Sources; the toolbar folds them into Manage.
+        static const QSet<QString> supported{"now", "add", "manage", "sources", "browse", "close"};
+        if (val.metaType().id() != QMetaType::QVariantList)
+            return false;
+        const auto buttons = val.toList();
+        if (buttons.size() > supported.size())
+            return false;
+        QSet<QString> seen;
+        for (const auto& button : buttons)
+        {
+            const auto id = button.toString();
+            if (button.metaType().id() != QMetaType::QString || !supported.contains(id) || seen.contains(id))
+                return false;
+            seen.insert(id);
+        }
+        return true;
+    }
     if (val.metaType().id() != QMetaType::QString)
         return false;
     if (key == "guideArtSource")
@@ -1081,7 +1177,7 @@ bool
 ComponentSchema::validPresentationGuideVariant(const QVariant& val)
 {
     return QStringList{"mini", "now-playing", "on-now", "favorites", "preview", "upcoming",
-                       "guide"}.contains(val.toString());
+                       "guide", "timeline"}.contains(val.toString());
 }
 
 bool
@@ -1576,6 +1672,7 @@ ComponentSchema::validCompositionKeys(const QVariantMap& header)
                                     "sectionHeight",
                                     "background",
                                     "verticalScrolling",
+                                    "navigationWrap",
                                     "header",
                                     "designLibrary",
                                     "appGallery",
@@ -2063,7 +2160,10 @@ ComponentSchema::validCompositionHeaderControls(const QVariantMap& value)
     for (const auto& control : controls)
     {
         const auto id = control.toString();
-        if (!QStringList{"sources", "search", "settings", "edit"}.contains(id) || unique.contains(id))
+        // References reuse a validated page button instead of carrying executable header data.
+        const bool pageButton = id.startsWith("button:") && safeId(id.mid(7));
+        if ((!pageButton && !QStringList{"sources", "search", "settings", "edit", "manage-tv", "game-options"}.contains(id)) ||
+            unique.contains(id))
             return false;
         unique.insert(id);
     }
@@ -2080,7 +2180,7 @@ ComponentSchema::validCompositionVerticalScrolling(const QVariantMap& value)
 bool
 ComponentSchema::validCompositionBoolKeys(const QVariantMap& value)
 {
-    for (const auto& key : {"enabled", "fit", "showProfile", "showClock", "verticalScrolling"})
+    for (const auto& key : {"enabled", "fit", "showProfile", "showClock", "verticalScrolling", "navigationWrap"})
         if (value.contains(key) && value[key].metaType().id() != QMetaType::Bool)
             return false;
     return true;
@@ -2430,6 +2530,9 @@ ComponentSchema::action(const QVariantMap& input, QString* error)
     handlers.insert("switch-input", [](const QVariantMap& in, QString* err) { return actionSwitchInput(in, err); });
     handlers.insert("desktop-mode", [](const QVariantMap& in, QString* err) { return actionDesktopMode(in, err); });
     handlers.insert("wait", [](const QVariantMap& in, QString* err) { return actionWait(in, err); });
+    handlers.insert("media.play", [](const QVariantMap& in, QString* err) { return actionMedia(in, "media.play", err); });
+    handlers.insert("media.resume", [](const QVariantMap& in, QString* err) { return actionMedia(in, "media.resume", err); });
+    handlers.insert("media.markWatched", [](const QVariantMap& in, QString* err) { return actionMedia(in, "media.markWatched", err); });
     handlers.insert("open-folder", [](const QVariantMap& in, QString* err) { return actionOpenTarget(in, "open-folder", err); });
     handlers.insert("open-file", [](const QVariantMap& in, QString* err) { return actionOpenTarget(in, "open-file", err); });
     handlers.insert("open-disc", [](const QVariantMap& in, QString* err) { return actionOpenTarget(in, "open-disc", err); });
@@ -2543,6 +2646,326 @@ ComponentSchema::actionShellRoute(const QVariantMap& input, const QString& type,
     Q_UNUSED(error);
     QVariantMap result{{"schemaVersion", 1}, {"type", type}};
     return result;
+}
+
+QVariantMap
+ComponentSchema::actionMedia(const QVariantMap& input, const QString& type, QString* error)
+{
+    // Media action descriptors: stable typed IDs for media operations,
+    // validated at the boundary and dispatched through ActionDispatcher.
+    // media.play starts an item from the beginning; media.resume resumes at the
+    // saved point; media.markWatched sets the watched intent (bridge write).
+    const auto kind = input.value("mediaKind").toString();
+    if (type == "media.markWatched")
+    {
+        if (!QStringList{"movie", "episode"}.contains(kind))
+            return reject(error, "Watched state applies to movies and episodes only.");
+    }
+    else if (!QStringList{"movie", "episode", "song", "channel"}.contains(kind))
+    {
+        return reject(error, "Choose a supported media kind.");
+    }
+    const double id = input.value("mediaId").toDouble();
+    if (!std::isfinite(id) || id < 1 || id > 2147483647 || std::floor(id) != id)
+        return reject(error, "Choose a valid media ID.");
+    QVariantMap result{{"schemaVersion", 1}, {"type", type}, {"mediaKind", kind}, {"mediaId", static_cast<int>(id)}};
+    if (type == "media.resume")
+        result["resume"] = true;
+    else if (type == "media.play")
+        result["resume"] = false;
+    else if (type == "media.markWatched")
+    {
+        const bool watched = input.value("watched", true).toBool();
+        result["watched"] = watched;
+    }
+    return result;
+}
+
+bool
+ComponentSchema::validateSlotComponent(const QVariantList& permitted, const QString& componentType, QString* error)
+{
+    // A slot's permitted list restricts which component kinds may occupy it.
+    // An empty permitted list accepts any component; otherwise the component's
+    // kind must appear in the list. Used when resolving skin slot overrides
+    // and when placing components into slots during editing.
+    if (permitted.isEmpty())
+        return true;
+    for (const auto& value : permitted)
+    {
+        const auto kind = value.toString();
+        if (kind == componentType)
+            return true;
+    }
+    if (error)
+        *error = "Component kind is not permitted in this slot.";
+    return false;
+}
+
+bool
+ComponentSchema::validateInspectorField(const QVariantMap& field, QString* error)
+{
+    // Validates a single inspector field definition: bounded schemaVersion plus
+    // known field keys, a safe key id, a non-empty label, and a known field type.
+    // Fields are the editable controls exposed by Studio; malformed definitions
+    // would make fields unreachable or unsafe to edit.
+    static const QSet<QString> validKeys{"schemaVersion", "tab", "scope", "key", "label", "type",
+                                         "choices", "types", "families", "min", "max", "step",
+                                         "fallback", "advanced", "excludeTypes", "excludeFamilies",
+                                         "control", "displayScale", "displayUnit", "needsNamedPage",
+                                         "needsComposition", "surface", "includeFamilies"};
+    static const QSet<QString> validTypes{"text", "number", "choice", "toggle", "color", "action",
+                                          "repair", "section", "visibility", "lock", "order",
+                                          "typography", "historyApps", "editorColorsReset",
+                                          "responsive", "sourcePolicy", "grid", "editableMenu",
+                                          "header", "headerEditor", "buttonList", "ambientVideo"};
+    if (!field.contains("schemaVersion") || !versionOne(field))
+    {
+        reject(error, "Inspector field requires schemaVersion 1.");
+        return false;
+    }
+    if (!field.contains("key") || !safeId(field.value("key").toString()))
+    {
+        reject(error, "Inspector field key must be a safe id.");
+        return false;
+    }
+    if (!field.contains("label") || field.value("label").toString().trimmed().isEmpty()
+        || field.value("label").toString().size() > 80)
+    {
+        reject(error, "Inspector field label must be non-empty and at most 80 characters.");
+        return false;
+    }
+    if (!field.contains("type") || !validTypes.contains(field.value("type").toString()))
+    {
+        reject(error, "Inspector field type must be a known type.");
+        return false;
+    }
+    for (const auto& k : field.keys())
+    {
+        if (!validKeys.contains(k))
+        {
+            reject(error, "Inspector field contains unknown key.");
+            return false;
+        }
+    }
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool
+ComponentSchema::validateInspectorFields(const QVariantList& fields, QString* error)
+{
+    // Validates a list of inspector field definitions: bounded size, unique keys,
+    // and each field passes validateInspectorField. Studio surface editor depends
+    // on these definitions being well formed before any field is rendered.
+    if (fields.isEmpty() || fields.size() > 256)
+    {
+        reject(error, "Inspector fields list must be non-empty and at most 256 entries.");
+        return false;
+    }
+    QSet<QString> seenKeys;
+    for (const auto& value : fields)
+    {
+        const auto field = value.toMap();
+        const auto key = field.value("key").toString();
+        if (seenKeys.contains(key))
+        {
+            reject(error, "Duplicate inspector field key.");
+            return false;
+        }
+        seenKeys.insert(key);
+        if (!validateInspectorField(field, error))
+            return false;
+    }
+    return true;
+}
+
+bool
+ComponentSchema::validateRoleDefinition(const QVariantMap& role, QString* error)
+{
+    // Validates a single theme role definition: bounded schemaVersion, safe key,
+    // and non-empty label. Roles map theme colors to UI surfaces; invalid role
+    // definitions would leave surfaces unstyled or miscolored.
+    if (!role.contains("schemaVersion") || !versionOne(role))
+    {
+        reject(error, "Theme role requires schemaVersion 1.");
+        return false;
+    }
+    if (!role.contains("key") || !safeId(role.value("key").toString()))
+    {
+        reject(error, "Theme role key must be a safe id.");
+        return false;
+    }
+    if (!role.contains("label") || role.value("label").toString().trimmed().isEmpty()
+        || role.value("label").toString().size() > 80)
+    {
+        reject(error, "Theme role label must be non-empty and at most 80 characters.");
+        return false;
+    }
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool
+ComponentSchema::validateRoleDefinitions(const QVariantList& roles, QString* error)
+{
+    // Validates a list of theme role definitions: bounded size, unique keys,
+    // and each role passes validateRoleDefinition. Theme groups depend on these
+    // definitions for color assignment.
+    if (roles.isEmpty() || roles.size() > 64)
+    {
+        reject(error, "Theme roles list must be non-empty and at most 64 entries.");
+        return false;
+    }
+    QSet<QString> seenKeys;
+    for (const auto& value : roles)
+    {
+        const auto role = value.toMap();
+        const auto key = role.value("key").toString();
+        if (seenKeys.contains(key))
+        {
+            reject(error, "Duplicate theme role key.");
+            return false;
+        }
+        seenKeys.insert(key);
+        if (!validateRoleDefinition(role, error))
+            return false;
+    }
+    return true;
+}
+
+bool
+ComponentSchema::validateActionDefinition(const QVariantMap& action, QString* error)
+{
+    // Validates a single action definition: bounded schemaVersion, non-empty name,
+    // safe action id, and optional bounded aliases. Actions are the commands Studio
+    // can invoke on a component; invalid actions would be unreachable or unsafe.
+    if (!action.contains("schemaVersion") || !versionOne(action))
+    {
+        reject(error, "Action definition requires schemaVersion 1.");
+        return false;
+    }
+    if (!action.contains("name") || action.value("name").toString().trimmed().isEmpty()
+        || action.value("name").toString().size() > 80)
+    {
+        reject(error, "Action definition name must be non-empty and at most 80 characters.");
+        return false;
+    }
+    if (!action.contains("action") || !safeId(action.value("action").toString()))
+    {
+        reject(error, "Action definition id must be a safe id.");
+        return false;
+    }
+    if (action.contains("aliases"))
+    {
+        const auto aliases = action.value("aliases").toList();
+        if (aliases.size() > 8)
+        {
+            reject(error, "Action definition aliases must be at most 8 entries.");
+            return false;
+        }
+        for (const auto& alias : aliases)
+        {
+            const auto s = alias.toString();
+            if (s.isEmpty() || s.size() > 40)
+            {
+                reject(error, "Action alias must be non-empty and at most 40 characters.");
+                return false;
+            }
+        }
+    }
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool
+ComponentSchema::validateActionDefinitions(const QVariantList& actions, QString* error)
+{
+    // Validates a list of action definitions: bounded size, unique ids, and each
+    // action passes validateActionDefinition. Action dispatcher routes commands by
+    // id; duplicates would cause ambiguous command resolution.
+    if (actions.isEmpty() || actions.size() > 128)
+    {
+        reject(error, "Action definitions list must be non-empty and at most 128 entries.");
+        return false;
+    }
+    QSet<QString> seenIds;
+    for (const auto& value : actions)
+    {
+        const auto action = value.toMap();
+        const auto id = action.value("action").toString();
+        if (seenIds.contains(id))
+        {
+            reject(error, "Duplicate action definition id.");
+            return false;
+        }
+        seenIds.insert(id);
+        if (!validateActionDefinition(action, error))
+            return false;
+    }
+    return true;
+}
+
+bool
+ComponentSchema::validateActionCategoryDefinition(const QVariantMap& category, QString* error)
+{
+    // Validates a single action category definition: bounded schemaVersion,
+    // non-empty name, and a non-empty list of known action type ids. Categories
+    // group actions in Studio pickers; empty or unknown type lists break selection.
+    if (!category.contains("schemaVersion") || !versionOne(category))
+    {
+        reject(error, "Action category requires schemaVersion 1.");
+        return false;
+    }
+    if (!category.contains("name") || category.value("name").toString().trimmed().isEmpty()
+        || category.value("name").toString().size() > 80)
+    {
+        reject(error, "Action category name must be non-empty and at most 80 characters.");
+        return false;
+    }
+    if (!category.contains("types"))
+    {
+        reject(error, "Action category must list at least one action type.");
+        return false;
+    }
+    const auto types = category.value("types").toList();
+    if (types.isEmpty())
+    {
+        reject(error, "Action category must list at least one action type.");
+        return false;
+    }
+    if (error)
+        error->clear();
+    return true;
+}
+
+bool
+ComponentSchema::validateActionCategoryDefinitions(const QVariantList& categories, QString* error)
+{
+    // Validates a list of action category definitions: bounded size, unique names,
+    // and each category passes validateActionCategoryDefinition.
+    if (categories.isEmpty() || categories.size() > 12)
+    {
+        reject(error, "Action categories list must be non-empty and at most 12 entries.");
+        return false;
+    }
+    QSet<QString> seenNames;
+    for (const auto& value : categories)
+    {
+        const auto category = value.toMap();
+        const auto name = category.value("name").toString();
+        if (seenNames.contains(name))
+        {
+            reject(error, "Duplicate action category name.");
+            return false;
+        }
+        seenNames.insert(name);
+        if (!validateActionCategoryDefinition(category, error))
+            return false;
+    }
+    return true;
 }
 
 QVariantMap
@@ -2695,6 +3118,37 @@ ComponentSchema::editorActionCaptureArtworkApply(const QVariantMap& input, QStri
     return result;
 }
 
+// Keep receiver identity data bounded and outside declarative layout actions.
+bool
+ComponentSchema::validDirectCaptureRoutes(const QVariant& value)
+{
+    if (value.metaType().id() != QMetaType::QVariantMap)
+        return false;
+    const auto routes = value.toMap();
+    if (routes.size() > static_cast<qsizetype>(MaxHdmiInput))
+        return false;
+    for (auto it = routes.cbegin(); it != routes.cend(); ++it)
+    {
+        const int input = it.key().toInt();
+        if (input < MinHdmiInput || input > MaxHdmiInput || QString::number(input) != it.key() ||
+            it.value().metaType().id() != QMetaType::QVariantMap)
+            return false;
+        const auto route = it.value().toMap();
+        if (route.keys() != QStringList{"audioDeviceId", "captureDeviceId", "videoFormatKey"})
+            return false;
+        for (auto field = route.cbegin(); field != route.cend(); ++field)
+        {
+            if (field.value().metaType().id() != QMetaType::QString ||
+                field.value().toString().size() > (field.key() == "videoFormatKey" ? 256 : 512) ||
+                field.value().toString().contains(QChar::Null))
+                return false;
+        }
+        if (route.value("captureDeviceId").toString().isEmpty())
+            return false;
+    }
+    return true;
+}
+
 QVariantMap
 ComponentSchema::normalizeConfiguration(const QVariant& value, QString* error)
 {
@@ -2704,9 +3158,21 @@ ComponentSchema::normalizeConfiguration(const QVariant& value, QString* error)
         return {};
     }
     const auto configuration = value.toMap();
-    const QStringList keys{"audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate", "inputLabels",
+    QStringList keys{"audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate", "inputLabels",
                            "selectedInput", "serialPortName", "sessionReturn", "sessionTransition",
                            "transitionDuration", "videoFormatKey"};
+    if (configuration.contains("directCapture"))
+    {
+        if (configuration.value("directCapture").metaType().id() != QMetaType::Bool)
+            return reject(error, "Choose direct capture or an RS-232 switch.");
+        keys.append("directCapture");
+    }
+    if (configuration.contains("directRoutes"))
+    {
+        if (!validDirectCaptureRoutes(configuration.value("directRoutes")))
+            return reject(error, "Choose valid direct receiver mappings for HDMI inputs 1 to 8.");
+        keys.append("directRoutes");
+    }
     if (configuration.size() != keys.size())
         return reject(error, "Capture settings must include every staged field exactly once.");
     for (const auto& key : keys)
@@ -2914,7 +3380,8 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
                                                   "appCollection", "appId", "opacity",
                                                   "categoryId", "parentId", "children",
                                                   "animateArtwork", "hidden", "locked",
-                                                  "showTitle", "showType", "showLogo", "logoFill", "contentSlot"};
+                                                  "showTitle", "showType", "showLogo", "logoFill", "contentSlot",
+                                                  "permitted", "focusTargets", "bindings"};
     for (auto it = input.constBegin(); it != input.constEnd(); ++it)
         if (!validComponentKeys.contains(it.key()))
             return reject(error, "Component contains unknown fields.");
@@ -2924,11 +3391,63 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
         const auto slot = input.value("contentSlot").toMap();
         const auto label = slot.value("label");
         const auto kind = slot.value("kind").toString();
-        if (slot.size() != 4 || !slot.contains("schemaVersion") || !versionOne(slot) ||
+        if ((slot.size() != 4 && slot.size() != 5) || !slot.contains("schemaVersion") || !versionOne(slot) ||
             !safeId(slot.value("id").toString()) || label.metaType().id() != QMetaType::QString ||
             label.toString().trimmed().isEmpty() || label.toString().size() > 80 ||
             (kind != "buttons" && kind != "apps" && kind != "media"))
             return reject(error, "Invalid template content slot.");
+        if (slot.contains("permitted"))
+        {
+            const auto permitted = slot.value("permitted").toList();
+            for (const auto& value : permitted)
+            {
+                const auto permittedKind = value.toString();
+                if (permittedKind.isEmpty() || permittedKind.size() > 40)
+                    return reject(error, "Slot permitted component kind must be a non-empty name up to 40 characters.");
+            }
+        }
+        result["contentSlot"] = slot;
+    }
+    if (input.contains("focusTargets"))
+    {
+        const auto targets = input.value("focusTargets").toMap();
+        if (input.value("focusTargets").metaType().id() != QMetaType::QVariantMap || targets.size() > 4)
+            return reject(error, "Focus overrides must use up, down, left and right component identities.");
+        static const QSet<QString> directions{"up", "down", "left", "right"};
+        for (auto it = targets.cbegin(); it != targets.cend(); ++it)
+        {
+            const auto target = it.value().toString();
+            if (!directions.contains(it.key()) || !safeId(target) || target == input.value("id").toString())
+                return reject(error, "Invalid directional focus override.");
+        }
+        result["focusTargets"] = targets;
+    }
+    if (input.contains("bindings"))
+    {
+        const auto bindings = input.value("bindings").toMap();
+        static const QSet<QString> bindingKeys{"focusedItem", "selectedItem", "activeDestination",
+                                                "appliedFilters"};
+        if (input.value("bindings").metaType().id() != QMetaType::QVariantMap ||
+            bindings.size() > bindingKeys.size())
+            return reject(error, "Invalid component binding set.");
+        for (auto it = bindings.cbegin(); it != bindings.cend(); ++it)
+        {
+            if (it.key() == "appliedFilters" && it.value().metaType().id() == QMetaType::QVariantList)
+            {
+                const auto sources = it.value().toList();
+                if (sources.size() > 8 || sources.isEmpty())
+                    return reject(error, "Shared filters must reference between one and eight stable component identities.");
+                for (const auto& filterSource : sources)
+                    if (!safeId(filterSource.toString()) ||
+                        filterSource.toString() == input.value("id").toString())
+                        return reject(error, "Invalid shared-filter component identity.");
+                continue;
+            }
+            const auto sourceId = it.value().toString();
+            if (!bindingKeys.contains(it.key()) || !safeId(sourceId) || sourceId == input.value("id").toString())
+                return reject(error, "Component bindings must reference a valid stable component identity.");
+        }
+        result["bindings"] = bindings;
     }
     result["source"] = source;
     return result;
@@ -3027,10 +3546,17 @@ ComponentSchema::componentValidateFamily(const QVariantMap& input, const QString
 {
     if (input.contains("family") &&
         !((type == "container" &&
-           QStringList{"carousel", "app-bar", "page-menu", "page-panel", "detected-sources", "source-notice"}.contains(
-               input["family"].toString())) ||
+           QStringList{"carousel", "app-bar", "page-menu", "page-panel", "detected-sources", "source-notice",
+                      "action-bar", "filter-bar", "featured-panel", "details-panel", "dialog", "drawer",
+                      "search-results", "quick-settings", "device-controls", "adaptive-container",
+                      "status-indicator"}
+              .contains(input["family"].toString())) ||
           (type == "library" &&
-           QStringList{"recently-viewed", "music-library", "tv-guide"}.contains(input["family"].toString()))))
+           QStringList{"recently-viewed", "music-library", "tv-guide", "featured-panel", "details-panel",
+                       "search-results", "media-shelf", "playback-bar"}
+               .contains(input["family"].toString())) ||
+          (type == "image" &&
+           QStringList{"slideshow", "looping-video"}.contains(input["family"].toString()))))
     {
         reject(error, "Unsupported component family.");
         return false;
@@ -3379,13 +3905,19 @@ ComponentSchema::componentValidateLibraryGuide(bool guide, const QVariantMap& st
 bool
 ComponentSchema::componentValidateLibraryMusic(bool music, const QVariantMap& style, QString* error)
 {
-    if (music && (style.value("libraryKind") != "albums" || style.value("libraryView") != "all" ||
+    const auto kind = style.value("libraryKind").toString();
+    const auto view = style.value("libraryView").toString();
+    const bool musicKind = QStringList{"albums", "songs", "artists", "musicgenres", "musicplaylists", "listeningchart",
+                                       "audioqueue", "nowplaying"}.contains(kind);
+    const bool songView = kind == "songs" && (view == "recent" || view == "watched");
+    const bool playlistView = kind == "musicplaylists" && view == "recent";
+    if (music && (!musicKind || (view != "all" && !songView && !playlistView) ||
                   !style.value("libraryValue").toString().isEmpty()))
     {
         reject(error, "Music uses this profile's Kodi albums and tracks.");
         return false;
     }
-    if (!music && style.value("libraryKind") == "albums")
+    if (!music && musicKind)
     {
         reject(error, "Choose a Music library component for albums and tracks.");
         return false;
@@ -3464,7 +3996,7 @@ ComponentSchema::componentBuildLibrarySourceLibrary(const QVariantMap& input, co
         return {};
     }
     const bool history = input.value("family") == "recently-viewed";
-    const bool music = input.value("family") == "music-library";
+    const bool music = input.value("family") == "music-library" || input.value("family") == "playback-bar";
     const bool guide = input.value("family") == "tv-guide";
     if (!componentValidateLibraryGuide(guide, style, error))
         return {};

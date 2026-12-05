@@ -236,6 +236,11 @@ Window {
         if (setupState.complete && ambientSettings.enabled && !ambientActive) idleTimer.restart()
     }
 
+    Connections {
+        target: typeof localCast === "undefined" ? null : localCast
+        function onRemoteCommand(command) { window.handleCommand(command) }
+    }
+
     function handleCommand(command) {
         if (sessionManager.active && sessionManager.currentAppType === "settings" && settings.remoteEditing) {
             settings.handleCommand(command); return
@@ -257,10 +262,15 @@ Window {
             subtitleTrackPicker.handleCommand(command)
             return
         }
-        if (kodiMedia.playbackActive) {
+        if (kodiMedia.playbackInBackground && command === inputManager.playPause) {
+            kodiMedia.playbackControl("pause")
+            return
+        }
+        if (kodiMedia.playbackActive && !kodiMedia.playbackInBackground) {
             if (command === inputManager.home) kodiMedia.playbackControl("home")
             else if (command === inputManager.back) kodiMedia.playbackControl("stop")
-            else if (command === inputManager.menu || command === inputManager.confirm) playbackOptions.showControls()
+            else if ((command === inputManager.menu || command === inputManager.confirm)
+                     && kodiMedia.playbackMediaType !== "picture") playbackOptions.showControls()
             else if (command === inputManager.playPause) kodiMedia.playbackControl("pause")
             else if (command === inputManager.navigateLeft) kodiMedia.playbackControl("backward")
             else if (command === inputManager.navigateRight) kodiMedia.playbackControl("forward")
@@ -298,6 +308,7 @@ Window {
             return
         }
         if (subtitleQueue.open) { subtitleQueue.handleCommand(command); return }
+        if (resumeRestartDialog.visible) { resumeRestartDialog.handleCommand(command); return }
         if (commandCenter.open) { commandCenter.handleCommand(command); return }
         if(launchErrorOverlay.visible){launchErrorOverlay.handleCommand(command);return}
         if(allApps.open){allApps.handleCommand(command);return}
@@ -683,6 +694,7 @@ Window {
     property var linguistSearchReturn:null
     GuideView {
         id:tvGuide
+        overlayOnly:true
         readonly property real availableWidth:Math.max(1,(parent.width-2*window.safeAreaPixels)/window.uiScaleFactor)
         readonly property real availableHeight:Math.max(1,(parent.height-2*window.safeAreaPixels)/window.uiScaleFactor)
         x:window.safeAreaPixels+(availableWidth-width)*window.uiScaleFactor*overlayHorizontal
@@ -691,8 +703,9 @@ Window {
         height:availableHeight*(inOverlay?overlayHeightFraction:1)
         scale:window.uiScaleFactor;transformOrigin:Item.TopLeft;z:950
         controller:guideController;dispatcher:actionDispatcher;options:homeLayout.studioOptions.guide;appearance:homeLayout.homeAppearance
+        groupMedia: kodiMedia
         colorSettings:homeLayout.studioOptions.colorPicker
-        suppressed:sessionManager.active || kodiMedia.playbackActive || actionDispatcher.guideTransitionPending || launchErrorOverlay.visible
+        suppressed:sessionManager.active || (kodiMedia.playbackActive && !tuning) || actionDispatcher.guideTransitionPending || launchErrorOverlay.visible
         onClosed:origin=>{
             const state=window.guideSearchReturn;window.guideSearchReturn=null
             if(state){commandCenter.open=true;Qt.callLater(()=>{commandCenter.selectedIndex=state.index;commandCenter.focusArea=state.area;commandCenter.lastHeader=state.header})}
@@ -730,7 +743,7 @@ Window {
             open = false
             if (window.searchFromGallery) {
                 window.searchFromGallery = false
-                allApps.resumeAfterApp()
+                allApps.resumeAfterApp(true)
             }
         }
         onLinguistRequested: {
@@ -752,14 +765,22 @@ Window {
             kodiLibrary.open = false
             if (sessionManager.launch("settings")) settings.openSection(section)
         }
-        onMediaRequested: (mediaType, mediaId, query, collectionId, pageStart) => {
+        onMediaRequested: (mediaType, mediaId, query, collectionId, pageStart, resumePosition) => {
             commandCenter.playbackOriginLibraryOpen = kodiLibrary.open
             kodiLibrary.open = true
             kodiLibrary.returnToHomeAfterPlayback = false
             kodiLibrary.returnToSearchAfterPlayback = mediaType === "movie" || mediaType === "episode"
             if (mediaType === "collection") kodiMedia.openCollection(collectionId)
             else if (mediaType === "show") kodiMedia.openShowResult(query, mediaId, pageStart)
-            else kodiMedia.playMedia(mediaType, mediaId, true)
+            else if (resumePosition > 0 && (mediaType === "movie" || mediaType === "episode")) {
+                resumeRestartDialog.resumePosition = resumePosition
+                resumeRestartDialog.mediaTitle = query
+                resumeRestartDialog.mediaId = mediaId
+                resumeRestartDialog.mediaKind = mediaType
+                resumeRestartDialog.show()
+            } else {
+                kodiMedia.playMedia(mediaType, mediaId, true)
+            }
         }
         onPageSourceRequested: (pageId, sourceId, kind, view, value) => {
             if (pageId && pageSurface.activeId !== pageId) pageSurface.showPage(pageId, "", true)
@@ -788,6 +809,16 @@ Window {
         onCloseRequested: open = false
     }
     PlaybackOptionsWindow { id:playbackOptions;kodiClient:kodiMedia;appearance:window.shellAppearance("kodi",kodiLibrary.themeOrigin);uiScale:window.uiScaleFactor;safeInset:window.safeAreaPixels }
+    ResumeRestartDialog {
+        id:resumeRestartDialog
+        z: 901
+        appearance:window.shellAppearance("kodi",kodiLibrary.themeOrigin)
+        onClosed:(resume)=>kodiMedia.playMedia(resumeRestartDialog.mediaKind, resumeRestartDialog.mediaId, resume)
+        onCancelled: {
+            kodiLibrary.returnToSearchAfterPlayback = false
+            kodiLibrary.searchReturnRequested()
+        }
+    }
     CaptureSessionView {
         id: captureSession
         anchors.fill: parent
@@ -908,7 +939,8 @@ Window {
             allApps.showForOrigin(originId)
         }
         function onSearchRequested(originId) { window.openSearchFromPage() }
-        function onGuideRequested(origin,presentation,focusChannelId){window.guideSearchReturn=window.pendingGuideSearchReturn;commandCenter.open=false;if((presentation.guideSurface || homeLayout.studioOptions.guide.surface)!=="overlay")kodiLibrary.open=false;tvGuide.showFocused(origin,presentation,focusChannelId)}
+        // Existing shortcuts and search results open over the surface they came from.
+        function onGuideRequested(origin,presentation,focusChannelId){window.guideSearchReturn=window.pendingGuideSearchReturn;commandCenter.open=false;tvGuide.showFocused(origin,presentation,focusChannelId)}
         function onRestoreFocusRequested(originId) {
             if(tvGuide.open)return
             if (kodiLibrary.returnToSearchAfterPlayback) return
@@ -916,7 +948,15 @@ Window {
             else if (pageSurface.open) pageSurface.restoreOrigin(originId); else home.restoreFocus(originId)
         }
         function onPageRequested(id,originId) {commandCenter.open=false;if(id)pageSurface.showPage(id,originId,false);else{sessionManager.goHome();pageSurface.closeAll();home.restoreFocus(originId)}}
-        function onRejected(reason) { window.launchErrorSteamGame=false; window.launchErrorAppId = ""; window.launchErrorText = reason }
+        function onRejected(reason) {
+            // Keep live tune failures in the Guide so Confirm retries the same highlighted channel.
+            if (tvGuide.open && kodiMedia.playbackTimeline.state === "failed"
+                    && ["channel", "stream"].includes(kodiMedia.playbackMediaType)
+                    && reason === kodiMedia.playbackStatus) return
+            window.launchErrorSteamGame=false
+            window.launchErrorAppId = ""
+            window.launchErrorText = reason
+        }
         function onLibraryRequested(returnHome) {
             kodiLibrary.themeOrigin = commandCenter.open ? commandCenter.themeOrigin : pageSurface.open ? pageSurface.activeId : ""
             commandCenter.open = false

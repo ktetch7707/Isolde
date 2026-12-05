@@ -1,4 +1,5 @@
 #include <QCryptographicHash>
+#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -10,6 +11,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUuid>
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include "ComponentSchema.h"
@@ -110,6 +112,9 @@ HomeLayout::skins() const
                     {"description", tr("Dark Home with reflected poster shelves and a row of installed apps")}}};
     result.append(starterTemplates(m_defaultPath));
     const QDir directory(skinDirectory());
+    result.removeIf([&](const QVariant& entry) {
+        return directory.exists(entry.toMap()["id"].toString() + ".deleted");
+    });
     for (const auto& file : directory.entryList({"*.json"}, QDir::Files, QDir::Name))
     {
         const auto id = QFileInfo(file).completeBaseName();
@@ -207,7 +212,7 @@ QString HomeLayout::createSkin(const QString& name)
     HomeLayout blank(m_registry);
     blank.m_defaultPath = m_defaultPath;
     blank.m_userPath = m_userPath;
-    auto layout = skinSnapshot(QStringLiteral("builtin-default")).value("layout").toObject();
+    auto layout = skinSnapshot(QStringLiteral("builtin-default"), true).value("layout").toObject();
     layout["schemaVersion"] = 2;
     layout.remove("items");
     layout.remove("grid");
@@ -470,14 +475,70 @@ HomeLayout::applySkinValidateArtwork(QJsonObject& document, const QJsonObject& a
             .toObject();
     return valid;
 }
-QJsonObject
-HomeLayout::skinSnapshot(const QString& id) const
+// Refresh exact starter-page matches in memory so stale defaults can advance without rewriting custom pages.
+QByteArray HomeLayout::refreshStarterPageLayouts(const QByteArray& data) const
 {
-    if (!ComponentSchema::safeId(id))
+    if (data.size() > MaxLayoutSize)
+        return data;
+    auto document = QJsonDocument::fromJson(data).object();
+    auto pages = document["pages"].toArray();
+    const auto activeSkin = document["activeSkinId"].toString();
+    if (pages.isEmpty() || pages.size() > MaxPages ||
+        (!activeSkin.isEmpty() && activeSkin != "builtin-default" && activeSkin != "builtin-pastel"))
+        return data;
+    const auto relative = QStringLiteral("skins/pastel.json");
+    auto preset = readObject(QDir(QFileInfo(m_defaultPath).absolutePath()).filePath(relative));
+    if (preset.isEmpty())
+        preset = readObject(":/config/" + relative);
+    const auto updates = preset["pageLayoutUpdates"].toArray();
+    if (preset["schemaVersion"].toInt() != 1 || updates.isEmpty() || updates.size() > MaxPages)
+        return data;
+    const auto defaults = preset["layout"].toObject()["pages"].toArray();
+    bool changed = false;
+    for (const auto& value : updates)
+    {
+        const auto update = value.toObject();
+        const auto id = update["pageId"].toString();
+        const auto previousLayout = update["previousLayout"].toObject();
+        if (!ComponentSchema::safeId(id) || previousLayout.isEmpty())
+            continue;
+        for (const auto& entry : defaults)
+        {
+            const auto replacement = entry.toObject();
+            if (replacement["id"].toString() != id || !replacement["layout"].isObject())
+                continue;
+            for (qsizetype index = 0; index < pages.size(); ++index)
+            {
+                auto page = pages[index].toObject();
+                if (page["id"].toString() != id || page["layout"].toObject() != previousLayout)
+                    continue;
+                page["layout"] = replacement["layout"];
+                pages[index] = page;
+                changed = true;
+            }
+        }
+    }
+    if (!changed)
+        return data;
+    document["pages"] = pages;
+    return QJsonDocument(document).toJson(QJsonDocument::Compact);
+}
+
+// Keep deleted packaged skins out of profile workflows while retaining the blank-skin seed.
+QJsonObject
+HomeLayout::skinSnapshot(const QString& id, bool includeDeleted) const
+{
+    if (!ComponentSchema::safeId(id) || (!includeDeleted && QDir(skinDirectory()).exists(id + ".deleted")))
         return {};
-    const auto saved = readObject(QDir(skinDirectory()).filePath(id + ".json"));
+    auto saved = readObject(QDir(skinDirectory()).filePath(id + ".json"));
     if (isValidSkin(saved))
+    {
+        if (id == "builtin-pastel")
+            saved["layout"] = QJsonDocument::fromJson(
+                refreshStarterPageLayouts(QJsonDocument(saved["layout"].toObject()).toJson(QJsonDocument::Compact)))
+                                  .object();
         return saved;
+    }
     if (id == "builtin-default")
     {
         QFile file(m_defaultPath);
@@ -554,6 +615,117 @@ void HomeLayout::closeSkinPreview()
     if (m_skinPreview)
         m_skinPreview->deleteLater();
     m_skinPreview = nullptr;
+}
+
+QVariantMap
+HomeLayout::quickSetupTheme(const QVariantMap& colors)
+{
+    const auto color = [&](const QString& key, const QString& fallback)
+    {
+        const QColor value(colors.value(key).toString());
+        return value.isValid() && value.alpha() == 255 ? value.name() : fallback;
+    };
+    const QString background = color("background", "#19191e");
+    const QString cards = color("cards", "#202126");
+    const QString text = color("text", "#f5f1f3");
+    const QString accent = color("accent", "#c994a5");
+    const QString highlight = color("highlight", accent);
+    return {{"backgroundStart", background},
+            {"backgroundEnd", background},
+            {"surfaceColor", cards},
+            {"selectedColor", highlight},
+            {"textColor", text},
+            {"headingColor", text},
+            {"labelColor", text},
+            {"bodyColor", text},
+            {"mutedColor", text},
+            {"focusColor", highlight},
+            {"borderColor", highlight},
+            {"accentColor", accent},
+            {"iconColor", accent}};
+}
+
+// Quick setup is always isolated: the returned model can render and apply
+// appearance changes without touching the active profile until applyQuickSetup.
+QObject*
+HomeLayout::openQuickSetupPreview(const QString& id, const QVariantMap& colors)
+{
+    if (!id.startsWith("builtin-"))
+    {
+        setError(tr("Choose one of the packaged quick-setup layouts."));
+        return nullptr;
+    }
+    const auto snapshot = skinSnapshot(id);
+    if (!isValidSkin(snapshot) || !snapshot.value("assets").toObject().isEmpty())
+    {
+        setError(tr("This quick-setup layout is unavailable."));
+        return nullptr;
+    }
+    auto* opened = qobject_cast<HomeLayout*>(openSkinPreview(id));
+    if (!opened)
+        return nullptr;
+    if (opened == this)
+    {
+        closeSkinPreview();
+        setError(tr("Choose a different starter to preview."));
+        return nullptr;
+    }
+    if (!m_skinPreview || !m_skinPreview->setAppearance(quickSetupTheme(colors)))
+    {
+        setError(m_skinPreview ? m_skinPreview->errorString()
+                               : tr("The quick-setup preview could not be created."));
+        closeSkinPreview();
+        return nullptr;
+    }
+    return m_skinPreview;
+}
+
+// Publish the starter and palette as one layout write so Back is draft-only
+// and Apply cannot leave a profile with only half of the selected setup.
+bool
+HomeLayout::applyQuickSetup(const QString& id, const QVariantMap& colors)
+{
+    if (m_owner || !ProfileManager::allows("edit"))
+    {
+        setError(tr("Quick setup is unavailable for this profile."));
+        return false;
+    }
+    auto* preview = openQuickSetupPreview(id, colors);
+    if (!preview)
+        return false;
+    auto* model = qobject_cast<HomeLayout*>(preview);
+    if (!model || !model->save())
+    {
+        setError(model ? model->errorString() : tr("The quick setup is invalid."));
+        closeSkinPreview();
+        return false;
+    }
+    const auto draft = model->documentData();
+    const auto previous = documentData();
+    const bool applied = applyStudioDraft(draft);
+    if (applied)
+        m_quickSetupUndo = previous;
+    else
+        m_quickSetupUndo.clear();
+    closeSkinPreview();
+    return applied;
+}
+
+// Keep exactly one reversible setup transaction. Undo writes the retained
+// document through the normal atomic Studio pipeline rather than swapping files.
+bool
+HomeLayout::undoQuickSetup()
+{
+    if (m_quickSetupUndo.isEmpty())
+    {
+        setError(tr("There is no quick-setup change to undo."));
+        return false;
+    }
+    const auto previous = m_quickSetupUndo;
+    if (!applyStudioDraft(previous))
+        return false;
+    m_quickSetupUndo.clear();
+    return true;
 }
 
 bool
@@ -745,13 +917,31 @@ HomeLayout::renameSkin(const QString& id, const QString& name)
     emit skinsChanged();
     return true;
 }
+// Remove inactive skins from this profile without changing shared packaged assets.
 bool
 HomeLayout::deleteSkin(const QString& id)
 {
-    if (id == m_activeSkinId || !ProfileManager::allows("edit") || !id.startsWith("user-") || !ComponentSchema::safeId(id) ||
-        !QFile::remove(QDir(skinDirectory()).filePath(id + ".json")))
+    if (id == m_activeSkinId)
     {
-        setError(tr("Unable to delete skin. Built-in skins are kept."));
+        setError(tr("Active skins cannot be deleted. Switch to another skin first."));
+        return false;
+    }
+    const auto available = skins();
+    const auto entry = std::find_if(available.cbegin(), available.cend(), [&](const QVariant& skin) {
+        return skin.toMap()["id"] == id;
+    });
+    if (m_owner || !ProfileManager::allows("edit") || !ComponentSchema::safeId(id) || entry == available.cend())
+    {
+        setError(tr("This skin cannot be deleted in the current profile."));
+        return false;
+    }
+    const QDir directory(skinDirectory());
+    const bool removed = entry->toMap()["builtIn"].toBool()
+        ? QDir().mkpath(directory.path()) && writeObject(directory.filePath(id + ".deleted"), {{"schemaVersion", 1}})
+        : QFile::remove(directory.filePath(id + ".json"));
+    if (!removed)
+    {
+        setError(tr("Unable to delete this skin."));
         return false;
     }
     setError({});

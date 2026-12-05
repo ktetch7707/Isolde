@@ -60,7 +60,7 @@ jobs:
             qml6-module-qtqml-workerscript qml6-module-qtwebengine qml6-module-qtwebchannel \
             qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
             bubblewrap dbus-daemon libglib2.0-bin python3 python3-gi gir1.2-nm-1.0 pkexec xvfb libxtst6 \
-            network-manager pulseaudio-utils wireplumber pipewire-pulse wmctrl \
+            network-manager pulseaudio-utils wireplumber pipewire-pulse wmctrl ffmpeg openssl \
             kodi gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl \
             dpkg-dev

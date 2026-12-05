@@ -1,4 +1,7 @@
 #include <QtTest>
+#include <QFile>
+#include <QSettings>
+#include <QTemporaryDir>
 #include "media/AudioCaptureAdapter.h"
 #include "media/CaptureController.h"
 #include "media/VideoCaptureAdapter.h"
@@ -69,6 +72,7 @@ class FakeVideoAdapter final : public VideoCaptureAdapter
     int starts = 0;
     int stops = 0;
     bool failStart = false;
+    QString startedDevice;
     QObject* output = nullptr;
     QVariantList
     devices() const override
@@ -91,9 +95,10 @@ class FakeVideoAdapter final : public VideoCaptureAdapter
         output = value;
     }
     bool
-    start(const QString&, const QString&) override
+    start(const QString& device, const QString&) override
     {
         ++starts;
+        startedDevice = device;
         return !failStart;
     }
     void
@@ -137,6 +142,8 @@ class CaptureTests final : public QObject
     injectedAudioDiscoveryAndHotplug();
     void
     injectablePreviewLifecycle();
+    void
+    directCaptureWithoutSerialPort();
 };
 
 void
@@ -317,6 +324,101 @@ CaptureTests::injectablePreviewLifecycle()
     controller.setVideoOutput(nullptr);
     QVERIFY(!controller.previewActive());
     QVERIFY(video.output == nullptr);
+}
+
+// Exercise the same configuration and launch paths used by Settings and the HDMI card.
+void
+CaptureTests::directCaptureWithoutSerialPort()
+{
+    QTemporaryDir configDirectory;
+    QVERIFY(configDirectory.isValid());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configDirectory.path());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    FakeVideoAdapter video;
+    FakeAudioAdapter audio;
+    video.available = {QVariantMap{{"id", "fixture-video"}, {"name", "Fixture video"}}};
+    QVariantMap labels;
+    for (int input = 1; input <= 8; ++input)
+        labels.insert(QString::number(input), QString("HDMI %1").arg(input));
+    const QVariantMap configuration{{"audioDeviceId", QString{}}, {"baudRate", 9600},
+                                    {"captureDeviceId", QString("fixture-video")}, {"commandTemplate", QString{}},
+                                    {"directCapture", true}, {"inputLabels", labels}, {"selectedInput", 1},
+                                    {"serialPortName", QString{}}, {"sessionReturn", QString("origin")},
+                                    {"sessionTransition", QString("instant")}, {"transitionDuration", 250},
+                                    {"videoFormatKey", QString{}}};
+    const auto firstProfile = configDirectory.filePath("first/capture.ini");
+    {
+        CaptureController controller(&video, &audio, nullptr, firstProfile);
+        QVERIFY(!controller.canOpenInput(1));
+        QVERIFY(controller.applyConfiguration(configuration));
+    }
+    {
+        CaptureController secondProfile(&video, &audio, nullptr, configDirectory.filePath("second/capture.ini"));
+        QVERIFY(!secondProfile.directCapture());
+        QVERIFY(!secondProfile.canOpenInput(1));
+    }
+    QObject surface;
+    CaptureController controller(&video, &audio, nullptr, firstProfile);
+    controller.setVideoOutput(&surface);
+    QVERIFY(controller.canOpenInput(1));
+    QVERIFY(!controller.canOpenInput(2));
+    QVERIFY(!controller.canSwitchInput(1));
+    QVERIFY(controller.serialPortName().isEmpty());
+    QVERIFY(controller.openInput(1));
+    QCOMPARE(video.starts, 1);
+    QCOMPARE(controller.switchState(), QString("idle"));
+    video.frame();
+    QCOMPARE(controller.state(), QString("receiving-frames"));
+    controller.stopPreview();
+    QVERIFY(!controller.previewActive());
+
+    const auto route = [](const QString& device)
+    {
+        return QVariantMap{{"captureDeviceId", device}, {"videoFormatKey", QString{}}, {"audioDeviceId", QString{}}};
+    };
+    auto mapped = configuration;
+    mapped.insert("directRoutes", QVariantMap{{"2", route("fixture-video")}, {"4", route("second-receiver")}});
+    QVERIFY(!controller.applyConfiguration(mapped));
+    QVERIFY(controller.directRoutes().isEmpty());
+
+    video.available.append(QVariantMap{{"id", "second-receiver"}, {"name", "Second receiver"}});
+    video.publish();
+    QVERIFY(controller.applyConfiguration(mapped));
+    QCOMPARE(controller.availableInputs(), (QSet<int>{1, 2, 4}));
+    QVERIFY(controller.openInput(2));
+    QCOMPARE(video.startedDevice, QString("fixture-video"));
+    QVERIFY(controller.openInput(4));
+    QCOMPARE(video.startedDevice, QString("second-receiver"));
+    QCOMPARE(controller.switchState(), QString("idle"));
+    controller.selectInput(2);
+    QVERIFY(controller.retryInput());
+    QCOMPARE(video.startedDevice, QString("second-receiver"));
+    controller.stopPreview();
+
+    CaptureController reopened(&video, &audio, nullptr, firstProfile);
+    QCOMPARE(reopened.availableInputs(), (QSet<int>{1, 2, 4}));
+    video.available.removeLast();
+    video.publish();
+    QCOMPARE(reopened.availableInputs(), (QSet<int>{1, 2}));
+    mapped.insert("directRoutes", QVariantMap{{"4", route("second-receiver")}});
+    QVERIFY(reopened.applyConfiguration(mapped));
+    QCOMPARE(reopened.availableInputs(), (QSet<int>{1}));
+
+    video.available = {QVariantMap{{"id", "second-receiver"}, {"name", "Second receiver"}}};
+    video.publish();
+    mapped.insert("directRoutes", QVariantMap{{"3", route("second-receiver")}});
+    QVERIFY(reopened.applyConfiguration(mapped));
+    QCOMPARE(reopened.availableInputs(), (QSet<int>{3}));
+
+    QFile blockedParent(configDirectory.filePath("not-a-directory"));
+    QVERIFY(blockedParent.open(QIODevice::WriteOnly));
+    blockedParent.close();
+    CaptureController unwritable(&video, &audio, nullptr, blockedParent.fileName() + "/capture.ini");
+    mapped.insert("captureDeviceId", QString{});
+    QVERIFY(!unwritable.applyConfiguration(mapped));
+    QVERIFY(unwritable.status().contains("Could not save"));
+    QVERIFY(unwritable.directRoutes().isEmpty());
+    QVERIFY(unwritable.availableInputs().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(CaptureTests)

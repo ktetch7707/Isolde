@@ -43,7 +43,7 @@ class AmbientSettings final : public QObject
         return m_pageIds;
     }
     Q_INVOKABLE bool
-    setPageIds(const QStringList& ids);
+    setPageIds(const QStringList& ids, bool activatePages = false);
     [[nodiscard]] int
     slideshowSeconds() const;
     [[nodiscard]] bool

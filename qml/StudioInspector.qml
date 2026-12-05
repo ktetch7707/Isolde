@@ -33,19 +33,21 @@ Item {
     property bool simpleSwatch:false
     property int themeGroupIndex:0
     readonly property var simpleSettings:options.simpleStudio || ({})
-    readonly property var themeGroups:simpleSettings.themeGroups || []
+    readonly property var allThemeGroups:simpleSettings.themeGroups || []
+    readonly property var themeGroups:allThemeGroups.filter(group=>!group.advanced || root.advanced)
     readonly property var themeGroup:themeGroups[themeGroupIndex] || ({roles:[]})
     readonly property var allFields:((options.inspector || {}).fields || []).filter(f=>(!f.types || current && f.types.indexOf(current.componentType)>=0) && (!f.excludeTypes || !current || f.excludeTypes.indexOf(current.componentType)<0) && (!f.families || current && f.families.indexOf(current.family)>=0) && (!f.excludeFamilies || !current || f.excludeFamilies.indexOf(current.family)<0))
     // Only offer shelf label text when the shelf displays a label.
     function shelfFieldVisible(item, field) {
         if(!item || !["library","section"].includes(item.componentType))return field.key!=="libraryShowLabel"
+        if(field.key==="musicChartDays")return (item.presentation || {}).libraryKind==="listeningchart"
         return field.key!=="visibleLabel" || effective(item,{scope:"presentation",key:"libraryShowLabel",type:"toggle"})
     }
     readonly property var simpleFields:(current && current.family==="page-panel" ? ["panelPageId"] : []).concat(simpleSettings.basicFields || []).map(key=>allFields.find(f=>f.key===key)).filter(f=>!!f && (!f.types || current && f.types.includes(current.componentType)) && shelfFieldVisible(current,f) && (f.key!=="customLogo" || current && ["button","image","launcher","action-tile","media-shelf"].indexOf(current.componentType)>=0) && (f.key!=="visibleLabel" || current && ["text","shape"].indexOf(current.componentType)<0) && (f.key!=="action" || current && ["button","image","action-tile","launcher"].indexOf(current.componentType)>=0))
     function themeColors(){
         const stored=((rawPage.theme || {}).colorTheme || {}).colors || (page.appearance.colorTheme || {}).colors || {}
         const result={}
-        for(const group of themeGroups)result[group.id]=stored[group.id] || page.appearance[group.roles[0].key] || page.appearance.focusColor
+        for(const group of allThemeGroups)result[group.id]=stored[group.id] || page.appearance[group.roles[0].key] || page.appearance.focusColor
         return result
     }
     function themeOverrides(group){return group.roles.filter(role=>(rawPage.theme || {})[role.key]!==undefined).length}
@@ -62,10 +64,56 @@ Item {
         const composition=page.composition || {}
         return composition.headerControls || (composition.headerMode==="identity"?["search","settings"]:["settings","edit"])
     }
+    property var buttonDraft: []
+    readonly property var buttonCatalog: activeField.key==="pageMenuPages"
+        ? ((session && session.model && session.model.studioPages) || []).map(entry=>({id:entry.id,label:entry.name}))
+        : activeField.scope==="composition"
+        ? (options.headerButtonChoices || []).concat((page?.items || [])
+            .filter(item=>item.componentType==="button" && item.actions && item.actions.length)
+            .map(item=>({id:"button:"+item.id,label:item.name})))
+        : (options.guide || {}).toolbar || []
+    // Keep visible buttons in their authored order, followed by buttons available to add.
+    readonly property var buttonRows: buttonDraft.map(id=>buttonCatalog.find(button=>button.id===id))
+        .filter(Boolean).concat(buttonCatalog.filter(button=>!buttonDraft.includes(button.id)))
+    // Edit a private list so Back cancels the entire change and Apply produces one undo entry.
+    function beginButtonList() {
+        const currentIds=pageMode ? headerControlIds() : local(current,activeField)
+        const aliases=pageMode || activeField.key==="pageMenuPages" ? {} : (options.guide || {}).toolbarAliases || {}
+        buttonDraft=Array.isArray(currentIds)
+            ? Array.from(new Set(currentIds.map(id=>aliases[id] || id)))
+            : buttonCatalog.map(button=>button.id)
+        view="buttonList"
+        selected=0
+        message=""
+    }
+    // Preserve selection on the same button when toggling it moves the row between groups.
+    function toggleDraftButton(id) {
+        buttonDraft=buttonDraft.includes(id) ? buttonDraft.filter(button=>button!==id) : buttonDraft.concat(id)
+        selected=buttonRows.findIndex(button=>button.id===id)
+        message=""
+    }
+    // Move a visible button one position in the row the viewer will see.
+    function moveDraftButton(direction) {
+        const position=buttonDraft.indexOf(buttonRows[selected]?.id)
+        const destination=position+direction
+        if(position<0 || destination<0 || destination>=buttonDraft.length)return
+        const order=buttonDraft.slice()
+        order.splice(destination,0,order.splice(position,1)[0])
+        buttonDraft=order
+        selected=destination
+    }
+    // Keep a recovery control available on the page header before committing the draft.
+    function applyButtonList() {
+        if(pageMode && !buttonDraft.includes("settings") && !buttonDraft.includes("edit")){
+            message=qsTr("Keep Settings or Edit Home in the header.")
+            return
+        }
+        if(set(activeField,buttonDraft,false)){view=fieldReturnView;selected=returnSelection}
+    }
     function applyScheme(index){
         const scheme=(simpleSettings.schemes || [])[index];if(!scheme)return
         const value={colorTheme:{schemaVersion:1,colors:scheme.colors}}
-        for(const group of themeGroups)for(const role of group.roles)value[role.key]=null
+        for(const group of allThemeGroups)for(const role of group.roles)value[role.key]=null
         if(run("pagePatch",{scope:"theme",value:value})){view="theme";selected=0}
     }
     property string editingState:"base"
@@ -112,7 +160,8 @@ Item {
         const revision = session.document
         return model.surfaceAppearance(shellSurface, pageId)
     }
-    readonly property var tabs:editorMode?["Colors"]:pageMode?["Colors","Background","Layout","More","Header","Shell","Folder"]:structureType==="navigation"?["Content","Actions","More"]:structureType==="section"?["Content","Appearance","Layout","Actions","More"]:["Content","Appearance","Layout","Accessibility","More"].concat(current && current.appCollection?["Folder"]:[])
+    readonly property bool pageHasSlots: (page && page.items || []).some(item => item.contentSlot && item.contentSlot.id)
+    readonly property var tabs:editorMode?["Colors"]:pageMode?["Colors","Background","Layout","More","Header","Shell","Folder"].concat(pageHasSlots?["Slots"]:[]):structureType==="navigation"?["Content","Actions","More"]:structureType==="section"?["Content","Appearance","Layout","Actions","More"]:(["Content","Appearance","Layout","Accessibility","More"].concat(current && current.appCollection?["Folder"]:[])).concat(current && current.contentSlot?["Slots"]:[])
     readonly property var targets:!page?[]:structureType?((structureType==="section"?page.categories:page.composition.navigation) || []).filter(i=>i.id===structureId).map(i=>Object.assign({},i,{componentType:structureType})):(page.items || []).filter(i=>selectedIds.indexOf(i.id)>=0)
     readonly property var current:targets[0] || null
     readonly property var actions:session?session.availableActions:[]
@@ -121,7 +170,7 @@ Item {
     readonly property var localPanels:(page && page.items || []).filter(item=>item.family==="page-panel")
     readonly property var allApps:actions.filter(a=>a.action && a.action.type==="launch-app" && (a.appType==="web" || a.appType==="desktop" || a.appType==="android"))
     readonly property var apps:allApps.filter(a=>!current || !current.appCollection || !current.appCollection.section || a.appSection===current.appCollection.section)
-    readonly property var fields:((options.inspector || {})[editorMode?"studioFields":pageMode?"pageFields":"fields"] || []).filter(f=>f.tab===tabs[tab] && (advanced || !pageMode && current && current.componentType==="library" && ["borderWidth","borderColor"].includes(f.key) || !f.advanced && (pageMode?(f.tab!=="Header" || (simpleSettings.basicHeader || []).indexOf(f.key)>=0) && (f.tab!=="Layout" || (simpleSettings.basicPageLayout || []).indexOf(f.key)>=0):f.tab!=="Appearance" || (simpleSettings.basicAppearance || []).indexOf(f.key)>=0)) && (!f.needsNamedPage || !!pageId) && (!f.needsComposition || page && page.composition.enabled) && (structureType!=="navigation" || f.key==="name" || f.key==="action") && (editingState==="base" || tabs[tab]!=="Appearance" || f.scope==="presentation" && ["surfaceColor","surfaceOpacity","labelColor","iconColor","focusColor","borderColor","borderWidth","focusWidth","radius","labelSize","labelBold","labelSurfaceColor"].indexOf(f.key)>=0) && (editorMode || pageMode || targets.length && targets.every(i=>shelfFieldVisible(i,f) && (!f.types || f.types.indexOf(i.componentType)>=0) && (!f.excludeTypes || f.excludeTypes.indexOf(i.componentType)<0 || (f.includeFamilies || []).indexOf(i.family)>=0) && (!f.families || f.families.indexOf(i.family)>=0) && (!f.excludeFamilies || f.excludeFamilies.indexOf(i.family)<0))))
+    readonly property var fields:((options.inspector || {})[editorMode?"studioFields":pageMode?"pageFields":"fields"] || []).filter(f=>f.tab===tabs[tab] && (!f.surface || f.surface===shellSurface) && (advanced || !pageMode && current && current.componentType==="library" && ["borderWidth","borderColor"].includes(f.key) || !f.advanced && (pageMode?(f.tab!=="Header" || (simpleSettings.basicHeader || []).indexOf(f.key)>=0) && (f.tab!=="Layout" || (simpleSettings.basicPageLayout || []).indexOf(f.key)>=0):f.tab!=="Appearance" || (simpleSettings.basicAppearance || []).indexOf(f.key)>=0)) && (!f.needsNamedPage || !!pageId) && (!f.needsComposition || page && page.composition.enabled) && (structureType!=="navigation" || f.key==="name" || f.key==="action") && (editingState==="base" || tabs[tab]!=="Appearance" || f.scope==="presentation" && ["surfaceColor","surfaceOpacity","labelColor","iconColor","focusColor","borderColor","borderWidth","focusWidth","radius","labelSize","labelBold","labelSurfaceColor"].indexOf(f.key)>=0) && (editorMode || pageMode || targets.length && targets.every(i=>shelfFieldVisible(i,f) && (!f.types || f.types.indexOf(i.componentType)>=0) && (!f.excludeTypes || f.excludeTypes.indexOf(i.componentType)<0 || (f.includeFamilies || []).indexOf(i.family)>=0) && (!f.families || f.families.indexOf(i.family)>=0) && (!f.excludeFamilies || f.excludeFamilies.indexOf(i.family)<0))))
     readonly property real unit:(appearance.typographyScale || 1)*Math.min(width/1280,height/720)
     readonly property real panelWidth:Math.min(width-48*unit,540*unit)
     readonly property real panelHeight:Math.min(height-48*unit,650*unit)
@@ -158,7 +207,7 @@ Item {
             return style.galleryTitle || (style.folderOnly || collection.mode==="selected" || collection.section
                 ? item.name || f.fallback : pageGallery.title || qsTr("More"))
         }
-        if(pageMode && f.scope==="surfaceTheme")return f.key==="mode"?(shellSurface==="settings"?"home":"origin"):shellPreview[f.key]
+        if(pageMode && f.scope==="surfaceTheme")return f.key==="mode"?(shellSurface==="settings"?"home":"origin"):(shellPreview[f.key] === undefined ? f.fallback : shellPreview[f.key])
         if(editorMode)return (options.appearance || {})[f.key]
         if(pageMode){if(f.scope==="theme"){const group=themeGroups.find(g=>g.roles.some(r=>r.key===f.key));return page.appearance[f.key] || (group?themeColors()[group.id]:undefined)}if(f.scope==="background")return (options.backgroundDefaults || {})[f.key];if(f.scope==="headerStyle"){const defaults=(options.headerDefaults || {})[page.composition.headerMode==="identity"?"identity":"navigation"] || {};if(defaults[f.key]!==undefined)return defaults[f.key];if(f.key==="clockColor")return effective(item,{scope:"headerStyle",key:"textColor"});if(f.key==="textColor")return page.appearance.textColor;if(f.key==="focusColor")return page.appearance.focusColor;if(f.key==="backgroundColor")return page.appearance.surfaceColor}}
         else if(f.scope==="presentation"){
@@ -193,7 +242,7 @@ Item {
         if(f.type==="lock")return current && current.locked?"Locked":"Unlocked"
         if(f.type==="action"){const av=Array.isArray(value)?(value.length>0?value[0]:{}):value;if(!av || !av.type)return "None";const named=actions.find(a=>Object.keys(a.action).every(k=>a.action[k]===av[k]));return named?named.name:"Unavailable link · choose a replacement"}
         if(f.type==="artwork")return value?"Managed image":"None"
-        if(["geometry","layout","children","apps","order","crop","grid","header","typography"].indexOf(f.type)>=0)return "Open…"
+        if(["geometry","layout","children","apps","order","crop","grid","header","typography","buttonList"].indexOf(f.type)>=0)return "Open…"
         if(f.type==="toggle" || f.type==="scrolling")return value?"On":"Off"
         if(f.type==="choice"){const named=(f.choices || []).find(entry=>entry && typeof entry==="object" && JSON.stringify(entry.value)===JSON.stringify(value));if(named)return named.name}
         if(f.type==="color")return local(current || {},f)===undefined?"Theme":"Custom"
@@ -353,8 +402,21 @@ Item {
     function acceptFraming(){if(message && message!=="Draft updated · nothing applied.")return;if(session.proposalModel && !session.acceptPreview()){message=session.errorString;return}framingTransactionActive=false;view=fieldReturnView;selected=returnSelection;message="Draft updated · nothing applied."}
     function pickArtwork(source){const relative=session.stageArtwork(source);if(!relative){message=session.errorString;return}if(set(activeField,relative,false)){view=fieldReturnView;selected=returnSelection;message="Artwork staged privately. Apply publishes it; cancel/discard leaves the applied profile unchanged."}}
     function activateField(f){
-        if(targets.length>1 && ["geometry","layout","children","apps","order","grid","replaceComponent"].indexOf(f.type)>=0){message="Choose one component for this structural operation. Shared appearance and links can edit all selected items.";return}
+        if(targets.length>1 && ["geometry","layout","children","apps","order","grid","replaceComponent","buttonList"].indexOf(f.type)>=0){message="Choose one component for this structural operation. Shared appearance and links can edit all selected items.";return}
         activeField=f;returnSelection=selected
+        if(f.type==="buttonList"){beginButtonList();return}
+        if(f.type==="ambientVideo"){
+            const model=session.model
+            const clips=model?model.ambientMediaChoices("video",""):[]
+            openChoices([{name:qsTr("Clear video"),value:""}].concat(clips.map(clip=>({name:clip.name,value:clip.id}))))
+            if(model)message=qsTr("Choose a local MP4, WebM or OGV in %1.").arg(model.ambientMediaDirectory())
+            return
+        }
+        if(f.key==="ambientAlbum"){
+            beginKeyboard("text",effective(current,f))
+            if(session.model)message=qsTr("Choose a folder within %1. Leave blank to use that folder.").arg(session.model.ambientMediaDirectory())
+            return
+        }
         if(f.type==="panelPage"){
             openChoices(panelPages.map(entry=>({name:entry.name,value:entry.id})))
             return
@@ -421,7 +483,7 @@ Item {
     function labels(){
         if(view==="headerGroups")return headerGroups.map(group=>group.label)
         if(view==="headerFields")return headerFields().map(field=>field.label+": "+summary(field)).concat(["Back to header groups"])
-        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"]:simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[])
+        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"].concat(pageHasSlots?[qsTr("Content slots")]:[]):simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[])
         if(view==="theme")return themeGroups.map(g=>g.label+(themeOverrides(g)?" · "+themeOverrides(g)+" custom colors":" · Linked")).concat(["Color schemes","Advanced colors","Back"])
         if(view==="themeRoles")return themeGroup.roles.map(r=>r.label+" · "+((rawPage.theme || {})[r.key]===undefined?"Uses "+themeGroup.label:"Custom")).concat(["Use theme color for this group","Back"])
         if(view==="schemes")return (simpleSettings.schemes || []).map(s=>s.name).concat(["Cancel"])
@@ -433,6 +495,10 @@ Item {
             return fields.map(f=>f.label+": "+summary(f)).concat([advanced?"Hide advanced controls":"Show advanced controls",...(tabs[tab]==="Appearance"?["Appearance state: "+editingState]:[]),"Back to property groups"])
         }
         if(view==="choices")return choices.map(c=>c.name)
+        if(view==="buttonList")return buttonRows.map(button=>
+            buttonDraft.includes(button.id)?qsTr("%1. %2").arg(buttonDraft.indexOf(button.id)+1).arg(button.label)
+                :qsTr("%1 · Hidden").arg(button.label)).concat(activeField.key==="pageMenuPages"
+                    ?[qsTr("Use these pages"),qsTr("Follow all pages")]:[qsTr("Use these buttons")])
         if(view==="guideChannels")return [qsTr("All channels"),qsTr("Use %1 selected channels").arg(channelSelection.length)].concat(
             guideChannels.map(channel=>(channelSelection.includes(channel.id)?"✓ ":"□ ")
                 +(channel.number ? channel.number+" · " : "")+(channel.name || channel.label || qsTr("Unnamed channel"))))
@@ -443,10 +509,20 @@ if(view==="colorWheel")return ["Back"]
         if(view==="pixelCrop")return ["Left: "+cropDraft.x,"Top: "+cropDraft.y,"Width: "+cropDraft.width,"Height: "+cropDraft.height,"Use this crop","Cancel"]
         if(view==="layout")return ["Layout: "+layoutDraft.mode,"Columns: "+layoutDraft.columns,"Rows: "+layoutDraft.rows,"Gap: "+layoutDraft.gap,"Padding: "+layoutDraft.padding,"Visible columns: "+(layoutDraft.visibleColumns || layoutDraft.columns),"Wrap navigation: "+(layoutDraft.wrap?"On":"Off"),"Use this arrangement","Cancel"]
         if(view==="apps")return ["All installed apps","Use "+appSelection.length+" selected apps"].concat(apps.map(a=>(appSelection.indexOf(a.action.appId)>=0?"✓ ":"□ ")+a.name))
-        if(view==="states")return ["Default","Normal","Focused","Selected","Pressed","Disabled","Unavailable"]
+        if(view==="states")return ["Default","Normal","Focused","Selected","Pressed","Disabled","Unavailable",
+            "Active / current","Loading","Empty","Error","Open / expanded","Pending","Succeeded","Playing","Paused",
+            "Buffering","Ended","In progress","Completed","Checked","Indeterminate","Offline","Stale","Hovered"]
         return []
     }
     function activate(){
+        if(view==="buttonList"){
+            if(buttonRows[selected])toggleDraftButton(buttonRows[selected].id)
+            else if(activeField.key==="pageMenuPages" && selected===buttonRows.length+1){
+                if(set(activeField,undefined,true)){view=fieldReturnView;selected=returnSelection}
+            }
+            else applyButtonList()
+            return
+        }
         if(view==="guideChannels"){
             if(selected<2){
                 if(selected===1 && !channelSelection.length){message=qsTr("Select a channel or choose All channels.");return}
@@ -468,7 +544,16 @@ if(view==="colorWheel")return ["Back"]
             return
         }
         if(view==="simple"){
-            if(pageMode){if(selected===0){view="theme";selected=0}else if(selected===1)openBasicTab("Background");else if(selected===2)openBasicTab("Header");else if(selected===3)openBasicTab("Layout");else if(selected===5)openBasicTab("Folder");else showDetails();return}
+            if(pageMode){
+                if(selected===0){view="theme";selected=0}
+                else if(selected===1)openBasicTab("Background")
+                else if(selected===2)openBasicTab("Header")
+                else if(selected===3)openBasicTab("Layout")
+                else if(selected===5)openBasicTab("Folder")
+                else if(selected===6 && pageHasSlots){view="slotInspector";tab=tabs.indexOf("Slots")}
+                else showDetails()
+                return
+            }
             if(selected<simpleFields.length){fieldReturnView="simple";activateField(simpleFields[selected]);return}
             if(selected===simpleFields.length){view="stylePresets";selected=0;return}
             if(selected===simpleFields.length+1){operation("geometry");return}
@@ -499,7 +584,7 @@ if(view==="colorWheel")return ["Back"]
             const item=(playlistClient.items || [])[selected-1];if(!item)return
             applyLibrarySource("playlist",item.playlistName);return
         }
-        if(view==="tabs"){tab=selected;selected=0;fieldReturnView="fields";view=tabs[tab]==="Header"?"headerGroups":"fields";headerGroup=-1;return}
+        if(view==="tabs"){tab=selected;selected=0;fieldReturnView="fields";view=tabs[tab]==="Header"?"headerGroups":tabs[tab]==="Slots"?"slotInspector":"fields";headerGroup=-1;return}
         if(view==="fields"){
             if(tabs[tab]==="More"){
                 const operations=pageMode?["navigation","sections","moviePage","showsPage","close"]:structureType?["structureEarlier","structureLater","structureRemove",...(structureType==="navigation"?["navSections"]:[]),"close"]:["duplicate","remove","orderBefore","orderAfter","destination","groupDestination","selectGroup","contents","samples","close"]
@@ -510,7 +595,9 @@ if(view==="colorWheel")return ["Back"]
             if(selected>=fields.length){view=detailsOpen?"tabs":"simple";selected=detailsOpen?tab:0;return}
             activateField(fields[selected]);return
         }
-        if(view==="states"){editingState=["base","normal","focused","selected","pressed","disabled","unavailable"][selected];view="fields";selected=0;return}
+        if(view==="states"){editingState=["base","normal","focused","selected","pressed","disabled","unavailable",
+            "active","loading","empty","error","open","pending","succeeded","playing","paused","buffering","ended",
+            "in-progress","completed","checked","indeterminate","offline","stale","hovered"][selected];view="fields";selected=0;return}
 if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="choices"){
             const entry=choices[selected];if(!entry)return
@@ -586,6 +673,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="scalar"){scalarCommand(command);return}
         if(view==="colorWheel"){colorPicker.handleCommand(command);return}
         if(view==="mediaAction"){media.handleCommand(command);return}
+        if(view==="slotInspector"){slotInspector.handleCommand(command);return}
         if(view==="keyboard"){keyboard.handleCommand(command);return}
         if(collapsed){if(command===inputManager.back)closed();else if(command===inputManager.confirm){controlsShown=true;hiddenControls=false;}return}
         if(command===inputManager.back){
@@ -602,6 +690,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="theme" && selected<themeGroups.length && (command===inputManager.navigateLeft || command===inputManager.navigateRight)){simpleSwatch=command===inputManager.navigateRight;return}
         if(command===inputManager.confirm){activate();return}
         const direction=command===inputManager.navigateRight?1:command===inputManager.navigateLeft?-1:0
+        if(direction && view==="buttonList"){moveDraftButton(direction);return}
         if(direction && view==="fields" && fields[selected] && (fields[selected].control==="slider" || fields[selected].control==="stepper")){activeField=fields[selected];returnSelection=selected;beginScalar();scalarCommand(command);return}
         if(direction && view==="fields" && fields[selected] && ["number","toggle"].indexOf(fields[selected].type)>=0){adjust(fields[selected],direction);return}
         if(direction && view==="crop" && selected>0 && selected<4){adjust(cropField(selected),direction);return}
@@ -730,7 +819,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         MouseArea {anchors.fill:parent;onClicked:{root.controlsShown=true;root.hiddenControls=false}}
     }
     Rectangle {
-        id:panel;visible:!root.collapsed && root.view!=="actionPicker" && root.view!=="apps" && root.view!=="historyApps" && root.view!=="framing" && root.view!=="imageBrowser" && root.view!=="keyboard" && root.view!=="colorWheel" && root.view!=="scalar";width:root.panelWidth;height:root.panelHeight
+        id:panel;visible:!root.collapsed && root.view!=="actionPicker" && root.view!=="apps" && root.view!=="historyApps" && root.view!=="framing" && root.view!=="imageBrowser" && root.view!=="keyboard" && root.view!=="colorWheel" && root.view!=="scalar" && root.view!=="slotInspector";width:root.panelWidth;height:root.panelHeight
         x:root.roomRight?root.selectionRect.x+root.selectionRect.width+24*root.unit:root.roomLeft?root.selectionRect.x-width-24*root.unit:(parent.width-width)/2
         y:Math.max(24*root.unit,Math.min(parent.height-height-24*root.unit,root.selectionRect?root.selectionRect.y:(parent.height-height)/2))
         radius:18*root.unit;color:root.appearance.surfaceColor;border.width:2;border.color:root.appearance.focusColor
@@ -810,7 +899,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
                     MouseArea {anchors.fill:parent;enabled:!scrollCheckbox.visible && !propertySwitch.visible;onClicked:{root.selected=index;root.simpleSwatch=false;root.activate()}}
                 }
             }
-            Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";id:footerText;width:parent.width;text:root.collapseNeeded?"Confirm edits · Back returns":"Adjust · Menu resets · Back returns";color:root.appearance.mutedColor;font.pixelSize:14*root.unit;wrapMode:Text.Wrap}
+            Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";id:footerText;width:parent.width;text:root.view==="buttonList"?qsTr("Confirm shows or hides · Left/Right reorders · Back cancels"):root.collapseNeeded?"Confirm edits · Back returns":"Adjust · Menu resets · Back returns";color:root.appearance.mutedColor;font.pixelSize:14*root.unit;wrapMode:Text.Wrap}
         }
         Rectangle {visible:true;anchors.right:parent.right;anchors.top:parent.top;width:140*root.unit;height:34*root.unit;color:root.appearance.selectedColor;Text {textFormat:Text.PlainText;font.family:root.appearance.fontFamily || "DejaVu Sans";anchors.centerIn:parent;text:"Hide controls";color:root.appearance.textColor;font.pixelSize:14*root.unit}MouseArea {anchors.fill:parent;onClicked:root.hiddenControls=true}}
 
@@ -896,5 +985,10 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
             onPolicyAccepted:policy=>{if(root.run("pagePatch",{scope:"theme",value:{sourcePolicy:policy}})){root.view=root.fieldReturnView;root.selected=root.returnSelection}}
             onPolicyCancelled:{root.view=root.fieldReturnView;root.selected=root.returnSelection}
         }
+    }
+    StudioSlotInspector {id:slotInspector;anchors.fill:parent;visible:root.view==="slotInspector";session:root.session;page:root.page;pageId:root.pageId;options:root.options;appearance:root.appearance;selectedIds:root.selectedIds
+        // Restore the exact opener whether Slots was selected from simple or advanced controls.
+        onClosed:{root.view=root.detailsOpen?"tabs":"simple";root.selected=root.detailsOpen?root.tab:6}
+        onOperation:name=>root.operation(name)
     }
 }

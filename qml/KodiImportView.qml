@@ -7,15 +7,28 @@ Item {
     property int selectedIndex: 0
     property string pendingAction: ""
     readonly property var previewRows: kodiImporter.previewText.length ? kodiImporter.previewText.split("\n").filter(function(line) { return line.length > 0 }) : []
-    readonly property int actionCount: 8
+    readonly property int actionCount: 10
     onPreviewRowsChanged: selectedIndex = Math.min(selectedIndex, actionCount + previewRows.length - 1)
+    Connections {
+        target: kodiImporter
+        // A refused preview returns the action to Preview so Confirm can retry it.
+        function onChanged() {
+            if (root.pendingAction === "restore-export" && !kodiImporter.importInProgress
+                    && !kodiImporter.exportPreviewAvailable)
+                root.pendingAction = ""
+        }
+    }
 
+    // Back cancels any in-flight snapshot or dismisses the active review without writing.
     function back() {
         if (kodiImporter.importInProgress) { kodiImporter.cancel(); return true }
         if (pendingAction.length) { pendingAction = ""; kodiImporter.releasePreview(); return true }
         return false
     }
+    // Remote and pointer input share the same two-step confirmation for destructive operations.
     function handleCommand(command) {
+        if ((command === inputManager.navigateUp || command === inputManager.navigateDown) && pendingAction === "restore-export")
+            kodiImporter.releasePreview()
         if (command === inputManager.navigateUp) { pendingAction = ""; selectedIndex = Math.max(0, selectedIndex - 1) }
         else if (command === inputManager.navigateDown) { pendingAction = ""; selectedIndex = Math.min(actionCount + previewRows.length - 1, selectedIndex + 1) }
         else if (command === inputManager.confirm) {
@@ -33,7 +46,20 @@ Item {
             }
             else if (selectedIndex === 5) kodiImporter.clearConflicts()
             else if (selectedIndex === 6) kodiMedia.refresh()
-            else if (selectedIndex === 7) sessionManager.goHome()
+            else if (selectedIndex === 7) {
+                if (pendingAction === "export") { pendingAction = ""; kodiImporter.exportSettings(); }
+                else pendingAction = "export"
+            }
+            else if (selectedIndex === 8) {
+                if (pendingAction === "restore-export" && kodiImporter.exportPreviewAvailable) {
+                    pendingAction = ""
+                    kodiImporter.restoreExport()
+                } else {
+                    pendingAction = "restore-export"
+                    kodiImporter.previewExport()
+                }
+            }
+            else if (selectedIndex === 9) sessionManager.goHome()
         }
         else if (command === inputManager.back) back()
     }
@@ -71,7 +97,9 @@ Item {
                     root.pendingAction === "rollback" ? "5 · CONFIRM rollback (press again)" : "5 · Rollback from backup",
                     "6 · Clear conflict notices",
                     "7 · Refresh library connection",
-                    "8 · Return to Isolde Home"
+                    root.pendingAction === "export" ? "8 · CONFIRM export settings (press again)" : "8 · Export settings",
+                    root.pendingAction === "restore-export" && kodiImporter.exportPreviewAvailable ? "9 · CONFIRM restore latest export (press again)" : "9 · Preview latest export for restore",
+                    "10 · Return to Isolde Home"
                 ].concat(root.previewRows.map(function(line) { return "Preview · " + line }))
                 delegate: Rectangle {
                     required property int index
@@ -81,7 +109,7 @@ Item {
                     color: root.selectedIndex === index ? shell.selected : shell.surface
                     border.width: root.selectedIndex === index ? 2 : 0
                     border.color: root.selectedIndex === index ? shell.selectedFocus : shell.focus
-                    opacity: kodiImporter.importInProgress && index !== 7 ? 0.45 : 1
+                    opacity: kodiImporter.importInProgress ? 0.45 : 1
                     Text {id:actionLabel;font.family: shell.fontFamily;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:18;text:modelData;color:(root.selectedIndex===index)?shell.selectedText:shell.text;font.pixelSize:19*shell.textScale;wrapMode:Text.WordWrap}
                     MouseArea { anchors.fill: parent; onClicked: { root.selectedIndex = index; root.handleCommand(inputManager.confirm) } }
                 }

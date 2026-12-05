@@ -22,7 +22,7 @@ DEPENDENCIES = [
     "qml6-module-qtwebengine", "qml6-module-qtwebchannel", "qml6-module-qtquick-dialogs", "qml6-module-qtmultimedia",
     "bubblewrap", "dbus-daemon", "libglib2.0-bin", "python3", "pkexec",
     "network-manager", "pulseaudio-utils", "wireplumber", "pipewire-pulse", "wmctrl",
-    "kodi", "gstreamer1.0-tools", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
+    "kodi", "ffmpeg", "openssl", "gstreamer1.0-tools", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good",
     "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-gl",
 ]
 
@@ -144,6 +144,7 @@ def rollback(prefix):
     set_link(prefix / "previous", current)
 
 
+# Keep startup pointed at the stable install root so updates only switch the current release link.
 def install_startup(prefix, config):
     release = checked_release(prefix, "current")
     if release is None or not (release / "bin/isolde-recovery").is_file():
@@ -173,6 +174,7 @@ WantedBy=graphical-session.target
     support = prefix / "support"
     for filename in ("install-appliance.py", "recovery-controller.py", "wait-for-display.py"):
         atomic_text(support / filename, Path(__file__).with_name(filename).read_text())
+    # Quote paths without letting systemd expand percent specifiers.
     def unit_quote(path):
         return '"' + str(path).replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"') + '"'
 #Pin recovery to the installed release, not 'current' : rollback must not
@@ -183,12 +185,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 {
-            unit_quote(support / 'recovery-controller.py')
-        }
---prefix {
-    unit_quote(prefix)
-} --ui {unit_quote(release / 'bin/isolde-recovery')}
+ExecStart=/usr/bin/python3 {unit_quote(support / 'recovery-controller.py')} --prefix {unit_quote(prefix)} --ui {unit_quote(release / 'bin/isolde-recovery')}
 Restart=no
 TimeoutStopSec=5
 KillMode=control-group

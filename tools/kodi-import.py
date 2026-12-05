@@ -196,7 +196,10 @@ class Import:
             if path.stat().st_size>4*1024**2:raise ValueError('Kodi configuration XML exceeds the supported 4 MiB limit.')
             raw=path.read_bytes()
             if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise ValueError('Kodi configuration XML must not contain document entities.')
-            return ElementTree.fromstring(raw)
+            try:
+                return ElementTree.fromstring(raw)
+            except ElementTree.ParseError as error:
+                raise ValueError(f'Kodi settings file {path.name} contains malformed XML. Review the source and retry.') from error
         gui=root/'userdata/guisettings.xml'
         if gui.is_file():
             tree=xml(gui)
@@ -229,7 +232,8 @@ class Import:
         had=self.target.exists()
         if source is not None and inventory(source)!=entries:raise ValueError('Kodi snapshot failed its checksum verification.')
         try:
-            if source is not None:snapshot(source,new)
+            if source is not None and snapshot(source,new)!=entries:
+                raise ValueError('Kodi snapshot changed after confirmation.')
             atomic_json(self.journal,dict(schemaVersion=1,profile=self.profile,token=token,hadTarget=had))
             self.fault('prepared')
             check_stop()
@@ -261,6 +265,70 @@ class Import:
         if not state or not state.get('imported'):raise ValueError('No imported configuration is available to roll back.')
         self.replace(self.backup_path(state)/'previous' if state['hadTarget'] else None,state['previousEntries'],state,False)
 
+    def export(self):
+        """Publish a private verified copy without replacing the import backup or managed profile."""
+        self.ensure_storage()
+        if self.journal.exists():
+            raise ValueError('Recover the interrupted Kodi import before exporting.')
+        if not self.target.is_dir():
+            raise ValueError('No managed Kodi setup is available to export.')
+        token = str(uuid.uuid4())
+        staging = self.base / token
+        published = self.base / ('export-' + token)
+        try:
+            snapshot(self.target, staging)
+            self.fault('before-export-publish')
+            check_stop()
+            os.rename(staging, published)
+            sync_directory(self.base)
+        except BaseException:
+            if staging.exists():
+                self.remove(staging)
+            raise
+        return published
+
+    def export_preview(self):
+        """Bind a preview to the newest complete export in this profile's private storage."""
+        exports = [entry for entry in self.base.iterdir()
+                   if re.fullmatch(r'export-[a-f0-9-]{36}', entry.name) and entry.is_dir() and not entry.is_symlink()]
+        if not exports:
+            raise ValueError('Export settings from this profile before restoring an export.')
+        selected = max(exports, key=lambda entry: (entry.stat().st_mtime_ns, entry.name))
+        entries = inventory(selected)
+        preview = self.scan(selected)
+        if inventory(selected) != entries:
+            raise ValueError('The export changed while it was being reviewed. Preview it again.')
+        digest = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+        return f'{selected.name}:{digest}', f'Restore {selected.name} to this Isolde profile.\n{preview}'
+
+    def restore_export(self, identity):
+        """Restore the exact reviewed export and keep a verified rollback for the managed profile."""
+        match = re.fullmatch(r'(export-[a-f0-9-]{36}):([a-f0-9]{64})', identity)
+        if not match or str(uuid.UUID(match[1][7:])) != match[1][7:]:
+            raise ValueError('Preview an export before restoring it.')
+        self.recover()
+        current = self.load()
+        if current and current.get('imported'):
+            raise ValueError('Roll back the active import before restoring another export.')
+        source = self.base / match[1]
+        entries = inventory(source)
+        if hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest() != match[2]:
+            raise ValueError('The export changed after preview. Review it again.')
+        token = str(uuid.uuid4())
+        folder = self.base / token
+        try:
+            directory(folder)
+            had_target = self.target.exists()
+            previous = snapshot(self.target, folder / 'previous') if had_target else None
+            state = dict(schemaVersion=1, profile=self.profile, source=str(self.source), target=str(self.target),
+                         token=token, sourceEntries=entries, previousEntries=previous, hadTarget=had_target)
+            self.replace(source, entries, state, True)
+        except BaseException:
+            committed = self.load()
+            if folder.exists() and (not committed or committed['token'] != token):
+                self.remove(folder)
+            raise
+
     def status(self,preview=''):
         state=self.load();pending=self.journal.exists()
         return dict(ok=True,backupAvailable=bool(state),backupPath=str(self.backup_path(state)) if state else '',canRollback=bool(state and state.get('imported') and not pending),canImport=not pending and self.source.is_dir(),previewText=preview,conflicts=['Stop playback before import. Import replaces this Isolde profile only.'] if state and not state.get('imported') else [],importStatus='Interrupted import needs recovery. Choose Scan.' if pending else 'Imported into this Isolde profile; desktop Kodi is unchanged.' if state and state.get('imported') else 'Snapshot ready for preview and import.' if state else 'Scan the existing desktop Kodi configuration to begin.')
@@ -269,7 +337,8 @@ class Import:
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile',required=True);parser.add_argument('--config-root',required=True,type=Path);parser.add_argument('--data-root',required=True,type=Path)
-    parser.add_argument('action',choices=('status','scan','preview','backup','import','rollback','recover'));args=parser.parse_args()
+    parser.add_argument('--export-identity',default='')
+    parser.add_argument('action',choices=('status','scan','preview','backup','import','rollback','recover','export','preview-export','restore-export'));args=parser.parse_args()
     if sys.platform!='linux' or os.getuid()==0:raise ValueError('Kodi import requires the ordinary Linux user session.')
     operation=Import(args.profile,Path.home()/'.kodi',args.config_root,args.data_root)
     lock=None
@@ -289,7 +358,20 @@ def main():
     elif args.action=='import':operation.install()
     elif args.action=='rollback':operation.rollback()
     elif args.action=='recover':operation.recover()
-    print(json.dumps(operation.status(preview)),flush=True)
+    elif args.action=='restore-export':operation.restore_export(args.export_identity)
+    if args.action == 'export':
+        published = operation.export()
+        result = operation.status()
+        result['importStatus'] = f'Private Kodi settings exported to {published}'
+    elif args.action == 'preview-export':
+        if operation.journal.exists():
+            raise ValueError('Recover the interrupted Kodi import before restoring an export.')
+        identity, preview = operation.export_preview()
+        result = operation.status(preview)
+        result.update(exportIdentity=identity, importStatus='Export reviewed. Confirm again to restore this profile, or Back to cancel.')
+    else:
+        result = operation.status(preview)
+    print(json.dumps(result),flush=True)
 
 
 if __name__=='__main__':

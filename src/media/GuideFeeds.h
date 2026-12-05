@@ -110,7 +110,8 @@ parse(const QByteArray& m3u,
         return fail("Incomplete or empty playlist.");
     QVariantMap listings;
     QSet<QString> declared;
-    if (!parseXmlTv(xml, cancelled, listings, declared))
+    // An omitted XMLTV source deliberately contributes no listings.
+    if (!xml.isEmpty() && !parseXmlTv(xml, cancelled, listings, declared))
         return fail("Failed to parse XMLTV.");
     for (const auto& id : declared)
         if (!listings.contains(id))

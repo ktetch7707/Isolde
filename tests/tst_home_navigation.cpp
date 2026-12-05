@@ -144,6 +144,9 @@ HomeNavigationTests::allAppsGalleryUsesLocalFilterAndRestoresOrigin()
     {
         return QMetaObject::invokeMethod(gallery.get(), "handleCommand", Q_ARG(QVariant, value));
     };
+    QVERIFY(command(InputManager::NavigateLeft));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     QVERIFY(command(InputManager::NavigateRight));
     QCOMPARE(gallery->property("selectedId").toString(), QString("beta"));
     QVERIFY(command(InputManager::Confirm));
@@ -223,7 +226,14 @@ HomeNavigationTests::allAppsListNavigationUsesSingleRowStep()
     QVERIFY(command(InputManager::NavigateUp));
     QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
+    QSignalSpy searchRequested(gallery.get(), SIGNAL(searchRequested()));
+    QVERIFY(searchRequested.isValid());
+    QVERIFY(command(InputManager::Confirm));
+    QCOMPARE(searchRequested.count(), 1);
+    QVERIFY(command(InputManager::NavigateDown));
     QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("alpha"));
     auto* rows = gallery->findChild<QObject*>("allAppsGrid");
     QVERIFY(rows);
     const auto standardHeight = rows->property("cellHeight").toReal();
@@ -231,6 +241,9 @@ HomeNavigationTests::allAppsListNavigationUsesSingleRowStep()
     QTRY_VERIFY(rows->property("cellHeight").toReal() < standardHeight);
     gallery->setProperty("galleryPresentation", QVariantMap{{"layout", "list"}, {"density", "spacious"}});
     QTRY_VERIFY(rows->property("cellHeight").toReal() > standardHeight);
+    gallery->setProperty("entries", QVariantList{});
+    QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
 }
 void
 HomeNavigationTests::allAppsGridColumnsMatchRemoteNavigationStep()
@@ -281,6 +294,11 @@ HomeNavigationTests::allAppsGridColumnsMatchRemoteNavigationStep()
     QVERIFY(command(InputManager::NavigateDown));
     QCOMPARE(gallery->property("selectedId").toString(), QString("app-5"));
     QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("selectedId").toString(), QString("app-0"));
+    QVERIFY(command(InputManager::NavigateUp));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("search"));
+    QVERIFY(command(InputManager::NavigateDown));
+    QCOMPARE(gallery->property("focusArea").toString(), QString("grid"));
     QCOMPARE(gallery->property("selectedId").toString(), QString("app-0"));
     auto* surface = qobject_cast<QQuickItem*>(gallery.get());
     std::function<QQuickItem*(QQuickItem*, const std::function<bool(QQuickItem*)>&)> find;
@@ -1165,6 +1183,36 @@ HomeNavigationTests::retainsExactOriginAndRecoversWithoutHomeButton()
     const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     if (!artifacts.isEmpty())
         QVERIFY(window.grabWindow().save(artifacts + "/studio-test-home-settings-focus.png"));
+
+    // The header must return focus to Apps after moving right into Search.
+    root->setProperty("composition",
+                      QVariantMap{{"enabled", true},
+                                  {"headerControls", QVariantList{"search", "settings"}},
+                                  {"navigation", QVariantList{QVariantMap{{"id", "home"}, {"name", "Home"}},
+                                                              QVariantMap{{"id", "apps"}, {"name", "Apps"}}}}});
+    root->setProperty("recoveryFocused", false);
+    composed->setProperty("navigationFocused", true);
+    composed->setProperty("focusedTab", 0);
+    QVERIFY(command(InputManager::NavigateRight));
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
+    QVERIFY(command(InputManager::NavigateRight));
+    QVERIFY(root->property("recoveryFocused").toBool());
+    QCOMPARE(root->property("recoveryIndex").toInt(), 0);
+    QVERIFY(command(InputManager::NavigateRight));
+    QCOMPARE(root->property("recoveryIndex").toInt(), 1);
+    QVERIFY(command(InputManager::NavigateLeft));
+    QVERIFY(root->property("recoveryFocused").toBool());
+    QCOMPARE(root->property("recoveryIndex").toInt(), 0);
+    QVERIFY(command(InputManager::NavigateLeft));
+    QVERIFY(!root->property("recoveryFocused").toBool());
+    QVERIFY(composed->property("navigationFocused").toBool());
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
+    QVariant savedNavigation;
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "navigationState", Q_RETURN_ARG(QVariant, savedNavigation),
+                                      Q_ARG(QVariant, QString{})));
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "resetNavigationState", Q_ARG(QVariant, savedNavigation)));
+    QVERIFY(composed->property("navigationFocused").toBool());
+    QCOMPARE(composed->property("focusedTab").toInt(), 1);
 }
 void
 HomeNavigationTests::repairsSourceWithRemoteAndCanCancel()
@@ -1351,7 +1399,7 @@ HomeNavigationTests::universalLocalSearchRemoteFlow()
                                                {"height", 720},
                                                {"open", true}}));
     QVERIFY2(root, qPrintable(component.errorString()));
-    QSignalSpy mediaRequested(root.get(), SIGNAL(mediaRequested(QString, int, QString, QString, int)));
+    QSignalSpy mediaRequested(root.get(), SIGNAL(mediaRequested(QString, int, QString, QString, int, int)));
     root->setProperty("query", "Pilot");
     QTRY_VERIFY(movieSearch.connected());
     QTRY_VERIFY(showSearch.connected());
@@ -2012,6 +2060,14 @@ HomeNavigationTests::kodiSettingsFollowUserTheme()
         if (controls[i].toMap()["page"] == "audio")
             audioIndex = i;
     QVERIFY(audioIndex >= 0);
+    // Every available playback control must occupy a distinct visual and remote slot.
+    QVariant orderedRows;
+    QVERIFY(QMetaObject::invokeMethod(popup.get(), "orderedTransportRows", Q_RETURN_ARG(QVariant, orderedRows)));
+    const auto orderedControls = (orderedRows.metaType() == QMetaType::fromType<QJSValue>()
+                                      ? orderedRows.value<QJSValue>().toVariant() : orderedRows).toList();
+    QCOMPARE(orderedControls.size(), controls.size());
+    for (qsizetype i = 1; i < orderedControls.size(); ++i)
+        QVERIFY(orderedControls[i - 1].toMap()["slot"].toInt() < orderedControls[i].toMap()["slot"].toInt());
     popup->setProperty("selectedIndex", audioIndex);
     popup->setProperty("visible", true);
     QVERIFY(
@@ -2040,6 +2096,7 @@ HomeNavigationTests::kodiSettingsFollowUserTheme()
             property var playbackTimeline: ({title:"Fixture", state:"paused", position:25, duration:100})
             property bool playbackCanSeek: true
             property int committedPosition: -1
+            property int audioOffset: 250
             signal changed()
             // Record the commit separately from the simulated Kodi sample.
             function seekPlayback(position) { committedPosition = position }
@@ -2100,6 +2157,30 @@ HomeNavigationTests::kodiSettingsFollowUserTheme()
         busyPopup.get(), "handleCommand", Q_ARG(QVariant, QVariant(int(InputManager::Back)))));
     QCOMPARE(busyPopup->property("mode").toString(), QString("controls"));
     QCOMPARE(busyPopup->property("selectedIndex").toInt(), infoIndex);
+    QVERIFY(busyPopup->setProperty("mode", "audiooffset"));
+    for (const auto& offset : QList<QPair<int, QString>>{{250, "+250"}, {-250, "-250"}, {0, "0"}})
+    {
+        QVERIFY(busyClient->setProperty("audioOffset", offset.first));
+        const auto rows = busyPopup->property("rows").value<QJSValue>().toVariant().toList();
+        QCOMPARE(rows.last().toMap().value("label").toString(), QString("Audio offset: %1 ms").arg(offset.second));
+    }
+    // Kodi can insert Previous when shuffling changes the current native slot.
+    busyPopup->setProperty("mode", "controls");
+    busyClient->setProperty("playbackMediaType", "song");
+    busyClient->setProperty("playbackCanNext", true);
+    busyClient->setProperty("playbackOptions", QVariantMap{{"shuffled", false}, {"repeat", "off"}});
+    const auto queueRows = busyPopup->property("rows").value<QJSValue>().toVariant().toList();
+    const auto shuffle = std::find_if(queueRows.cbegin(), queueRows.cend(), [](const QVariant& row) {
+        return row.toMap().value("kind") == "shuffle";
+    });
+    QVERIFY(shuffle != queueRows.cend());
+    busyPopup->setProperty("selectedIndex", int(shuffle - queueRows.cbegin()));
+    busyClient->setProperty("playbackCanPrevious", true);
+    busyClient->setProperty("playbackOptions", QVariantMap{{"shuffled", true}, {"repeat", "off"}});
+    const auto shuffledRows = busyPopup->property("rows").value<QJSValue>().toVariant().toList();
+    const auto selected = shuffledRows.value(busyPopup->property("selectedIndex").toInt()).toMap();
+    QCOMPARE(selected.value("kind").toString(), QString("shuffle"));
+    QCOMPARE(selected.value("value").toBool(), false);
     busyPopup->setProperty("visible", false);
 }
 void
@@ -2412,6 +2493,47 @@ void HomeNavigationTests::placedMenuReachesAdjacentControls()
     QVERIFY(command(InputManager::NavigateLeft));
     QCOMPARE(root->property("focusedItemId").toString(), QString("pages"));
     QCOMPARE(menu->property("selected").toInt(), 2);
+
+    // Repeated Up must stop at the top in both grid modes when Settings is below the content.
+    for (const auto& mode : {QStringLiteral("screen"), QStringLiteral("sections")})
+    {
+        auto navigationGrid = grid;
+        navigationGrid["mode"] = mode;
+        root->setProperty("grid", navigationGrid);
+        root->setProperty("sections",
+                          QVariantList{QVariantMap{{"id", "controls"}, {"items", items.mid(1)}}});
+        root->setProperty("composition",
+                          QVariantMap{{"enabled", true}, {"grid", navigationGrid},
+                                      {"header", QVariantMap{{"position", "bottom"}}},
+                                      {"headerControls", QVariantList{"settings"}}});
+        composed->setProperty("activeWidget", QString{});
+        root->setProperty("focusedIndex", 2);
+        QVERIFY(command(InputManager::NavigateUp));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+        for (int repeat = 0; repeat < 5; ++repeat)
+        {
+            QVERIFY(command(InputManager::NavigateUp));
+            QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+            QVERIFY(!root->property("recoveryFocused").toBool());
+            QVERIFY(!composed->property("navigationFocused").toBool());
+        }
+        QVERIFY(command(InputManager::NavigateDown));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("settings"));
+        QVERIFY(command(InputManager::NavigateDown));
+        QVERIFY(root->property("recoveryFocused").toBool());
+        QVERIFY(command(InputManager::NavigateUp));
+        QVERIFY(!root->property("recoveryFocused").toBool());
+
+        auto wrappingPage = root->property("composition").toMap();
+        wrappingPage["navigationWrap"] = true;
+        root->setProperty("composition", wrappingPage);
+        root->setProperty("focusedIndex", 1);
+        QVERIFY(command(InputManager::NavigateUp));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("settings"));
+        QVERIFY(!root->property("recoveryFocused").toBool());
+        QVERIFY(command(InputManager::NavigateDown));
+        QCOMPARE(root->property("focusedItemId").toString(), QString("search"));
+    }
 }
 
 void
@@ -2484,11 +2606,21 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
                                                               {"artist", QJsonArray{"Fixture artist"}}}}},
                                       {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
                         else if (method == "Isolde.GetArtwork")
+                        {
+                            server.setProperty("lastLibraryArtwork", request["params"].toObject().toVariantMap());
                             result = {{"mime", ""}, {"data", ""}};
+                        }
                         else if (method.startsWith("Isolde.Play"))
                         {
                             const auto state = method == "Isolde.PlaybackControl" ? "ended" : "playing";
                             result = {{"state", state}, {"home", false}};
+                            if (method == "Isolde.PlayEpisode" || method == "Isolde.PlaybackStatus")
+                            {
+                                result.insert("title", "Fixture episode");
+                                result.insert("position", 12);
+                                result.insert("duration", 120);
+                                result.insert("canSeek", true);
+                            }
                             if (method == "Isolde.PlayEpisode")
                                 server.setProperty("episode", request["params"].toObject().toVariantMap());
                         }
@@ -2499,21 +2631,37 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
                                                                                    : "episodes";
                             QJsonObject item{{"title", "Synthetic library fixture"},
                                              {"plot", "Kodi-backed television navigation"}};
+                            QJsonArray rows;
                             if (method == "VideoLibrary.GetTVShows")
                                 item["tvshowid"] = 7;
                             else if (method == "VideoLibrary.GetSeasons")
                             {
                                 item["seasonid"] = 8;
                                 item["season"] = 0;
+                                item["episode"] = 1;
+                                item["watchedepisodes"] = 1;
+                                rows.append(item);
+                                item["seasonid"] = 18;
+                                item["season"] = 1;
+                                item["episode"] = 3;
                             }
                             else
                             {
                                 item["episodeid"] = 9;
-                                item["season"] = 0;
+                                item["season"] = request["params"].toObject().value("season").toInt();
                                 item["episode"] = 1;
+                                item["firstaired"] = "2024-06-04";
+                                const bool unwatchedQuery = request["params"].toObject().value("unwatchedOnly").toBool();
+                                item["playcount"] = unwatchedQuery ? 0 : 1;
+                                if (unwatchedQuery)
+                                    item["episodeid"] = 19;
                             }
-                            result = {{key, QJsonArray{item}},
-                                      {"limits", QJsonObject{{"start", 0}, {"end", 1}, {"total", 1}}}};
+                            rows.append(item);
+                            if (method == "VideoLibrary.GetSeasons" && server.property("reorderSeasons").toBool())
+                                rows = QJsonArray{rows.at(1), rows.at(0)};
+                            const int count = static_cast<int>(rows.size());
+                            result = {{key, rows},
+                                      {"limits", QJsonObject{{"start", 0}, {"end", count}, {"total", count}}}};
                         }
                         socket->write(
                             QJsonDocument(QJsonObject{{"jsonrpc", "2.0"}, {"id", request["id"]}, {"result", result}})
@@ -2556,20 +2704,115 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
     const QVariant unnumberedEpisode = QVariantMap{{"mediaType", "episode"}, {"showtitle", "Known show"}};
     QVERIFY(QMetaObject::invokeMethod(
         root.get(), "subtitle", Q_RETURN_ARG(QVariant, missingEpisodeSubtitle), Q_ARG(QVariant, unnumberedEpisode)));
-    QCOMPARE(missingEpisodeSubtitle.toString(), QString("Known show · Unwatched"));
+    QCOMPARE(missingEpisodeSubtitle.toString(), QString("Known show · Watch status unavailable"));
+    // A missing Kodi aggregate must never imply that the viewer has watched zero episodes.
+    QVariant seasonSubtitle;
+    const QVariant seasonMissingCount = QVariantMap{{"mediaType", "season"}, {"episode", 3}};
+    const QVariant seasonKnownZero = QVariantMap{{"mediaType", "season"}, {"episode", 3}, {"watchedepisodes", 0}};
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "subtitle", Q_RETURN_ARG(QVariant, seasonSubtitle),
+                                      Q_ARG(QVariant, seasonMissingCount)));
+    QCOMPARE(seasonSubtitle.toString(), QString("3 episodes"));
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "subtitle", Q_RETURN_ARG(QVariant, seasonSubtitle),
+                                      Q_ARG(QVariant, seasonKnownZero)));
+    QCOMPARE(seasonSubtitle.toString(), QString("3 episodes · 0 watched"));
+    auto* hierarchy = root->findChild<QQuickItem*>("libraryHierarchyDialog");
+    auto* items = root->findChild<QQuickItem*>("libraryItems");
+    auto* artworkPreview = root->findChild<QQuickItem*>("libraryArtworkPreview");
+    QVERIFY(hierarchy);
+    QVERIFY(items);
+    QVERIFY(artworkPreview);
+    QVERIFY(!hierarchy->isVisible());
+    // Enlarged controls must wrap without crowding the status and navigation text off-screen.
+    auto* toolbarGrid = root->findChild<QQuickItem*>("libraryToolbar");
+    auto* status = root->findChild<QQuickItem*>("libraryStatusLine");
+    QVERIFY(toolbarGrid && status);
+    const auto originalAppearance = root->property("appearance");
+    const auto originalWidth = root->property("width");
+    root->setProperty("width", 900);
+    root->setProperty("appearance", QVariantMap{{"typographyScale", 1.3}, {"motionEnabled", false}});
+    QTRY_VERIFY(toolbarGrid->height() > toolbarGrid->property("buttonHeight").toReal());
+    QTRY_VERIFY(status->y() >= toolbarGrid->y() + toolbarGrid->height());
+    QTRY_VERIFY(status->y() + status->height() <= status->parentItem()->height());
+    root->setProperty("appearance", originalAppearance);
+    root->setProperty("width", originalWidth);
     media.openLibrary("shows");
     QTRY_VERIFY(media.connected());
     QVERIFY(command(InputManager::Confirm));
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("seasons"));
+    QCOMPARE(root->property("hierarchyLevel").toString(), QString("seasons"));
+    QVERIFY(hierarchy->isVisible());
+    QVERIFY(hierarchy->isAncestorOf(items));
+    QVERIFY(hierarchy->width() < 1280);
+    const QVariantMap hierarchyAppearance{{"seasonPresentation", "fullscreen"}, {"episodeLayout", "grid"},
+                                          {"episodeHeader", false}, {"episodeMetadata", false}};
+    QVERIFY(root->setProperty("appearance", hierarchyAppearance));
+    QTRY_COMPARE(hierarchy->width(), 1280.0);
+    QVERIFY(artworkPreview->isVisible());
+    QVERIFY(command(InputManager::NavigateDown));
+    QCOMPARE(media.selectedIndex(), 1);
+    // Opening the first unfinished season uses Kodi counts and requires a separate confirmation.
+    QVERIFY(command(InputManager::Menu));
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(command(InputManager::Confirm));
+    QTRY_COMPARE(media.nextUnwatchedId(), 18);
+    QCOMPARE(media.mediaKind(), QString("seasons"));
     QVERIFY(command(InputManager::Confirm));
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("episodes"));
+    QCOMPARE(root->property("hierarchyLevel").toString(), QString("episodes"));
+    QVERIFY(hierarchy->isVisible());
+    QVERIFY(hierarchy->isAncestorOf(items));
+    QTRY_VERIFY(hierarchy->width() < 1280);
+    QVERIFY(!artworkPreview->isVisible());
+    QCOMPARE(root->property("hierarchyColumns").toInt(), 2);
+    QVERIFY(!root->property("hierarchyShowsHeader").toBool());
+    QVERIFY(!root->property("hierarchyShowsMetadata").toBool());
+    auto* outline = root->findChild<QQuickItem*>("episodeWatchedPosterOutline");
+    QVERIFY(outline);
+    QVERIFY(!outline->isVisible());
+    // Exercise the visible delegate and poster for each watch style without a Kodi reload.
+    QTRY_VERIFY(items->property("currentItem").value<QObject*>() != nullptr);
+    QTRY_COMPARE(art.status(), QString("No local artwork cached in Kodi"));
+    const int appearanceRequests = requests;
+    const QVariant watchedEpisode(media.items().at(media.selectedIndex()));
+    const QColor watchedColor("#42c776");
+    struct WatchedAppearance
+    {
+        QString style;
+        bool badge;
+        bool outline;
+        bool text;
+    };
+    const QList<WatchedAppearance> watchedStyles{
+        {"text", false, false, true},
+        {"checkmark", true, false, false},
+        {"outline", false, true, false},
+        {"checkmark-outline", true, true, false},
+        {"hidden", false, false, false},
+    };
+    for (const auto& style : watchedStyles)
+    {
+        QVERIFY(root->setProperty("appearance", QVariantMap{{"episodeWatchedStyle", style.style},
+                                                            {"episodeWatchedOutlineColor", watchedColor.name()}}));
+        QTRY_COMPARE(outline->isVisible(), style.outline);
+        auto* delegate = items->property("currentItem").value<QObject*>();
+        QVERIFY(delegate);
+        QCOMPARE(delegate->property("watchedBadge").toBool(), style.badge);
+        if (style.outline)
+            QCOMPARE(QQmlProperty::read(outline, "border.color").value<QColor>(), watchedColor);
+        QVariant subtitle;
+        QVERIFY(QMetaObject::invokeMethod(root.get(), "subtitle", Q_RETURN_ARG(QVariant, subtitle),
+                                          Q_ARG(QVariant, watchedEpisode)));
+        QCOMPARE(subtitle.toString().contains(QStringLiteral("Watched")), style.text);
+        QCOMPARE(requests, appearanceRequests);
+        QCOMPARE(media.selectedIndex(), 0);
+    }
+    QVERIFY(root->setProperty("appearance", QVariantMap{}));
     QVERIFY(command(InputManager::Menu));
     QVERIFY(!root->property("details").isNull());
     // Appearance changes must repaint existing production browse/detail children
     // without rebuilding the client, navigating, or refreshing the Kodi query.
-    QTRY_COMPARE(art.status(), QString("No local artwork cached in Kodi"));
     const auto detailsBefore = root->property("details");
     const auto itemsBefore = media.items();
     const auto requestCount = requests;
@@ -2601,7 +2844,9 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
         QVERIFY(subtitle);
         QVERIFY(playback);
         QCOMPARE(panel->property("color").value<QColor>(), QColor(tokens["elevatedColor"].toString()));
+        QCOMPARE(hierarchy->property("color").value<QColor>(), QColor(tokens["elevatedColor"].toString()));
         QCOMPARE(subtitle->property("color").value<QColor>(), QColor(tokens["elevatedFocusColor"].toString()));
+        QVERIFY(subtitle->property("text").toString().contains("2024-06-04"));
         QCOMPARE(playback->property("color").value<QColor>(), QColor(tokens["elevatedFocusColor"].toString()));
         QCOMPARE(root->property("details"), detailsBefore);
         QCOMPARE(media.items(), itemsBefore);
@@ -2613,6 +2858,25 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
                                              QString("/studio-test-shell-kodi-details-%1.png").arg(paletteIndex)));
         ++paletteIndex;
     }
+    const auto beforeDetailsSlots = root->property("appearance");
+    QVERIFY(root->setProperty("appearance", ComponentSchema::surfacePalette(
+        {{"detailsArtwork", true}, {"detailsMetadata", false}, {"detailsPlot", false}, {"detailsArtFit", "cover"}})));
+    auto* detailsArtwork = root->findChild<QQuickItem*>("libraryDetailsArtwork");
+    auto* detailsPlot = root->findChild<QQuickItem*>("libraryDetailsPlot");
+    auto* detailsSubtitle = root->findChild<QQuickItem*>("libraryDetailsSubtitle");
+    QVERIFY(detailsArtwork && detailsPlot && detailsSubtitle);
+    QTRY_VERIFY(detailsArtwork->isVisible());
+    QVERIFY(!detailsPlot->isVisible());
+    QVERIFY(!detailsSubtitle->isVisible());
+    QCOMPARE(root->property("details"), detailsBefore);
+    QCOMPARE(requests, requestCount);
+    QVERIFY(root->setProperty("appearance", ComponentSchema::surfacePalette(
+        {{"detailsArtwork", true}, {"detailsArtRole", "landscape"}})));
+    QTRY_COMPARE(server.property("lastLibraryArtwork").toMap().value("role").toString(), QString("landscape"));
+    QCOMPARE(server.property("lastLibraryArtwork").toMap().value("kind").toString(), QString("episode"));
+    QCOMPARE(root->property("details"), detailsBefore);
+    QVERIFY(root->setProperty("appearance", beforeDetailsSlots));
+    QTRY_VERIFY(!server.property("lastLibraryArtwork").toMap().contains("role"));
 
     QVERIFY(command(InputManager::Back)); // Close details before an explicit failed refresh.
     server.setProperty("rejectThemeRead", true);
@@ -2621,6 +2885,10 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
     QVERIFY(!media.connected());
     auto* statusLine = root->findChild<QObject*>("libraryStatusLine");
     QVERIFY(statusLine);
+    auto* emptyStatus = root->findChild<QQuickItem*>("libraryEmptyStatus");
+    QVERIFY(emptyStatus);
+    QTRY_VERIFY(emptyStatus->isVisible());
+    QCOMPARE(emptyStatus->property("statusKind").toString(), QString("error"));
     const auto outageRequests = requests;
     for (const auto& background : QStringList{"#101014", "#f5edf3", "#ffffff"})
     {
@@ -2643,17 +2911,55 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
     QTRY_VERIFY(!media.busy());
     QCOMPARE(server.property("episode").toMap()["episodeid"].toInt(), 9);
     QCOMPARE(server.property("episode").toMap()["resume"].toBool(), false);
+    // Exercise Information in the production overlay using the live Kodi client fixture.
+    QQmlComponent optionsComponent(&engine, QUrl::fromLocalFile(QStringLiteral(PLAYBACK_OPTIONS_QML)));
+    QVERIFY2(optionsComponent.isReady(), qPrintable(optionsComponent.errorString()));
+    std::unique_ptr<QObject> overlay(optionsComponent.createWithInitialProperties({
+        {"kodiClient", QVariant::fromValue(&media)}, {"mode", "info"},
+    }));
+    QVERIFY2(overlay, qPrintable(optionsComponent.errorString()));
+    auto* clock = overlay->findChild<QQuickItem*>("playbackInformationClock");
+    QVERIFY(clock);
+    QVERIFY(clock->property("text").toString().contains("0:12 elapsed"));
+    const QColor theatreMuted("#e5c7a0");
+    QVERIFY(overlay->setProperty("appearance", QVariantMap{{"mutedColor", theatreMuted.name()}}));
+    QCOMPARE(clock->property("color").value<QColor>(), theatreMuted);
+    QVERIFY(QMetaObject::invokeMethod(overlay.get(), "handleCommand", Q_ARG(QVariant, InputManager::NavigateRight)));
+    QCOMPARE(overlay->property("position").toInt(), 22);
+    QVERIFY(clock->property("text").toString().contains("0:22 elapsed"));
+    QVERIFY(QMetaObject::invokeMethod(overlay.get(), "handleCommand", Q_ARG(QVariant, InputManager::Back)));
+    QCOMPARE(overlay->property("mode").toString(), QString("info"));
+    QCOMPARE(overlay->property("position").toInt(), 12);
     media.playbackControl("stop");
     QTRY_VERIFY(!media.playbackActive());
     QVERIFY(root->property("open").toBool());
     QCOMPARE(media.selectedIndex(), 0);
-    QVERIFY(command(InputManager::Back)); // details close
+    // Find only proposes a playable match. A second Confirm starts the Kodi episode.
+    QTRY_VERIFY(!media.busy());
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(root->property("nextUnwatchedFocused").toBool());
+    QVERIFY(command(InputManager::Confirm));
+    QTRY_COMPARE(media.nextUnwatchedId(), 19);
+    QVERIFY(!media.playbackActive());
+    QVERIFY(command(InputManager::Confirm));
+    QTRY_COMPARE(server.property("episode").toMap().value("episodeid").toInt(), 19);
+    QVERIFY(media.playbackActive());
+    media.playbackControl("stop");
+    QTRY_VERIFY(!media.playbackActive());
+    QVERIFY(!root->property("canFindNextEpisode").toBool());
+    server.setProperty("reorderSeasons", true);
     QVERIFY(command(InputManager::Back));
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("seasons"));
+    QVERIFY(hierarchy->isVisible());
+    QCOMPARE(media.selectedIndex(), 0);
+    QCOMPARE(media.items().at(media.selectedIndex()).toMap().value("seasonid").toInt(), 18);
     QVERIFY(command(InputManager::Back));
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("shows"));
+    QVERIFY(!hierarchy->isVisible());
+    QVERIFY(!hierarchy->isAncestorOf(items));
+    QCOMPARE(media.selectedIndex(), 0);
     media.selectIndex(-1);
     root->setProperty("toolbarIndex", 6);
     QVERIFY(command(InputManager::Confirm));
@@ -2671,9 +2977,120 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
     QVERIFY(media.playlistStatus().contains("saved"));
     auto* playlistControls = root->findChild<QObject*>("libraryBrowseControls");
     QVERIFY(playlistControls);
+    const auto originalPlaylistProvider = playlistControls->property("provider");
+    QCOMPARE(playlistControls->property("mode").toString(), QString("playlistSaveState"));
+    // Model a new provider snapshot arriving while the viewer reviews a Kodi queue.
+    const auto replacePlaylistCatalog = [&](const char* rows)
+    {
+        const auto fixture = engine.evaluate(QStringLiteral(
+            "({playlistCatalog: function() { return {items: %1}; }})").arg(QString::fromLatin1(rows)));
+        QVERIFY(!fixture.isError());
+        QVERIFY(playlistControls->setProperty("provider", QVariant::fromValue(fixture)));
+    };
+    replacePlaylistCatalog("[{title:'Original', playlistName:'original.m3u8'},"
+                           "{title:'Other', playlistName:'other.m3u8'}]");
+    playlistControls->setProperty("mode", "playlists");
+    // Delete must identify the selected Kodi file's shelves, including on another saved page.
+    const auto playlistShelfLayout = engine.evaluate(QStringLiteral(
+        "({rootPageName:'Home',components:[{type:'library',name:'Home queue',"
+        "presentation:{libraryView:'playlist',libraryValue:'original.m3u8'}}],"
+        "pages:[{name:'Cinema',layout:{components:[{type:'library',name:'Evening queue',"
+        "presentation:{libraryView:'playlist',libraryValue:'original.m3u8'}},{type:'library',"
+        "name:'Unrelated shelf',presentation:{libraryView:'playlist',libraryValue:'other.m3u8'}}]}}]})"));
+    QVERIFY(!playlistShelfLayout.isError());
+    QVERIFY(playlistControls->setProperty("playlistShelfLayout", QVariant::fromValue(playlistShelfLayout)));
+    playlistControls->setProperty("selectedIndex", 4);
+    QVERIFY(command(InputManager::Confirm));
+    playlistControls->setProperty("selectedIndex", 3);
+    QVERIFY(command(InputManager::Confirm));
+    auto* playlistHeading = playlistControls->findChild<QObject*>("libraryBrowseHeading");
+    auto* playlistStatus = playlistControls->findChild<QObject*>("libraryBrowseStatus");
+    QVERIFY(playlistHeading && playlistStatus);
+    QCOMPARE(playlistHeading->property("text").toString(), QString("Delete Original?"));
+    const auto deleteNotice = playlistStatus->property("text").toString();
+    QVERIFY(deleteNotice.contains("Home queue"));
+    QVERIFY(deleteNotice.contains("Evening queue"));
+    QVERIFY(!deleteNotice.contains("Unrelated shelf"));
+    QVERIFY(!deleteNotice.contains(media.playlistStatus()));
+    QVERIFY(command(InputManager::Back));
+    playlistControls->setProperty("selectedIndex", 4);
+    QVERIFY(command(InputManager::Confirm));
+    playlistControls->setProperty("selectedIndex", 4);
+    QVERIFY(command(InputManager::Confirm));
+    QCOMPARE(playlistControls->property("playlistManageMode").toString(), QString("restoreQueue"));
+    replacePlaylistCatalog("[{title:'Other', playlistName:'other.m3u8'},"
+                           "{title:'Original', playlistName:'original.m3u8'}]");
+    const auto reviewedPlaylist = playlistControls->property("playlistItem").value<QJSValue>().toVariant().toMap();
+    QCOMPARE(reviewedPlaylist.value("playlistName").toString(), QString("original.m3u8"));
+    QVERIFY(command(InputManager::Back));
+    QCOMPARE(playlistControls->property("playlistManageMode").toString(), QString("manage"));
+    QCOMPARE(playlistControls->property("selectedIndex").toInt(), 4);
+    QVERIFY(command(InputManager::Confirm));
+    replacePlaylistCatalog("[{title:'Other', playlistName:'other.m3u8'}]");
+    QVERIFY(!playlistControls->property("playlistItem").value<QJSValue>().isObject());
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(command(InputManager::Confirm));
+    QCOMPARE(playlistControls->property("selectedIndex").toInt(), 0);
+    QVERIFY(!media.busy());
+    QVERIFY(command(InputManager::Back));
+    QVERIFY(playlistControls->setProperty("provider", originalPlaylistProvider));
+    playlistControls->setProperty("mode", "playlistSaveState");
+    // Confirm the picker uses names actually present in the Kodi result and omits malformed fields.
+    const QVariant facetRows = QVariantList{
+        QVariantMap{{"cast", QVariantList{QVariantMap{{"name", "Zoe"}}, QVariantMap{{"name", "Ada"}}}}},
+        QVariantMap{{"cast", QVariantList{QVariantMap{{"name", "Ada"}}, QVariantMap{{"name", " "}}}}},
+        QVariantMap{{"cast", "not an array"}}};
+    QVariant actorChoices;
+    QVERIFY(QMetaObject::invokeMethod(playlistControls, "facetValuesOnPage", Q_RETURN_ARG(QVariant, actorChoices),
+                                      Q_ARG(QVariant, QStringLiteral("actor")), Q_ARG(QVariant, facetRows)));
+    const auto actorValues = actorChoices.metaType() == QMetaType::fromType<QJSValue>()
+                                 ? actorChoices.value<QJSValue>().toVariant().toList() : actorChoices.toList();
+    QCOMPARE(actorValues, (QVariantList{QStringLiteral("Ada"), QStringLiteral("Zoe")}));
     QCOMPARE(playlistControls->property("mode").toString(), QString("playlistSaveState"));
     QVERIFY(command(InputManager::Back));
     QCOMPARE(playlistControls->property("mode").toString(), QString());
+    const QVariantList memberRows{QVariantMap{{"title", "One"}, {"index", 0}},
+                                  QVariantMap{{"title", "Two"}, {"index", 1}},
+                                  QVariantMap{{"title", "Three"}, {"index", 2}}};
+    playlistControls->setProperty("mode", "playlists");
+    playlistControls->setProperty("playlistManageMode", "reorderMembers");
+    playlistControls->setProperty("memberDraft", memberRows);
+    playlistControls->setProperty("selectedIndex", 2);
+    QVERIFY(command(InputManager::Confirm));
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(command(InputManager::NavigateDown));
+    QVERIFY(command(InputManager::Confirm));
+    const auto remoteDraft = playlistControls->property("memberDraft").value<QJSValue>().toVariant().toList();
+    QCOMPARE(remoteDraft.last().toMap().value("title").toString(), QString("One"));
+    playlistControls->setProperty("memberDraft", memberRows);
+    // Send real Qt pointer events so an overlay intercepting the rows fails the test.
+    const auto findChoice = [](auto&& self, QQuickItem* parent, const QString& name) -> QQuickItem*
+    {
+        if (parent->objectName() == name)
+            return parent;
+        for (auto* child : parent->childItems())
+            if (auto* match = self(self, child, name))
+                return match;
+        return nullptr;
+    };
+    const auto clickChoice = [&](int index)
+    {
+        QQuickItem* row = nullptr;
+        auto* controlsItem = qobject_cast<QQuickItem*>(playlistControls);
+        QVERIFY(controlsItem);
+        const auto name = QString("libraryBrowseChoice-%1").arg(index);
+        QTRY_VERIFY((row = findChoice(findChoice, controlsItem, name)));
+        QVERIFY(row->isVisible());
+        const auto point = row->mapToScene(QPointF(row->width() / 2, row->height() / 2));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, point.toPoint());
+    };
+    clickChoice(2);
+    QCOMPARE(playlistControls->property("movingMember").toInt(), 0);
+    clickChoice(4);
+    QCOMPARE(playlistControls->property("memberDraft").value<QJSValue>().toVariant().toList(), remoteDraft);
+    playlistControls->setProperty("playlistManageMode", QString());
+    playlistControls->setProperty("mode", QString());
     root->setProperty("toolbarIndex", 0);
     QVERIFY(command(InputManager::NavigateUp));
     QCOMPARE(media.selectedIndex(), -1);
@@ -2693,7 +3110,14 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
     media.openLibrary("movies");
     QTRY_VERIFY(!media.busy());
     media.selectIndex(-1);
-    for (int i = 0; i < 20; ++i)
+    QVERIFY(root->setProperty("toolbarIndex", 0));
+    const auto toolbar = root->property("toolbar").value<QJSValue>().toVariant().toList();
+    const auto music = std::find_if(toolbar.cbegin(), toolbar.cend(), [](const QVariant& row)
+    {
+        return row.toMap().value("kind") == "albums";
+    });
+    QVERIFY(music != toolbar.cend());
+    for (auto row = toolbar.cbegin(); row != music; ++row)
         QVERIFY(command(InputManager::NavigateRight));
     QVERIFY(command(InputManager::Confirm));
     QTRY_VERIFY(!media.busy());
@@ -2708,6 +3132,20 @@ HomeNavigationTests::televisionLibraryRemoteFlow()
         root.get(), "subtitle", Q_RETURN_ARG(QVariant, songSubtitle), Q_ARG(QVariant, media.items().first())));
     QVERIFY(songSubtitle.toString().contains("Fixture artist"));
     QVERIFY(!songSubtitle.toString().contains("Unwatched"));
+    const auto musicToolbar = root->property("toolbar").value<QJSValue>().toVariant().toList();
+    const auto playlists = std::find_if(musicToolbar.cbegin(), musicToolbar.cend(), [](const QVariant& row)
+    {
+        return row.toMap().value("action") == "playlists";
+    });
+    QVERIFY(playlists != musicToolbar.cend());
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "toolbarAction",
+                                      Q_ARG(QVariant, int(playlists - musicToolbar.cbegin()))));
+    QCOMPARE(playlistControls->property("mode").toString(), QString("playlists"));
+    QVERIFY(playlistControls->property("audioQueue").toBool());
+    const auto musicPlaylistRows = playlistControls->property("rows").value<QJSValue>().toVariant().toList();
+    QVERIFY(musicPlaylistRows.at(3).toString().contains("Kodi audio queue"));
+    QVERIFY(command(InputManager::Back));
+    QCOMPARE(playlistControls->property("mode").toString(), QString());
     QVERIFY(command(InputManager::Back));
     QTRY_VERIFY(!media.busy());
     QCOMPARE(media.mediaKind(), QString("albums"));
@@ -2943,7 +3381,11 @@ HomeNavigationTests::studioNamedPageViewportMatchesRuntime()
         auto composition = page->composition();
         composition["pageNavigation"] = navigation;
         composition["sidebarWidth"] = 260;
+        composition["navigationWrap"] = QStringLiteral("true");
+        QVERIFY(!page->setComposition(composition));
+        composition["navigationWrap"] = true;
         QVERIFY(page->setComposition(composition));
+        QCOMPARE(page->composition().value("navigationWrap").toBool(), true);
         std::unique_ptr<QObject> live(
             runtime.createWithInitialProperties({{"layoutModel", QVariant::fromValue(&home)},
                                                  {"provider", QVariant::fromValue(static_cast<QObject*>(nullptr))},
@@ -3172,11 +3614,11 @@ HomeNavigationTests::studioRemoteGesturesCollisionsAndAnchors()
           InputManager::NavigateDown,
           InputManager::Confirm}},
         {"catalog", {InputManager::Search}},
-        {"noRoom",
+        {"move",
          {InputManager::Search,
           InputManager::NavigateRight,
           InputManager::Confirm,
-          InputManager::Confirm}} // App row is larger than this 4-column fixture.,
+          InputManager::Confirm}} // App row now fits the four-column fixture.,
     };
     for (const auto& entry : cancelCases)
     {

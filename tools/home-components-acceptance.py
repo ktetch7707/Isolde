@@ -119,6 +119,7 @@ def main():
     parser.add_argument("--themes-controls-only", action="store_true", help="Review Audio/Ambient values and explicit private draft discard")
     parser.add_argument("--themes-custom-only", action="store_true", help="Complete only the custom palette and private policy controls")
     parser.add_argument("--themes-faults-only", action="store_true", help="Review installed loading, RPC error and retry under three palettes")
+    parser.add_argument("--themes-hierarchy-only", action="store_true", help="Review only the themed TV hierarchy and template fallback")
     parser.add_argument("--themes-only", action="store_true", help="Review shared shell surfaces under three private Home/origin palettes")
     parser.add_argument("--search-only", action="store_true", help="Verify denied-network local Search and exact recovery without replaying Studio design workflows")
     parser.add_argument("--designs-only", action="store_true", help="Exercise templates, reuse, portability, reference imagery and restore in a separate bounded journey")
@@ -126,7 +127,7 @@ def main():
     parser.add_argument("--preview-seconds", type=int, default=0, choices=range(31), help="Hold the appearance preview for visual inspection")
     args = parser.parse_args()
     if bool(args.gallery_presentation_evidence)!=bool(args.gallery_presentation_digest) or (args.gallery_presentation_evidence and not args.collections):parser.error("Verified gallery evidence is collections-only")
-    if args.themes_faults_only or args.themes_custom_only or args.themes_controls_only: args.themes_only = True
+    if args.themes_faults_only or args.themes_custom_only or args.themes_controls_only or args.themes_hierarchy_only: args.themes_only = True
     lock = open("/tmp/isolde-home-components-acceptance.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     executable = args.executable.resolve(strict=True)
@@ -169,9 +170,10 @@ def main():
         collection_fixture["galleryEvidenceDigest"]=args.gallery_presentation_digest
     if args.catalog:
         prepare_catalog(evidence)
-    theme_provider = prepare_theme_provider(evidence) if args.themes_only or args.search_only else None
+    theme_provider = prepare_theme_provider(evidence, args.themes_faults_only) if args.themes_only or args.search_only else None
     if args.themes_only:
-        original = theme_document(2 if args.themes_custom_only else 0)
+        original = theme_document(2 if args.themes_custom_only else 0, args.themes_faults_only,
+                                  hierarchy=not args.themes_controls_only and not args.themes_faults_only)
         original_bytes = json.dumps(original).encode()
     layout.write_bytes(original_bytes)
     (config / "device-setup.json").write_text(json.dumps({"version": 1, "step": 6, "complete": True}))
@@ -385,7 +387,9 @@ def main():
                 return
             if args.studio:
                 def capture(phase):
-                    capture_trace.append({"phase":phase,"actions":len(input_trace),"elapsedSeconds":time.monotonic()-journey_started,"layoutSha256":hashlib.sha256(layout.read_bytes()).hexdigest()})
+                    """Keep missing-layout fallback evidence explicit while other captures require a layout."""
+                    layout_hash = None if phase == "fallbackmissing" and not layout.exists() else hashlib.sha256(layout.read_bytes()).hexdigest()
+                    capture_trace.append({"phase":phase,"actions":len(input_trace),"elapsedSeconds":time.monotonic()-journey_started,"layoutSha256":layout_hash})
                     print(f"{phase.upper()}_READY {evidence}", flush=True)
                     deadline = time.monotonic() + 60
                     while not (evidence / f"{phase}-captured").exists():
@@ -503,7 +507,8 @@ def main():
                         tag=("dark","pastel","custom")[case]
                         if sequence:
                             process.terminate();process.wait(timeout=10)
-                            next_document=theme_document(case)
+                            next_document=theme_document(case, args.themes_faults_only,
+                                                         hierarchy=not args.themes_controls_only and not args.themes_faults_only)
                             if args.themes_controls_only and case==2:
                                 for document in [next_document]+[page["layout"] for page in next_document["pages"]]:
                                     document["theme"]["typographyScale"]=1.3
@@ -580,36 +585,61 @@ def main():
                             key("Home");snap(tag,"return")
                             continue
                         if args.themes_faults_only:
+                            previous_movie_count=theme_provider.completed_movies
                             origin();key("Down");key("Right");key("Return");snap(tag,"gallery");key("Escape")
                             origin();key("Return")
-                            expect(lambda:theme_provider.completed_movies>0,"Installed movie boundary ready")
-                            key("Up",20);key("Right",20)
+                            expect(lambda:theme_provider.completed_movies>previous_movie_count,"Installed movie boundary ready")
+                            views=json.loads((Path(__file__).resolve().parents[1]/"config/kodi-capabilities.json").read_text())["libraryViews"]
+                            refresh_index=sum(view["position"]=="primary" for view in views)+6
+                            key("Up",20);key("Left",20);key("Right",refresh_index)
                             theme_provider.mode="loading";theme_provider.release.clear()
                             previous=theme_provider.completed_movies;key("Return")
                             # Capture the real installed X11 frame before host transport
                             # acknowledgement can outlast the production RPC deadline.
                             capture_x11_window(x11,display,int(window,16),evidence/(tag+"loading-frame.png"))
+                            key("Return")  # A second Confirm while loading cannot dispatch a second refresh.
                             theme_provider.release.set()
                             expect(lambda:theme_provider.completed_movies>previous,"Loading request completed")
                             snap(tag,"loading")
+                            assert theme_provider.completed_movies==previous+1,"Busy browser accepted a second refresh"
                             theme_provider.mode="error";previous=theme_provider.expected_errors
                             key("Return");expect(lambda:theme_provider.expected_errors>previous,"Controlled RPC outage returned")
                             snap(tag,"error")
                             theme_provider.mode="normal";previous=theme_provider.completed_movies
                             key("Return");expect(lambda:theme_provider.completed_movies>previous,"Installed retry recovered")
-                            snap(tag,"retry");key("Home");snap(tag,"return")
+                            snap(tag,"retry");key("Down");key("Menu");snap(tag,"longlabel")
+                            key("Escape");snap(tag,"selectionreturn");key("Home");snap(tag,"return")
                             continue
-                        snap(tag,"home")
-                        origin();snap(tag,"origin")
-                        key("XF86Search");snap(tag,"search")
-                        key("Return");snap(tag,"searchkeyboard");key("Escape");key("Escape")
-                        snap(tag,"searchreturn")
-                        origin();key("Down");key("Right");key("Return");snap(tag,"gallery");key("Escape");snap(tag,"galleryreturn")
+                        if not args.themes_hierarchy_only:
+                            snap(tag,"home")
+                            origin();snap(tag,"origin")
+                            key("XF86Search");snap(tag,"search")
+                            key("Return");snap(tag,"searchkeyboard");key("Escape");key("Escape")
+                            snap(tag,"searchreturn")
+                            origin();key("Down");key("Right");key("Return");snap(tag,"gallery");key("Escape");snap(tag,"galleryreturn")
                         origin();key("Return")
                         expect(lambda:any(r["method"]=="VideoLibrary.GetMovies" for r in theme_provider.requests),"Theme Movies uses production Kodi client")
-                        snap(tag,"movies");key("Menu");snap(tag,"details");key("Escape")
-                        key("Up",20);key("Right");key("Return");snap(tag,"shows")
-                        key("Return");snap(tag,"seasons");key("Return");snap(tag,"episodes")
+                        if not args.themes_hierarchy_only:
+                            snap(tag,"movies");key("Menu");snap(tag,"details");key("Escape")
+                        def saw_library_request(method, identity=None):
+                            """Observe new requests for this palette's television hierarchy."""
+                            return any(request["method"] == method and
+                                       all(request.get("params", {}).get(key) == value for key, value in (identity or {}).items())
+                                       for request in theme_provider.requests[hierarchy_start:])
+                        hierarchy_start = len(theme_provider.requests)
+                        key("Up",20);key("Right");key("Return")
+                        expect(lambda:saw_library_request("VideoLibrary.GetTVShows"),"Themed show list requested")
+                        snap(tag,"shows")
+                        key("Return")
+                        expect(lambda:saw_library_request("VideoLibrary.GetSeasons", {"tvshowid": 7}),"Themed seasons retain the selected show")
+                        snap(tag,"seasons")
+                        key("Return")
+                        expect(lambda:saw_library_request("VideoLibrary.GetEpisodes", {"tvshowid": 7, "season": 1}),"Themed episodes retain show and season")
+                        snap(tag,"episodes")
+                        key("Menu");snap(tag,"episodedetails");key("Escape")
+                        key("Escape");snap(tag,"seasonreturn");key("Escape");snap(tag,"showreturn")
+                        if args.themes_hierarchy_only:
+                            continue
                         settings_section(0);snap(tag,"network")
                         key("Up",12);key("Down",2);key("Return");snap(tag,"networkkeyboard");key("Escape");key("Escape")
                         for section,name in ((2,"sources"),(3,"remotes"),(5,"profiles"),(6,"vpn"),(7,"storepreferences")):
@@ -631,20 +661,37 @@ def main():
                         native_after={str(f.relative_to(native_directory)):hashlib.sha256(f.read_bytes()).hexdigest() for f in native_directory.glob("*.xml")}
                         assert native_before==native_after and native_before
                         assert not theme_provider.errors,theme_provider.errors
-                        (evidence/"result.json").write_text(json.dumps(dict(passed=True,journey="themefaults",freshProfile=True,normalProfileUsed=False,palettes=["dark","pastel","custom"],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore=native_before,nativeKodiAfter=native_after,controlledFaults=3,loadingFrames={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in evidence.glob("*loading-frame.png")}),indent=2))
+                        (evidence/"result.json").write_text(json.dumps(dict(passed=True,journey="themefaults",freshProfile=True,normalProfileUsed=False,palettes=["dark","pastel","custom"],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore=native_before,nativeKodiAfter=native_after,controlledFaults=3,busyRefreshDenied=True,longLabelAndSelectionCaptured=True,loadingFrames={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in evidence.glob("*loading-frame.png")}),indent=2))
                         return
-                    key("Home");key("Up",20);key("Right");key("Return")
-                    studio_page_menu(layout,key,"appearance")
-                    key("Down",5);key("Return");key("Return");key("Down",2);key("Return")
-                    key("Down");key("Return");key("Down");key("Return");snap("custom","policy")
-                    key("Menu");snap("custom","reset")
-                    key("Return");key("Down");key("Return")  # Keep an explicit dirty custom draft to discard.
-                    key("Escape",4);key("Down");key("Return");key("Down");key("Return");snap("custom","cancel")
+                    if not args.themes_hierarchy_only:
+                        key("Home");key("Up",20);key("Right");key("Return")
+                        studio_page_menu(layout,key,"appearance")
+                        key("Down",5);key("Return");key("Return");key("Down",2);key("Return")
+                        key("Down");key("Return");key("Down");key("Return");snap("custom","policy")
+                        key("Menu");snap("custom","reset")
+                        key("Return");key("Down");key("Return")  # Keep an explicit dirty custom draft to discard.
+                        key("Escape",4);key("Down");key("Return");key("Down");key("Return");snap("custom","cancel")
+                    template_fallback = not args.themes_controls_only and not args.themes_custom_only
+                    if template_fallback:
+                        faulty_layouts=[]
+                        for phase, override in (("fallbackinvalid", {"schemaVersion":1,"id":"test-slot","kind":"invalid-kind"}),
+                                                ("fallbackobsolete", {"schemaVersion":999,"id":"test-slot","kind":"media"})):
+                            candidate=theme_document(1)
+                            candidate["components"][0]["contentSlot"]=override
+                            faulty_layouts.append((phase,json.dumps(candidate).encode()))
+                        for phase, payload in [("fallbackmissing",None)]+faulty_layouts:
+                            process.terminate();process.wait(timeout=10)
+                            if payload is None:layout.unlink()
+                            else:layout.write_bytes(payload)
+                            process,window,focused=start_shell()
+                            capture(phase);phases.append(phase)
+                            assert (layout.read_bytes() if layout.exists() else None)==payload,"Fallback rewrote the absent or invalid template"
                     native_after={str(f.relative_to(native_directory)):hashlib.sha256(f.read_bytes()).hexdigest() for f in native_directory.glob("*.xml")}
                     assert native_before==native_after and native_before,"Appearance changed native Kodi fixture settings"
                     assert not theme_provider.errors,theme_provider.errors
-                    result={"passed":True,"journey":"themecontrols" if args.themes_controls_only else "themecustom" if args.themes_custom_only else "themes","executable":str(executable),"freshProfile":True,"normalProfileUsed":False,"palettes":["custom"] if args.themes_custom_only else ["dark","pastel","custom"],"phases":phases,"fixtureOnly":True,"nativeKodiBefore":native_before,"nativeKodiAfter":native_after,"layoutBytesUnchanged":True}
+                    result={"passed":True,"journey":"themecontrols" if args.themes_controls_only else "themecustom" if args.themes_custom_only else "theme-hierarchy" if args.themes_hierarchy_only else "themes","executable":str(executable),"freshProfile":True,"normalProfileUsed":False,"palettes":["custom"] if args.themes_custom_only else ["dark","pastel","custom"],"phases":phases,"fixtureOnly":True,"nativeKodiBefore":native_before,"nativeKodiAfter":native_after,"layoutBytesUnchanged":True}
                     if args.themes_controls_only:result.update(soundAcceptanceVersion=1,soundOutput=sound_observations,powerConfirmationReview=True)
+                    else:result.update(scopedTelevisionHierarchy=True, templateFallbackNoWrite=template_fallback)
                     (evidence/"result.json").write_text(json.dumps(result,indent=2))
                     print("Evidence: "+str(evidence),flush=True)
                     return
@@ -1071,8 +1118,12 @@ def theme_palettes():
     ]
 
 
-def theme_document(index):
+def theme_document(index, accessibility=False, hierarchy=False):
+    """Build immutable visual fixtures with an optional keyboard-only accessibility stress case."""
     palettes=theme_palettes()
+    if accessibility:
+        for palette in palettes:
+            palette.update(typographyScale=1.3, motionEnabled=False)
     composition=dict(schemaVersion=1,enabled=True,grid=dict(columns=4,rows=3,mode="screen"),pageNavigation="none")
     def item(identity,kind,x,**values):
         if kind=="app":
@@ -1080,7 +1131,16 @@ def theme_document(index):
             values["source"]=dict(schemaVersion=1,provider="apps",kind="app",id=values["appId"])
         else:values["source"]=dict(schemaVersion=1,provider="shell",kind="page",id=values["action"]["pageId"])
         return dict(schemaVersion=1,componentType="launcher",id=identity.lower().replace(" ","-"),kind=kind,name=identity,placement=dict(x=x,y=0,width=1,height=1),**values)
-    origin=dict(schemaVersion=2,theme=palettes[(index+1)%3],composition=composition,categories=[],components=[
+    origin_theme = palettes[(index+1)%3]
+    if hierarchy:
+        season_layout, episode_layout = (("grid", "artwork"), ("list", "grid"), ("artwork", "list"))[index]
+        indicator = ("checkmark-outline", "checkmark", "hidden")[index]
+        origin_theme["surfaceThemes"] = {"kodi": {"schemaVersion": 1, "mode": "custom",
+                                                "tokens": {**origin_theme, "seasonLayout": season_layout,
+                                                           "episodeLayout": episode_layout,
+                                                           "episodeWatchedStyle": indicator,
+                                                           "episodeWatchedOutlineColor": "#008140"}}}
+    origin=dict(schemaVersion=2,theme=origin_theme,composition=composition,categories=[],components=[
         item("Movies","app",0,appId="movies"),item("Shows","app",1,appId="shows"),item("Apps","app",2,appId="app-store")])
     preset=json.loads((Path(__file__).resolve().parents[1]/"config/studio-defaults.json").read_text())["componentPresets"]["app-bar"]
     preset.update(schemaVersion=1,id="theme-apps",name="Apps",source=dict(schemaVersion=1,provider="shell",kind="container"),placement=dict(x=0,y=1,width=4,height=1))
@@ -1110,7 +1170,8 @@ def filter_title_response(request, response):
     return result
 
 
-def prepare_theme_provider(evidence):
+def prepare_theme_provider(evidence, long_labels=False):
+    """Serve deterministic Kodi data plus controlled loading and retry states."""
     from reference_collections import ReferenceCollections
     repository=Path(__file__).resolve().parents[1]
     fixture=json.loads((repository/"tests/visual/home-pastel-reference/collections.json").read_text())
@@ -1150,11 +1211,30 @@ def prepare_theme_provider(evidence):
                     except (OSError,ValueError,KeyError) as error:self.errors.append(str(error))
         def reply(self,request):
             method=request["method"]
+            if method == "VideoLibrary.GetEpisodes" and request.get("params", {}).get("tvshowid") == 7:
+                params = request["params"]
+                if params.get("season") != 1:
+                    raise ValueError("Theme fixture queried the wrong season")
+                items = [{
+                    "episodeid": 71 + index, "tvshowid": 7, "showtitle": "Isolated theme television",
+                    "title": f"Fixture episode {index + 1}", "season": 1, "episode": index + 1,
+                    "playcount": int(index == 0), "firstaired": "2024-06-04", "runtime": 600,
+                    "plot": "An episode from the selected show's first season.",
+                } for index in range(3)]
+                return {"episodes": items, "limits": {"start": 0, "end": 3, "total": 3}}
             if method in {"VideoLibrary.GetTVShows","VideoLibrary.GetSeasons"}:
-                key="tvshows" if method.endswith("TVShows") else "seasons"
-                identity="tvshowid" if key=="tvshows" else "seasonid"
-                return filter_title_response(request,{key:[{identity:7,"tvshowid":7,"title":"Isolated theme television", "season":1,"episode":1,"watchedepisodes":0}],"limits":{"start":0,"end":1,"total":1}})
-            return filter_title_response(request,super().reply(request))
+                show = {"tvshowid": 7, "title": "Isolated theme television", "season": 1,
+                        "episode": 3, "watchedepisodes": 1}
+                if method == "VideoLibrary.GetTVShows":
+                    return filter_title_response(request, {"tvshows": [show], "limits": {"start": 0, "end": 1, "total": 1}})
+                season = {"seasonid": 17, "tvshowid": 7, "label": "Season 1", "showtitle": show["title"],
+                          "season": 1, "episode": 3, "watchedepisodes": 1}
+                return {"seasons": [season], "limits": {"start": 0, "end": 1, "total": 1}}
+            result=super().reply(request)
+            if long_labels and method == "VideoLibrary.GetMovies" and result.get("movies"):
+                result={**result, "movies":[{**row, "title":"A long movie title across the mountain valley and beyond the evening horizon to the edge of the world"}
+                                             for row in result["movies"]]}
+            return filter_title_response(request,result)
     provider=ThemeProvider(evidence,fixture,repository)
     native=evidence/"data/Isolde/native-profiles/default/kodi/home/.kodi/userdata"
     for name in ("guisettings.xml","sources.xml"):
@@ -1531,14 +1611,17 @@ def exercise_studio_designs(evidence, layout, key, capture, expect, enter_from_s
     expect(lambda:not next(node for node in current()["components"] if node["id"]==linked_id).get("linkedDesign"),"Detach preserved independent content and identity")
     original_root=current()["components"]
     shot("detachedapplied")
-    named("new");name_digit(2)
+    named("new");key("Return")  # Confirm Blank page in the current starter chooser.
     # The unsaved page is already visible in Studio's menu; do not derive its count from applied bytes.
     named("apply",1);key("Return")
     expect(lambda:len(current().get("pages",[]))==1,"Created a named destination through the normal remote page flow")
     original_ids=[node["id"] for node in original_root]
-    templates=json.loads((Path(__file__).resolve().parents[1]/"config/skins/templates.json").read_text())["templates"]
+    config_root=Path(__file__).resolve().parents[1]/"config"
+    templates=json.loads((config_root/"studio-templates.json").read_text())["templates"]
+    skin_ids=["compact-launcher","scrolling-dashboard","poster-sidebar","minimal-pastel"]
     for index,template in enumerate(templates):
-        saved=layout.read_bytes();named("designs");key("Down",3+index);key("Return")
+        # Four base skins precede the four built-in starter designs.
+        saved=layout.read_bytes();named("designs");key("Down",4+index);key("Return")
         phase="template"+["compact","scrolling","poster","pastel"][index];shot(phase)
         assert layout.read_bytes()==saved  # Preview is private and Cancel remains the default.
         key("Up");key("Return");apply()
@@ -1546,9 +1629,23 @@ def exercise_studio_designs(evidence, layout, key, capture, expect, enter_from_s
         assert current()["components"]==original_root
         assert [node["id"] for node in current()["components"]]==original_ids
         background_rose()
-        expect(lambda:page_document()["theme"].get("backgroundStart",page_document()["theme"].get("colorTheme",{}).get("colors",{}).get("background"))=="#e89ab0","Customized template color through named swatches: "+template["name"])
+        expect(lambda:page_document()["theme"].get("colorTheme",{}).get("colors",{}).get("background",
+            page_document()["theme"].get("backgroundStart"))=="#e89ab0","Customized template color through named swatches: "+template["name"])
         assert current()["components"]==original_root
         shot(phase+"customized")
+        saved=layout.read_bytes()
+        skin=json.loads((config_root/"skins"/(skin_ids[index]+".json")).read_text())
+        slot_ids=[item["contentSlot"]["id"] for item in skin["layout"]["components"] if "contentSlot" in item]
+        actual_slots=[item["contentSlot"]["id"] for item in page_document()["components"] if "contentSlot" in item]
+        assert actual_slots==slot_ids and slot_ids,(
+            "Template lost the declared content slots: expected "
+            + json.dumps(slot_ids) + ", actual " + json.dumps(actual_slots))
+        named("appearance");key("Down",6);key("Return")
+        shot(phase+"slots")
+        key("Down",len(slot_ids)+4);key("Return");key("Down");key("Return")
+        shot(phase+"slotpreview")
+        assert layout.read_bytes()==saved,"Opening slot defaults in preview changed saved layout"
+        key("Escape",3)
     # A named version is durable metadata; choosing it previews without changing applied bytes.
     saved=layout.read_bytes();named("versions");key("Down",len(json.loads(Path(str(layout)+".studio-versions.json").read_text())["versions"]));key("Return");name_digit(3)
     archive=Path(str(layout)+".studio-versions.json")

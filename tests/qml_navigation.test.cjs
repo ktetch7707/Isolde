@@ -409,7 +409,7 @@ test("capture settings arrows change only the selected input row", () => {
 test("capture settings stage changes, apply together, and discard without saving", () => {
     const saved = [], inputManager = {back: 1, navigateLeft: 2, navigateRight: 3, confirm: 4};
     const controller = {
-        captureDeviceId: "card-a", videoFormatKey: "fmt-a", audioDeviceId: "audio-a",
+        captureDeviceId: "card-a", videoFormatKey: "fmt-a", audioDeviceId: "audio-a", directCapture: false,
         serialPortName: "serial-a", baudRate: 9600, commandTemplate: "{input}\\r", selectedInput: 1,
         sessionTransition: "fade", transitionDuration: 250, sessionReturn: "origin",
         inputs: Array.from({length: 8}, (_, index) => ({number: index + 1, name: "HDMI " + (index + 1)})),
@@ -425,7 +425,7 @@ test("capture settings stage changes, apply together, and discard without saving
             },
         },
     });
-    for (const name of ["setDraftValue", "resetDraft", "configurationDraft", "applyDraft", "cancelDraft"])
+    for (const name of ["setDraftValue", "resetDraft", "configurationDraft", "applyDraft", "cancelDraft", "adjust"])
         method("CaptureSettingsView.qml", name, scope);
     scope.resetDraft();
     scope.setDraftValue("serialPortName", "serial-b");
@@ -436,6 +436,9 @@ test("capture settings stage changes, apply together, and discard without saving
     assert.equal(scope.draftDirty, false);
     assert.equal(JSON.stringify(saved[0]), JSON.stringify({type: "capture-preview-stop"}));
     scope.setDraftValue("commandTemplate", "HDMI {input}\\r");
+    scope.selectedIndex = 20;
+    scope.adjust(1);
+    assert.equal(scope.draft.directCapture, true);
     assert.equal(scope.applyDraft(), false);
     assert.equal(scope.draftDirty, true);
     controller.result = true;
@@ -443,8 +446,9 @@ test("capture settings stage changes, apply together, and discard without saving
     assert.equal(saved.length, 3);
     assert.equal(saved[2].type, "capture-apply");
     assert.equal(saved[2].configuration.commandTemplate, "HDMI {input}\\r");
+    assert.equal(saved[2].configuration.directCapture, true);
     assert.deepEqual(Object.keys(saved[2].configuration).sort(), [
-        "audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate",
+        "audioDeviceId", "baudRate", "captureDeviceId", "commandTemplate", "directCapture", "directRoutes",
         "inputLabels", "selectedInput", "serialPortName", "sessionReturn", "sessionTransition", "transitionDuration", "videoFormatKey",
     ]);
     assert.equal(Object.keys(saved[2].configuration.inputLabels).length, 8);
@@ -551,6 +555,29 @@ test("capture session appearance choices are staged and cancel restores saved ch
     assert.equal(scope.draftDirty, false);
 });
 
+test("capture receiver mappings stage by slot and removal keeps other receivers", () => {
+    const scope = vm.createContext({draft: {directRoutes: {}}, mappingInput: 2, draftDirty: false});
+    Object.defineProperty(scope, "mapping", {get() {
+        return scope.draft.directRoutes[String(scope.mappingInput)]
+            || {captureDeviceId: "", videoFormatKey: "", audioDeviceId: ""};
+    }});
+    for (const name of ["setDraftValue", "setMapping"])
+        method("CaptureSettingsView.qml", name, scope);
+    scope.setMapping("captureDeviceId", "receiver-a");
+    scope.setMapping("videoFormatKey", "format-a");
+    scope.mappingInput = 4;
+    scope.setMapping("captureDeviceId", "receiver-b");
+    scope.setMapping("audioDeviceId", "audio-b");
+    assert.equal(scope.draft.directRoutes["2"].videoFormatKey, "format-a");
+    assert.equal(scope.draft.directRoutes["4"].audioDeviceId, "audio-b");
+    scope.mappingInput = 2;
+    scope.setMapping("captureDeviceId", "receiver-c");
+    assert.equal(scope.draft.directRoutes["2"].videoFormatKey, "");
+    scope.setMapping("captureDeviceId", "");
+    assert.deepEqual(Object.keys(scope.draft.directRoutes), ["4"]);
+    assert.equal(scope.draftDirty, true);
+});
+
 test("capture auto-suggest stages only unambiguous devices without saving", () => {
     const scope = vm.createContext({
         draft: {captureDeviceId: "old", videoFormatKey: "old-format", audioDeviceId: "", serialPortName: ""},
@@ -585,14 +612,14 @@ test("capture session Back honors return policy and Home always returns Home", (
 test("capture session retries missing signal without sending another switch command", () => {
     const calls = [], inputManager = {back: 1, home: 2, menu: 3, confirm: 4};
     const scope = vm.createContext({
-        inputManager, chooseInput: false, selectionPending: false, pendingSwitchConfirmation: true,
+        inputManager, chooseInput: false, selectionPending: false, pendingSwitchConfirmation: true, viewingDirect: false,
         captureController: {state: "no-signal", switchState: "sent",
-            stopPreview: () => calls.push("stop"), startPreview: () => calls.push("start"),
+            retryInput: () => calls.push("retry"),
             switchInput: () => calls.push("switch")},
     });
     method("CaptureSessionView.qml", "handleCommand", scope);
     scope.handleCommand(inputManager.confirm);
-    assert.deepEqual(calls, ["stop", "start"]);
+    assert.deepEqual(calls, ["retry"]);
     assert.equal(scope.pendingSwitchConfirmation, true);
 });
 
@@ -601,8 +628,8 @@ test("capture fallback art belongs only to the matching HDMI shortcut", () => {
         pageSurface: {open: false},
         homeLayout: {
             captureArtworkSource: () => "",
-            components: [{id: "tile", action: {type: "switch-input", input: 2}, customLogo: "artwork/a.png"},
-                {id: "other", action: {type: "switch-input", input: 3}, customLogo: "artwork/b.png"}],
+            components: [{id: "tile", actions: [{type: "switch-input", input: 2}], customLogo: "artwork/a.png"},
+                {id: "other", actions: [{type: "switch-input", input: 3}], customLogo: "artwork/b.png"}],
             resolveArtwork: asset => "managed:" + asset,
         },
     });
@@ -611,7 +638,7 @@ test("capture fallback art belongs only to the matching HDMI shortcut", () => {
     assert.equal(scope.captureFallbackArtwork(3, "tile"), "managed:artwork/b.png");
     assert.equal(scope.captureFallbackArtwork(4, "tile"), "");
     scope.pageSurface = {open: true, model: {
-        items: [{id: "page", action: {type: "switch-input", input: 2}, customLogo: "artwork/page.png"}],
+        items: [{id: "page", actions: [{type: "switch-input", input: 2}], customLogo: "artwork/page.png"}],
     }};
     assert.equal(scope.captureFallbackArtwork(2, "page"), "managed:artwork/page.png");
     assert.equal(scope.captureFallbackArtwork(2, "tile"), "managed:artwork/a.png");
@@ -678,9 +705,11 @@ test("capture session preserves selection for retry after a failed switch", () =
         inputManager, chooseInput: false, selectionPending: true, pendingSwitchConfirmation: false,
         captureController: {
             selectedInput: 4, state: "receiving-frames",
-            switchInput: input => { calls.push(input); return succeeds; },
+            canOpenInput: () => true, isDirectInput: () => false,
+            openInput: input => { calls.push(input); return succeeds; },
         },
     });
+    method("CaptureSessionView.qml", "launchInput", scope);
     method("CaptureSessionView.qml", "handleCommand", scope);
     scope.handleCommand(inputManager.confirm);
     assert.equal(scope.selectionPending, true);
@@ -695,12 +724,14 @@ test("capture session preserves selection for retry after a failed switch", () =
 test("capture session retries an asynchronous switch failure and waits for serial completion", () => {
     const calls = [], inputManager = {back: 1, home: 2, navigateLeft: 3, navigateRight: 4, confirm: 5};
     const scope = vm.createContext({
-        inputManager, chooseInput: false, selectionPending: false, pendingSwitchConfirmation: true,
+        inputManager, chooseInput: false, selectionPending: false, pendingSwitchConfirmation: true, viewingDirect: false,
         captureController: {
             selectedInput: 4, state: "receiving-frames", switchState: "sending",
-            switchInput(input) { calls.push(input); this.switchState = "sending"; return true; },
+            canOpenInput: () => true, isDirectInput: () => false,
+            openInput(input) { calls.push(input); this.switchState = "sending"; return true; },
         },
     });
+    method("CaptureSessionView.qml", "launchInput", scope);
     method("CaptureSessionView.qml", "handleCommand", scope);
     scope.handleCommand(inputManager.confirm);
     assert.equal(scope.pendingSwitchConfirmation, true);
@@ -820,22 +851,49 @@ test("audio output arrows preview a route, Back cancels, and Confirm applies", (
     assert.equal(scope.outputDraftActive, false);
 });
 
-test("a failed direct capture launch opens the input picker for retry", () => {
+test("a failed switched capture launch opens the input picker for retry", () => {
     const calls = [];
     const scope = vm.createContext({
         videoOutput: {}, originId: "", chooseInput: false, pendingSwitchConfirmation: false,
         selectionPending: true, open: false,
         captureController: {
-            setVideoOutput: () => {}, selectInput: input => calls.push(input),
-            switchInput: () => false,
+            directCapture: false, isDirectInput: () => false, setVideoOutput: () => {},
+            openInput: input => { calls.push(input); return false; },
         },
     });
+    method("CaptureSessionView.qml", "launchInput", scope);
     method("CaptureSessionView.qml", "openSession", scope);
     scope.openSession(3, "origin");
     assert.equal(scope.open, true);
     assert.equal(scope.chooseInput, true);
     assert.equal(scope.originId, "origin");
     assert.deepEqual(calls, [3]);
+});
+
+test("direct capture opens HDMI 1 without the switch picker or picture confirmation", () => {
+    const calls = [];
+    const scope = vm.createContext({
+        videoOutput: {}, captureController: {
+            directCapture: true,
+            isDirectInput: input => input === 1 || input === 4,
+            state: "receiving-frames",
+            setVideoOutput: () => calls.push("attach"),
+            openInput: input => { calls.push(input); return true; },
+        },
+    });
+    method("CaptureSessionView.qml", "launchInput", scope);
+    method("CaptureSessionView.qml", "openSession", scope);
+    method("CaptureSessionView.qml", "videoReady", scope);
+    scope.openSession(0, "origin");
+    assert.deepEqual(calls, ["attach", 1]);
+    assert.equal(scope.chooseInput, false);
+    assert.equal(scope.pendingSwitchConfirmation, false);
+    assert.equal(scope.videoReady(), true);
+    scope.captureController.directRoutes = {"4": {captureDeviceId: "receiver"}};
+    scope.openSession(4, "page:hdmi4");
+    assert.deepEqual(calls, ["attach", 1, "attach", 4]);
+    assert.equal(scope.pendingSwitchConfirmation, false);
+    assert.equal(scope.originId, "page:hdmi4");
 });
 
 test("keyboard modes, shift, and completion work with remote commands", () => {
@@ -1194,17 +1252,86 @@ test('Interface sound theme arrows remain a draft until Confirm and preview neve
     s.handleCommand('up');s.handleCommand('ok');assert.deepEqual(writes,['resource.uisounds.fixture']);
 });
 
-test("AppGallery right wraps from last app through Settings to Search", () => {
-    const inputManager = {back: 1, home: 2, navigateLeft: 3, navigateRight: 4, confirm: 5, menu: 6};
+// Load the same engine that Qt packages so these contracts exercise its production rules.
+function focusNavigation() {
+    const source = fs.readFileSync(path.join(__dirname, "../qml/FocusNavigation.js"), "utf8");
+    return vm.runInNewContext(source.replace(/^\.pragma library\r?\n/, "")
+        + "\n({directionFor, target, gridTarget, step})");
+}
+
+test("Focus navigation reverses a spatial move and clamps at an unconfigured edge", () => {
+    const engine = focusNavigation();
+    const upper = {id:"upper", placement:{x:2,y:0,width:1,height:1}};
+    const lower = {id:"lower", placement:{x:0,y:1,width:1,height:1}};
+    const tall = {id:"tall", placement:{x:3,y:0,width:1,height:2}};
+    const entries = [upper, lower, tall];
+    assert.equal(engine.target(entries, lower, "right").id, "tall");
+    assert.equal(engine.target(entries, tall, "left", {from:"lower",to:"tall",direction:"right"}).id, "lower");
+    assert.equal(engine.target([upper,tall], tall, "left", {from:"lower",to:"tall",direction:"right"}).id, "upper");
+    assert.equal(engine.target(entries, tall, "right"), null);
+    assert.equal(engine.gridTarget(4, 9, 5, "right"), -1);
+    assert.equal(engine.gridTarget(4, 9, 5, "down"), 8);
+    assert.equal(engine.gridTarget(8, 9, 5, "down"), -1);
+    const stacked = ["a", "b", "c"].map(id => ({id, placement:{x:0,y:0,width:1,height:1}}));
+    assert.equal(engine.target(stacked, stacked[0], "right").id, "b");
+    assert.equal(engine.target(stacked, stacked[1], "right").id, "c");
+    assert.equal(engine.target(stacked, stacked[2], "right"), null);
+    assert.equal(engine.target(stacked, stacked[0], "up"), null);
+});
+
+test("Authored focus targets override spatial movement and fall back after deletion", () => {
+    const engine = focusNavigation();
+    const first = {id:"first",focusTargets:{right:"third"},placement:{x:0,y:0,width:1,height:1}};
+    const second = {id:"second",placement:{x:1,y:0,width:1,height:1}};
+    const third = {id:"third",placement:{x:3,y:0,width:1,height:1}};
+    assert.equal(engine.target([first,second,third],first,"right").id,"third");
+    assert.equal(engine.target([first,second],first,"right").id,"second");
+});
+
+test("Reordered header hands command ownership from controls to tabs and back", () => {
+    const calls = [], inputManager = {navigateLeft:1,navigateRight:2,navigateUp:3,navigateDown:4,confirm:5,back:6};
+    const scope = vm.createContext({
+        FocusNavigation:focusNavigation(),inputManager,hasVisibleTabs:true,tabs:[{id:"home"},{id:"apps"}],
+        headerOrder:["controls","title","clock"],headerControls:["search","settings"],bottomNavigation:false,config:{},
+        host:{recoveryFocused:true,recoveryIndex:1},activeWidget:"old",activeGroup:"",navigationFocused:false,
+        focusedTab:0,widgets:{old:{handleCommand(){calls.push("wrong widget");return true;}}},
+        activateTab(index){calls.push("tab:"+index);},activateControl(index){calls.push("control:"+index);},
+    });
+    for (const name of ["moveAcrossHeader","selectHeaderTarget","wrapFromHeader","handleCommand"])
+        method("ComposedHome.qml", name, scope);
+    scope.handleCommand(inputManager.navigateRight);
+    assert.equal(scope.navigationFocused,true);
+    assert.equal(scope.host.recoveryFocused,false);
+    scope.activeWidget="old";
+    scope.handleCommand(inputManager.confirm);
+    scope.handleCommand(inputManager.navigateLeft);
+    assert.equal(scope.navigationFocused,false);
+    assert.equal(scope.host.recoveryFocused,true);
+    scope.handleCommand(inputManager.confirm);
+    assert.deepEqual(calls,["tab:0","control:1"]);
+    scope.handleCommand(inputManager.navigateLeft);
+    scope.handleCommand(inputManager.navigateLeft);
+    assert.equal(scope.host.recoveryIndex,0);
+    assert.equal(scope.host.recoveryFocused,true);
+    scope.config.navigationWrap=true;
+    scope.handleCommand(inputManager.navigateLeft);
+    assert.equal(scope.navigationFocused,true);
+    assert.equal(scope.focusedTab,1);
+});
+
+test("AppGallery uses visible targets at the grid edge and restores Search focus", () => {
+    const inputManager = {back: 1, home: 2, navigateLeft: 3, navigateRight: 4, confirm: 5, menu: 6,
+        navigateUp: 7, navigateDown: 8, search: 9};
     const calls = [];
     const scope = vm.createContext({
-        open: true, focusArea: "grid", selectedIndex: 2, selectedId: "app-c",
+        open: true, focusArea: "grid", selectedIndex: 2, selectedId: "app-c", keyboardOpen: false, menuMode: "",
         visibleEntries: [
             {id: "app-a", name: "App A"},
             {id: "app-b", name: "App B"},
             {id: "app-c", name: "App C"},
         ],
-        galleryPresentation: {filterEnabled: true, favoritesEnabled: true},
+        FocusNavigation: focusNavigation(),
+        verticalStep: () => 3,
         inputManager,
         searchRequested() { calls.push("search"); },
         settingsRequested() { calls.push("settings"); },
@@ -1212,27 +1339,17 @@ test("AppGallery right wraps from last app through Settings to Search", () => {
     });
     method("AppGallery.qml", "handleCommand", scope);
 
-    // Right from last app -> wraps to Search (the last control)
     scope.handleCommand(inputManager.navigateRight);
-    assert.equal(scope.focusArea, "search", "right from last app lands on search");
-    assert.equal(calls.length, 0, "no confirm fired on navigate right");
-
-    // Confirm on Search triggers search
+    assert.equal(scope.focusArea, "grid");
+    assert.equal(scope.selectedId, "app-c");
+    scope.handleCommand(inputManager.navigateUp);
+    assert.equal(scope.focusArea, "search");
     scope.handleCommand(inputManager.confirm);
-    assert.equal(calls[0], "search", "confirm on search triggers searchRequested");
-
-    // Left from Search wraps to Settings
-    scope.focusArea = "search";
-    calls.length = 0;
-    scope.handleCommand(inputManager.navigateLeft);
-    assert.equal(scope.focusArea, "settings", "left from search wraps to settings");
-
-    // Right from Settings wraps to Search
-    scope.handleCommand(inputManager.navigateRight);
-    assert.equal(scope.focusArea, "search", "right from settings wraps to search");
-
-    // Down from Search returns to grid
+    assert.deepEqual(calls, ["search"]);
+    method("AppGallery.qml", "resumeAfterApp", scope);
+    scope.resumeAfterApp(true);
+    assert.equal(scope.focusArea, "search");
     scope.handleCommand(inputManager.navigateDown);
-    assert.equal(scope.focusArea, "grid", "down from search returns to grid");
-    assert.equal(scope.selectedId, "app-a", "down reselects first app");
+    assert.equal(scope.focusArea, "grid");
+    assert.equal(scope.selectedId, "app-c");
 });

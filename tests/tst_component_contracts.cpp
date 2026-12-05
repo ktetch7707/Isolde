@@ -18,9 +18,19 @@ class ComponentContractTests : public QObject
     void
     guideActionsValidateIdentityAndAppearance();
     void
+    mediaActionsValidateIdentityAndResume();
+    void
+    slotValidationPermitsAndRejectsComponentKinds();
+    void
     captureAndAudioEditorActionsValidateAndDispatch();
     void
     densePlacementValidationPreservesBoundsAndTouchingEdges();
+    void
+    versionedFieldRoleSlotActionDefinitionsValidate();
+    void
+    singleAndSequenceUseTheSameOriginValidation();
+    void
+    focusBindingsAndComposedStatesValidate();
 };
 
 int
@@ -32,6 +42,79 @@ main(int argc, char* argv[])
 }
 
 #include "tst_component_contracts.moc"
+
+// H5-02/H5-03 keep authored navigation and data relationships declarative and bounded.
+void
+ComponentContractTests::focusBindingsAndComposedStatesValidate()
+{
+    QVariantMap component{{"id", "featured"},
+                          {"kind", "widget"},
+                          {"widgetType", "library"},
+                          {"componentType", "library"},
+                          {"family", "featured-panel"},
+                          {"name", "Featured panel"},
+                          {"presentation", QVariantMap{{"libraryKind", "movies"},
+                                                        {"libraryView", "all"},
+                                                        {"states", QVariantMap{{"focused+loading",
+                                                                              QVariantMap{{"surfaceOpacity", 0.8}}}}}}},
+                          {"focusTargets", QVariantMap{{"right", "next-panel"}}},
+                          {"bindings", QVariantMap{{"focusedItem", "movie-shelf"}}}};
+    QString error;
+    QVERIFY2(!ComponentSchema::component(component, true, &error).isEmpty(), qPrintable(error));
+    component["focusTargets"] = QVariantMap{{"north", "next-panel"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+    component["focusTargets"] = QVariantMap{{"right", "featured"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+    component["focusTargets"] = QVariantMap{{"right", "next-panel"}};
+    component["bindings"] =
+        QVariantMap{{"appliedFilters", QVariantList{QVariant("movie-shelf"), QVariant("show-shelf")}}};
+    QVERIFY2(!ComponentSchema::component(component, true, &error).isEmpty(), qPrintable(error));
+    component["bindings"] = QVariantMap{{"unknown", "movie-shelf"}};
+    QVERIFY(ComponentSchema::component(component, true, &error).isEmpty());
+}
+
+// Search emits a real shell navigation signal, so invalid focus origins cannot hide behind a mock dispatch.
+void
+ComponentContractTests::singleAndSequenceUseTheSameOriginValidation()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    AppRegistry registry;
+    QVERIFY(registry.loadFromData(apps));
+    SessionManager sessions(&registry);
+    KodiMedia media("dispatch-origin", nullptr, directory.path());
+    KodiService service("dispatch-origin");
+    service.setEnabled(false);
+    ActionDispatcher dispatcher(&registry, &sessions, &media, &service);
+    QSignalSpy opened(&dispatcher, &ActionDispatcher::searchRequested);
+    QSignalSpy rejected(&dispatcher, &ActionDispatcher::rejected);
+    const QVariantMap action{{"type", "open-search"}};
+    const QVariantMap sequence{{"actions", QVariantList{action}}};
+
+    for (const auto& input : {action, sequence})
+    {
+        const auto before = opened.size();
+        const auto failures = rejected.size();
+        QVERIFY(!dispatcher.dispatch(input, "../stale-origin"));
+        QCOMPARE(opened.size(), before);
+        QCOMPARE(rejected.size(), failures + 1);
+        QCOMPARE(rejected.last().first().toString(), QString("Invalid origin."));
+        QVERIFY(dispatcher.dispatch(input, "home-search"));
+        QCOMPARE(opened.size(), before + 1);
+        QCOMPARE(opened.last().first().toString(), QString("home-search"));
+    }
+
+    const QVariantMap stale{{"type", "play-movie"}, {"collectionId", "removed"}, {"movieId", 71}};
+    const QVariantMap staleSequence{{"actions", QVariantList{stale}}};
+    for (const auto& input : {stale, staleSequence})
+    {
+        const auto failures = rejected.size();
+        QVERIFY(!dispatcher.dispatch(input, "home-shelf"));
+        QCOMPARE(rejected.size(), failures + 1);
+        QVERIFY(!media.busy());
+        QVERIFY(!media.playbackActive());
+    }
+}
 
 void
 ComponentContractTests::validatesContracts()
@@ -84,6 +167,113 @@ ComponentContractTests::validatesContracts()
 }
 
 void
+ComponentContractTests::mediaActionsValidateIdentityAndResume()
+{
+    QString error;
+    const auto play = ComponentSchema::action(
+        {{"schemaVersion", 1}, {"type", "media.play"}, {"mediaKind", "movie"}, {"mediaId", 12}}, &error);
+    QVERIFY(!play.isEmpty());
+    QCOMPARE(play["type"].toString(), QString("media.play"));
+    QCOMPARE(play["mediaKind"].toString(), QString("movie"));
+    QCOMPARE(play["mediaId"].toInt(), 12);
+    QCOMPARE(play["resume"].toBool(), false);
+    QCOMPARE(error, QString());
+
+    const auto resume = ComponentSchema::action(
+        {{"schemaVersion", 1}, {"type", "media.resume"}, {"mediaKind", "episode"}, {"mediaId", 5}}, &error);
+    QVERIFY(!resume.isEmpty());
+    QCOMPARE(resume["type"].toString(), QString("media.resume"));
+    QCOMPARE(resume["mediaKind"].toString(), QString("episode"));
+    QCOMPARE(resume["mediaId"].toInt(), 5);
+    QCOMPARE(resume["resume"].toBool(), true);
+
+    const auto markWatched = ComponentSchema::action(
+        {{"schemaVersion", 1}, {"type", "media.markWatched"}, {"mediaKind", "movie"}, {"mediaId", 12},
+         {"watched", true}}, &error);
+    QVERIFY(!markWatched.isEmpty());
+    QCOMPARE(markWatched["type"].toString(), QString("media.markWatched"));
+    QCOMPARE(markWatched["mediaKind"].toString(), QString("movie"));
+    QCOMPARE(markWatched["mediaId"].toInt(), 12);
+    QCOMPARE(markWatched["watched"].toBool(), true);
+
+    const auto markUnwatched = ComponentSchema::action(
+        {{"schemaVersion", 1}, {"type", "media.markWatched"}, {"mediaKind", "episode"}, {"mediaId", 7}},
+        &error);
+    QVERIFY(!markUnwatched.isEmpty());
+    QCOMPARE(markUnwatched["watched"].toBool(), true);
+
+    for (const auto& value :
+         QVariantList{QVariantMap{{"type", "media.play"}, {"mediaKind", "book"}, {"mediaId", 12}},
+                      QVariantMap{{"type", "media.resume"}, {"mediaKind", "movie"}, {"mediaId", 1.5}},
+                      QVariantMap{{"type", "media.play"}, {"mediaKind", "movie"}, {"mediaId", 0}},
+                      QVariantMap{{"type", "media.resume"}, {"mediaKind", "song"}, {"mediaId", -3}},
+                      QVariantMap{{"type", "media.markWatched"}, {"mediaKind", "song"}, {"mediaId", 1}},
+                      QVariantMap{{"type", "media.markWatched"}, {"mediaKind", "movie"}, {"mediaId", "not-an-id"}}})
+    {
+        QVERIFY(ComponentSchema::action(value.toMap(), &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+}
+
+void
+ComponentContractTests::slotValidationPermitsAndRejectsComponentKinds()
+{
+    QString error;
+
+    // Empty permitted list accepts any component kind.
+    QVERIFY(ComponentSchema::validateSlotComponent({}, "button", &error));
+    QCOMPARE(error, QString());
+
+    // Non-empty permitted list accepts matching kinds.
+    QVERIFY(ComponentSchema::validateSlotComponent(
+                QVariantList{QVariant("button"), QVariant("image")}, "image", &error));
+    QCOMPARE(error, QString());
+
+    // Non-empty permitted list rejects non-matching kinds.
+    QVERIFY(!ComponentSchema::validateSlotComponent(
+                QVariantList{QVariant("button"), QVariant("image")}, "container", &error));
+    QVERIFY(!error.isEmpty());
+
+    // contentSlot validation accepts a valid permitted list.
+    QVariantMap slotWithPermitted{
+        {"schemaVersion", 1}, {"id", "slot-1"}, {"label", "Media actions"}, {"kind", "media"},
+        {"permitted", QVariantList{QVariant("button"), QVariant("image")}}};
+    const auto componentWithSlot = ComponentSchema::component(
+                QVariantMap{{"schemaVersion", 1}, {"id", "comp-1"}, {"componentType", "button"},
+                            {"kind", "widget"}, {"widgetType", "button"}, {"name", "Slot fixture"},
+                            {"size", "standard"}, {"contentSlot", slotWithPermitted}},
+                true, &error);
+    QVERIFY(!componentWithSlot.isEmpty());
+    QCOMPARE(componentWithSlot.value("contentSlot").toMap(), slotWithPermitted);
+    QCOMPARE(componentWithSlot.value("contentSlot").toMap().value("id").toString(), QString("slot-1"));
+    QCOMPARE(error, QString());
+
+    // contentSlot validation rejects a permitted kind that is too long.
+    QVariantMap slotWithLongKind{
+        {"schemaVersion", 1}, {"id", "slot-2"}, {"label", "Media actions"}, {"kind", "media"},
+        {"permitted", QVariantList{QVariant("this-kind-is-way-too-long-for-a-component-name")}}};
+    QVERIFY(ComponentSchema::component(
+                QVariantMap{{"schemaVersion", 1}, {"id", "comp-2"}, {"componentType", "button"},
+                            {"kind", "widget"}, {"widgetType", "button"}, {"name", "Slot fixture"},
+                            {"size", "standard"}, {"contentSlot", slotWithLongKind}},
+                true, &error)
+                .isEmpty());
+    QVERIFY(!error.isEmpty());
+
+    // contentSlot with permitted size 5 is accepted (was previously rejected as size != 4).
+    QVariantMap slotSize5{
+        {"schemaVersion", 1}, {"id", "slot-3"}, {"label", "Buttons"}, {"kind", "buttons"},
+        {"permitted", QVariantList{QVariant("button")}}};
+    QVERIFY(!ComponentSchema::component(
+                QVariantMap{{"schemaVersion", 1}, {"id", "comp-3"}, {"componentType", "button"},
+                            {"kind", "widget"}, {"widgetType", "button"}, {"name", "Slot fixture"},
+                            {"size", "standard"}, {"contentSlot", slotSize5}},
+                true, &error)
+                .isEmpty());
+    QCOMPARE(error, QString());
+}
+
+void
 ComponentContractTests::guideActionsValidateIdentityAndAppearance()
 {
     QString error;
@@ -107,6 +297,13 @@ ComponentContractTests::guideActionsValidateIdentityAndAppearance()
     QVERIFY(!error.isEmpty());
     QVERIFY(!ComponentSchema::validPresentation({{"guideRows", 2}}));
     QVERIFY(!ComponentSchema::validPresentation({{"guideMinutes", "120"}}));
+    // The author may hide every button; stored action IDs must be recognized and unique.
+    QVERIFY(ComponentSchema::validPresentation({{"guideToolbar", QVariantList{}}}));
+    QVERIFY(ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"manage", "now"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QString("now")}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"now", "now"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{"settings"}}}));
+    QVERIFY(!ComponentSchema::validPresentation({{"guideToolbar", QVariantList{1}}}));
     QVERIFY(ComponentSchema::validPresentation({{"guideRows", 5},
                                                 {"guideMinutes", 120},
                                                 {"guideChannelWidth", 220},
@@ -280,3 +477,116 @@ ComponentContractTests::densePlacementValidationPreservesBoundsAndTouchingEdges(
         QVERIFY(!ComponentSchema::validPlacement({{"x", 0}, {"y", 0}, {"width", coordinate}, {"height", 1}}, 16, 10));
     }
 }
+
+void
+ComponentContractTests::versionedFieldRoleSlotActionDefinitionsValidate()
+{
+    QString error;
+
+    // Inspector fields: valid field passes.
+    QVERIFY(ComponentSchema::validateInspectorField(
+                QVariantMap{{"schemaVersion", 1}, {"tab", "Layout"}, {"scope", "presentation"},
+                            {"key", "testKey"}, {"label", "Test Label"}, {"type", "number"}, {"min", 1}, {"max", 10}},
+                &error));
+    QCOMPARE(error, QString());
+
+    // Inspector field missing schemaVersion fails.
+    QVERIFY(!ComponentSchema::validateInspectorField(
+                QVariantMap{{"tab", "Layout"}, {"scope", "presentation"}, {"key", "testKey"},
+                            {"label", "Test Label"}, {"type", "number"}},
+                &error));
+    QVERIFY(!error.isEmpty());
+
+    // Inspector field with unknown key fails.
+    QVERIFY(!ComponentSchema::validateInspectorField(
+                QVariantMap{{"schemaVersion", 1}, {"tab", "Layout"}, {"scope", "presentation"},
+                            {"key", "testKey"}, {"label", "Test Label"}, {"type", "number"}, {"bogus", true}},
+                &error));
+    QVERIFY(!error.isEmpty());
+
+    // Inspector fields list: valid passes, duplicate key fails.
+    QVERIFY(ComponentSchema::validateInspectorFields(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"key", "field1"}, {"label", "One"}, {"type", "text"}},
+                             QVariantMap{{"schemaVersion", 1}, {"key", "field2"}, {"label", "Two"}, {"type", "text"}}},
+                &error));
+    QCOMPARE(error, QString());
+    QVERIFY(!ComponentSchema::validateInspectorFields(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"key", "field1"}, {"label", "One"}, {"type", "text"}},
+                             QVariantMap{{"schemaVersion", 1}, {"key", "field1"}, {"label", "One again"}, {"type", "text"}}},
+                &error));
+    QVERIFY(!error.isEmpty());
+
+    // Theme role: valid passes.
+    QVERIFY(ComponentSchema::validateRoleDefinition(
+                QVariantMap{{"schemaVersion", 1}, {"key", "surfaceColor"}, {"label", "Surface"}}, &error));
+    QCOMPARE(error, QString());
+
+    // Theme role missing schemaVersion fails.
+    QVERIFY(!ComponentSchema::validateRoleDefinition(
+                QVariantMap{{"key", "surfaceColor"}, {"label", "Surface"}}, &error));
+    QVERIFY(!error.isEmpty());
+
+    // Theme roles list: valid passes, duplicate key fails.
+    QVERIFY(ComponentSchema::validateRoleDefinitions(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"key", "role1"}, {"label", "Role One"}},
+                             QVariantMap{{"schemaVersion", 1}, {"key", "role2"}, {"label", "Role Two"}}},
+                &error));
+    QCOMPARE(error, QString());
+    QVERIFY(!ComponentSchema::validateRoleDefinitions(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"key", "role1"}, {"label", "Role One"}},
+                             QVariantMap{{"schemaVersion", 1}, {"key", "role1"}, {"label", "Role One again"}}},
+                &error));
+    QVERIFY(!error.isEmpty());
+
+    // Action definition: valid passes.
+    QVERIFY(ComponentSchema::validateActionDefinition(
+                QVariantMap{{"schemaVersion", 1}, {"name", "Play Media"}, {"action", "media.play"},
+                            {"aliases", QVariantList{QVariant("play"), QVariant("start")}}},
+                &error));
+    QCOMPARE(error, QString());
+
+    // Action definition missing schemaVersion fails.
+    QVERIFY(!ComponentSchema::validateActionDefinition(
+                QVariantMap{{"name", "Play Media"}, {"action", "media.play"}}, &error));
+    QVERIFY(!error.isEmpty());
+
+    // Action definitions list: valid passes, duplicate id fails.
+    QVERIFY(ComponentSchema::validateActionDefinitions(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"name", "Play"}, {"action", "media.play"}},
+                             QVariantMap{{"schemaVersion", 1}, {"name", "Resume"}, {"action", "media.resume"}}},
+                &error));
+    QCOMPARE(error, QString());
+    QVERIFY(!ComponentSchema::validateActionDefinitions(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"name", "Play"}, {"action", "media.play"}},
+                             QVariantMap{{"schemaVersion", 1}, {"name", "Play again"}, {"action", "media.play"}}},
+                &error));
+    QVERIFY(!error.isEmpty());
+
+    // Action category: valid passes.
+    QVERIFY(ComponentSchema::validateActionCategoryDefinition(
+                QVariantMap{{"schemaVersion", 1}, {"name", "Media"}, {"types", QVariantList{QVariant("media.play"), QVariant("media.resume")}}},
+                &error));
+    QCOMPARE(error, QString());
+
+    // Action category missing types fails.
+    QVERIFY(!ComponentSchema::validateActionCategoryDefinition(
+                QVariantMap{{"schemaVersion", 1}, {"name", "Media"}}, &error));
+    QVERIFY(!error.isEmpty());
+
+    // Action categories list: valid passes.
+    QVERIFY(ComponentSchema::validateActionCategoryDefinitions(
+                QVariantList{QVariantMap{{"schemaVersion", 1}, {"name", "Media"},
+                                        {"types", QVariantList{QVariant("media.play")}}}},
+                &error));
+    QCOMPARE(error, QString());
+
+    // Slot with schemaVersion and permitted passes.
+    QVERIFY(ComponentSchema::validateSlotComponent(
+                QVariantList{QVariant("button"), QVariant("image")}, "button", &error));
+    QCOMPARE(error, QString());
+
+    // Slot with empty permitted accepts any kind.
+    QVERIFY(ComponentSchema::validateSlotComponent(QVariantList(), "anything", &error));
+    QCOMPARE(error, QString());
+}
+

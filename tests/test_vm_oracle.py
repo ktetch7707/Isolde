@@ -26,6 +26,44 @@ spec.loader.exec_module(oracle)
 
 
 class OracleTests(unittest.TestCase):
+    def test_maintenance_bundle_contains_every_self_test_dependency(self):
+        """Prevent a runner maintenance bundle from omitting files imported by its guest self-tests."""
+        root = Path(__file__).resolve().parents[1]
+        manifest_source = (root / 'tools/vm-test.ps1').read_text(encoding='utf-8')
+        expected_source = (root / 'tools/vm-oracle.py').read_text(encoding='utf-8')
+        dependency = 'tools/build-managed-kodi.py'
+        self.assertIn(dependency, manifest_source)
+        self.assertIn(dependency, expected_source)
+        self.assertRegex(manifest_source, r"\$maintenanceFiles\s*=\s*@\([^\)]*build-managed-kodi\.py")
+        self.assertIn(f'"{dependency}"', expected_source)
+
+    def test_managed_kodi_disables_only_optional_addon_startup_prompts(self):
+        """Keep the native compatibility recovery while making startup prompts opt out for Isolde."""
+        builder_path = Path(__file__).resolve().parents[1] / 'tools/build-managed-kodi.py'
+        builder_spec = importlib.util.spec_from_file_location('managed_kodi_builder', builder_path)
+        builder = importlib.util.module_from_spec(builder_spec)
+        builder_spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            application = root / 'xbmc/application/Application.cpp'
+            application.parent.mkdir(parents=True)
+            original = ('    bool isConfigureAddonsAtStartupEnabled =\n'
+                        '        m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled();\n'
+                        '    RecoverCompatibleAddons();\n')
+            application.write_text(original)
+            builder.overlay_addon_startup(root)
+            patched = application.read_text()
+            self.assertIn('managedAddonStartup[0] == \'1\' &&', patched)
+            self.assertIn('!isManagedAddonStartup && m_ServiceManager->GetPlatform().IsConfigureAddonsAtStartupEnabled()', patched)
+            self.assertIn('RecoverCompatibleAddons();', patched)
+            builder.overlay_addon_startup(root)
+            self.assertEqual(application.read_text(), patched)
+            unsupported = original.replace('IsConfigureAddonsAtStartupEnabled()', 'ChangedPlatformOption()')
+            application.write_text(unsupported)
+            with self.assertRaisesRegex(RuntimeError, 'startup layout changed'):
+                builder.overlay_addon_startup(root)
+            self.assertEqual(application.read_text(), unsupported)
+
     @unittest.skipUnless(os.name=='posix','Guest cache ownership uses POSIX uid/mode')
     def test_managed_kodi_cleanup_keeps_objects_and_requires_installed_hash(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -72,6 +110,16 @@ class OracleTests(unittest.TestCase):
         command=oracle.history_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),local_search=True)
         self.assertEqual(command[-2:],['--local-search','--inspect'])
         with self.assertRaises(ValueError):oracle.history_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),local_search=True,pages=True)
+
+    def test_guide_lifecycle_helper_keeps_the_frozen_source_and_journey(self):
+        """Allow a verified lifecycle helper without changing the frozen app or replay scope."""
+        command = oracle.history_helper_command(Path('/frozen'), Path('/helper'), Path('/app'),
+                                                focused_journey='guide-lifecycle')
+        self.assertEqual(command[-2:], ['--guide-lifecycle', '--inspect'])
+        self.assertEqual(command[-4], str(Path('/frozen/tools/tv-library-acceptance.py')))
+        with self.assertRaises(ValueError):
+            oracle.history_helper_command(Path('/frozen'), Path('/helper'), Path('/app'),
+                                          focused_journey='guide-lifecycle', playlists=True)
 
     def test_store_offline_receipt_requires_three_real_cold_socket_probes(self):
         result={key:True for key in ('passed','freshProfile','profileIsolation','coldReopen','cancelNoWrite','writeFailureRollback','retryVerified','webLifecycle','repositoryFailureRecovered','manifestsRemoved')}
@@ -215,7 +263,7 @@ class OracleTests(unittest.TestCase):
             self.assertEqual(set(removed),{str(objects[0]),str(objects[2]),str(objects[3])})
             self.assertTrue(all(p.exists() for p in [objects[1],objects[4],active,generated,listing]))
             with self.assertRaisesRegex(RuntimeError,'Invalid'):oracle.remove_unselected_test_objects(root,include_production='yes')
-    def test_runner_test_cache_preserves_recent_and_rejects_unknown_bytes(self):
+    def test_runner_test_cache_preserves_driver_and_rejects_unknown_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);bins=root/'bin';bins.mkdir();driver=bins/'driver.py';driver.write_text('current')
             bundles=[]
@@ -228,7 +276,65 @@ class OracleTests(unittest.TestCase):
             self.assertTrue(bundles[0].exists());self.assertTrue(bundles[4].exists())
             (bundles[0]/'unexpected').unlink();os.utime(bundles[0],(1,1))
             removed=oracle.remove_runner_test_bundles(root,driver,target_free=10**18)
-            self.assertIn(str(bundles[0]),removed);self.assertTrue(all(p.exists() for p in bundles[2:]))
+            self.assertIn(str(bundles[0]),removed);self.assertTrue(driver.exists())
+            self.assertTrue(all(not p.exists() for p in bundles))
+
+    @unittest.skipUnless(sys.platform=='linux','Guest runner cache ownership')
+    def test_runner_driver_cache_removes_only_exact_stale_copies(self):
+        """Generated content-addressed drivers are cache, while live and active drivers stay."""
+        root=Path(self.root);bins=root/'bin';bins.mkdir()
+        driver=bins/'driver-current.py';driver.write_text('live')
+        copies=[]
+        for index in range(3):
+            content=f'driver {index}'.encode()
+            path=bins/f'driver-{hashlib.sha256(content).hexdigest()}.py'
+            path.write_bytes(content);copies.append(path)
+        active=copies.pop()
+        removed=oracle.remove_runner_drivers(root,driver,active=[active],target_free=10**18)
+        self.assertEqual(set(map(Path,removed)),set(copies))
+        self.assertTrue(driver.exists());self.assertTrue(active.exists())
+        copies[0].write_text('changed')
+        with self.assertRaises(RuntimeError):
+            oracle.remove_runner_drivers(root,driver,target_free=10**18)
+
+    @unittest.skipUnless(sys.platform=='linux','Guest runner archive ownership')
+    def test_runner_recovery_cache_requires_exact_content_address(self):
+        """Recovery transports are disposable only when their content hash proves identity."""
+        root=Path(self.root);bins=root/'bin';bins.mkdir()
+        payload=b'recovery transport';checksum=hashlib.sha256(payload).hexdigest()
+        archive=bins/f'recovery-{checksum}.tar.gz';archive.write_bytes(payload)
+        self.assertEqual(oracle.remove_runner_recovery_archives(root,target_free=10**18),[str(archive)])
+        archive.write_bytes(b'changed')
+        with self.assertRaises(RuntimeError):
+            oracle.remove_runner_recovery_archives(root,target_free=10**18)
+
+    @unittest.skipUnless(sys.platform=='linux','Guest application cache ownership')
+    def test_guest_app_cache_cleanup_is_exact_bounded_and_owned(self):
+        """Disposable app cache cleanup must preserve mounted and unrelated profile data."""
+        home=self.root/'home';cache=home/'.cache/spotify';cache.mkdir(parents=True)
+        (cache/'storage.bin').write_bytes(b'disposable cache')
+        unrelated=home/'.config/spotify';unrelated.mkdir(parents=True)
+        (unrelated/'prefs.json').write_text('keep')
+        (cache/'external-link').symlink_to(unrelated,target_is_directory=True)
+        thumbnails=home/'.cache/thumbnails/large';thumbnails.mkdir(parents=True)
+        (thumbnails/'thumbnail.png').write_bytes(b'image cache')
+        with self.assertRaises(RuntimeError):oracle.remove_guest_app_cache(unrelated,home,[])
+        with self.assertRaises(RuntimeError):oracle.remove_guest_app_cache(cache,home,[home/'.cache'])
+        self.assertEqual(oracle.remove_guest_app_cache(cache,home,[]),len(b'disposable cache'))
+        self.assertEqual(oracle.remove_guest_app_cache(home/'.cache/thumbnails',home,[]),len(b'image cache'))
+        self.assertFalse(cache.exists());self.assertTrue((unrelated/'prefs.json').exists())
+
+    @unittest.skipUnless(sys.platform=='linux','Guest transient cache ownership')
+    def test_guest_transient_cache_cleanup_preserves_protected_and_active_paths(self):
+        """Transient guest caches may be reclaimed only outside active and packaged runtime paths."""
+        home=self.root/'home';root=home/'.cache';root.mkdir(parents=True)
+        for name in ('mesa','active-app'):
+            path=root/name;path.mkdir();(path/'cache.bin').write_bytes(name.encode())
+        runtime=root/'isolde-emulators/runtime';runtime.mkdir(parents=True)
+        removed=oracle.remove_guest_transient_caches(home,[],[root,root/'active-app'],target_free=10**18)
+        self.assertEqual(removed,[str(root/'mesa')])
+        self.assertTrue((root/'active-app/cache.bin').exists())
+        self.assertTrue(runtime.exists())
 
     def test_archive_pruning_requires_exact_host_backup_and_preserves_payload_or_source(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -542,7 +648,8 @@ class OracleTests(unittest.TestCase):
             units=home/'.config/systemd/user';units.mkdir(parents=True);(units/'isolde-recovery.service').write_text('ExecStart='+str(versions[2]/'bin/isolde'))
             profile=home/'.config/Isolde/profiles/keep';profile.mkdir(parents=True);(profile/'data').write_text('untouched')
             active=[versions[3]/'bin/isolde'];plan=oracle.storage_retention_plan(root,current,active=active)
-            self.assertEqual([item['path'] for item in plan['releases']],[str(versions[4])]);self.assertEqual(plan['refused'],[])
+            self.assertEqual(set(item['path'] for item in plan['releases']),
+                             {str(versions[4]),str(versions[5])});self.assertEqual(plan['refused'],[])
             (versions[4]/'bin/isolde').write_bytes(b'changed')
             with self.assertRaises(RuntimeError):oracle.apply_storage_retention(root,plan,active=active)
             self.assertTrue(versions[4].is_dir());(versions[4]/'bin/isolde').write_bytes(b'isolde version 4')
@@ -550,8 +657,9 @@ class OracleTests(unittest.TestCase):
             (prefix/'current').unlink();(prefix/'current').symlink_to(versions[4],target_is_directory=True)
             with self.assertRaisesRegex(RuntimeError,'current or previous'):oracle.apply_storage_retention(root,plan,active=active)
             (prefix/'current').unlink();(prefix/'current').symlink_to(versions[0],target_is_directory=True)
-            self.assertEqual(oracle.apply_storage_retention(root,plan,active=active),[str(versions[4])])
-            for index,release in enumerate(versions):self.assertEqual(release.exists(),index!=4)
+            self.assertEqual(set(oracle.apply_storage_retention(root,plan,active=active)),
+                             {str(versions[4]),str(versions[5])})
+            for index,release in enumerate(versions):self.assertEqual(release.exists(),index not in (4,5))
             self.assertEqual((profile/'data').read_text(),'untouched')
             for index in range(8,18):
                 body=('isolde version '+str(index)).encode();identity=hashlib.sha256(b'bin/isolde\0'+body).hexdigest()[:24]
@@ -582,11 +690,98 @@ class OracleTests(unittest.TestCase):
                 if name in ('old-focused','new-c'):receipt['coverageReuse']={'baseRunId':'old-base' if name=='old-focused' else 'live-base'}
                 oracle.atomic_json(run/'test-result.json',receipt);os.utime(run/'payload',(index,index));os.utime(run,(index,index))
             plan=oracle.storage_retention_plan(root,current)
-            self.assertIn('live-base',plan['retainedRuns']);self.assertNotIn('old-base',plan['retainedRuns'])
-            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},{'old-base','old-focused'})
+            self.assertNotIn('live-base',plan['retainedRuns']);self.assertNotIn('old-base',plan['retainedRuns'])
+            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
+                             {'old-base','old-focused','live-base','new-a','new-b','new-c'})
             oracle.apply_storage_retention(root,plan)
             self.assertTrue((runs/'old-base/test-result.json').is_file());self.assertFalse((runs/'old-base/payload').exists())
-            self.assertTrue((runs/'live-base/payload/bin/isolde').is_file())
+            self.assertFalse((runs/'live-base/payload').exists())
+
+    def test_storage_retention_does_not_pin_old_payload_for_guide_soak_receipt(self):
+        """Keep long-running evidence but treat its generated executable as replaceable cache."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            old=root/'runs/old-soak';binary=old/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+            binary.write_text('old');(old/'guide-soak-receipt.json').write_text('{}')
+            (old/'status.json').write_text('{"state":"passed"}')
+            oracle.atomic_json(old/'test-result.json',{'passed':True,'fullSuite':True,
+                                                       'payload':oracle.payload_hashes(old/'payload')})
+            newest=[]
+            for index in range(3):
+                run=root/'runs'/f'new-{index}';payload=run/'payload/bin/isolde';payload.parent.mkdir(parents=True)
+                payload.write_text(str(index));oracle.atomic_json(run/'test-result.json',
+                    {'passed':True,'fullSuite':True,'payload':oracle.payload_hashes(run/'payload')})
+                os.utime(run/'payload',(index+20,index+20));os.utime(run,(index+20,index+20))
+                newest.append(run)
+            os.utime((old/'payload'),(5,5))
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertNotIn('old-soak',plan['retainedRuns'])
+            self.assertIn('old-soak',{Path(item['path']).parent.name for item in plan['payloads']})
+            oracle.apply_storage_retention(root,plan)
+            self.assertFalse((old/'payload').exists())
+            self.assertTrue((old/'guide-soak-receipt.json').exists())
+
+    def test_storage_retention_drops_payload_already_installed_from_same_bytes(self):
+        """Keep the active installed release while removing its redundant staged copy."""
+        with tempfile.TemporaryDirectory() as temporary:
+            home=Path(temporary);root=home/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            candidate=root/'runs/candidate';binary=candidate/'payload/bin/isolde'
+            binary.parent.mkdir(parents=True);binary.write_bytes(b'exact deployed application')
+            os.utime(candidate/'payload',(100,100));os.utime(candidate,(100,100))
+            oracle.atomic_json(candidate/'test-result.json',{'passed':True,'fullSuite':True,
+                                                              'payload':oracle.payload_hashes(candidate/'payload')})
+            release=home/'.local/share/isolde-appliance/releases/123456789abc123456789abc';release_binary=release/'bin/isolde'
+            release_binary.parent.mkdir(parents=True);release_binary.write_bytes(binary.read_bytes())
+            oracle.atomic_json(candidate/'deploy-result.json',{'release':str(release)})
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertIn('candidate',{Path(item['path']).parent.name for item in plan['payloads']})
+            self.assertTrue(next(item['deployedCopy'] for item in plan['payloads']
+                                 if Path(item['path']).parent.name=='candidate'))
+            self.assertEqual(oracle.apply_storage_retention(root,plan),[str(candidate/'payload')])
+            self.assertFalse((candidate/'payload').exists())
+            self.assertEqual(release_binary.read_bytes(),b'exact deployed application')
+
+    def test_storage_retention_removes_terminal_diagnostic_payload(self):
+        """Diagnostic staging remains evidence but its generated application tree is disposable."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            diagnostic=root/'runs/diagnostic';binary=diagnostic/'payload/bin/isolde'
+            binary.parent.mkdir(parents=True);binary.write_bytes(b'diagnostic only')
+            oracle.atomic_json(diagnostic/'status.json',{'state':'passed'})
+            oracle.atomic_json(diagnostic/'diagnostic-payload.json',{
+                'passed':False,'fullSuite':False,'acceptance':False})
+            plan=oracle.storage_retention_plan(root,current)
+            item=next(item for item in plan['payloads'] if Path(item['path']).parent.name=='diagnostic')
+            self.assertTrue(item['diagnosticCandidate'])
+            self.assertEqual(oracle.apply_storage_retention(root,plan),[str(diagnostic/'payload')])
+            self.assertTrue((diagnostic/'diagnostic-payload.json').exists())
+
+    def test_storage_retention_reclaims_unpinned_failed_payloads(self):
+        """Failed generated payloads are cache, not acceptance evidence, after an unchanged-tree audit."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'isolde-oracle';current=root/'runs/current';current.mkdir(parents=True)
+            for name,state in (('failed','failed'),('cancelled','cancelled'),('running','running')):
+                run=root/'runs'/name;binary=run/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+                binary.write_text(name);(run/'status.json').write_text(json.dumps({'state':state}))
+                os.utime(run/'payload',(1,1));os.utime(run,(1,1))
+            for index in range(3):
+                run=root/'runs'/f'keep-{index}';binary=run/'payload/bin/isolde';binary.parent.mkdir(parents=True)
+                binary.write_text(str(index))
+                oracle.atomic_json(run/'status.json',{'state':'passed'})
+                oracle.atomic_json(run/'test-result.json',{'passed':True,'fullSuite':True,
+                                                            'payload':oracle.payload_hashes(run/'payload')})
+                os.utime(run/'payload',(10+index,10+index));os.utime(run,(10+index,10+index))
+            plan=oracle.storage_retention_plan(root,current)
+            self.assertEqual({Path(item['path']).parent.name for item in plan['payloads']},
+                             {'failed','cancelled','keep-0','keep-1','keep-2'})
+            self.assertTrue(all(
+                item.get('failedCandidate') is True
+                for item in plan['payloads'] if Path(item['path']).parent.name in {'failed','cancelled'}))
+            removed=oracle.apply_storage_retention(root,plan)
+            self.assertEqual({Path(path).parent.name for path in removed},
+                             {'failed','cancelled','keep-0','keep-1','keep-2'})
+            self.assertFalse((root/'runs/failed/payload').exists())
+            self.assertTrue((root/'runs/running/payload').exists())
 
     def test_synthetic_media_dedup_preserves_paths_bytes_and_recent_fixtures(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -716,9 +911,9 @@ class OracleTests(unittest.TestCase):
         receipt=json.loads((runner.run/"guest-package-cache-cleanup.json").read_text())
         self.assertFalse(receipt["installedPackagesRemoved"])
         self.assertEqual(receipt["target"],"/var/cache/apt/archives")
-        self.assertTrue((runner.root/"runs/1/payload").exists())
+        self.assertFalse((runner.root/"runs/1/payload").exists())
         self.assertFalse((runner.root/"runs/2/payload").exists())
-        self.assertTrue((runner.root/"runs/3/payload").exists())
+        self.assertFalse((runner.root/"runs/3/payload").exists())
         self.assertTrue((runner.root/"runs/4/payload").exists())
         self.assertTrue((runner.root/"runs/1/source.log").is_file())
         self.assertEqual(profile.read_text(),"preserve user data")
@@ -1030,6 +1225,22 @@ class OracleTests(unittest.TestCase):
         self.assertIn('--themes-only',command)
         self.assertEqual(oracle.CASES['themes'][0],'home-components-acceptance.py')
 
+    def test_focused_theme_hierarchy_requires_each_nested_back_and_fallback(self):
+        """Keep the focused replay as strict as the hierarchy and fallback portions of Themes."""
+        palettes = ['dark', 'pastel', 'custom']
+        pages = ('shows', 'seasons', 'episodes', 'episodedetails', 'seasonreturn', 'showreturn')
+        receipt = dict(passed=True, journey='theme-hierarchy', freshProfile=True, normalProfileUsed=False,
+                       layoutBytesUnchanged=True, scopedTelevisionHierarchy=True, templateFallbackNoWrite=True,
+                       palettes=palettes, phases=[tag + page for tag in palettes for page in pages]
+                       + ['fallbackmissing', 'fallbackinvalid', 'fallbackobsolete'],
+                       nativeKodiBefore={'sources.xml': 'fixture'}, nativeKodiAfter={'sources.xml': 'fixture'})
+        self.assertTrue(oracle.visual_result_passed('theme-hierarchy', receipt))
+        for missing in ('pastelseasonreturn', 'fallbackobsolete'):
+            incomplete = dict(receipt, phases=[phase for phase in receipt['phases'] if phase != missing])
+            self.assertFalse(oracle.visual_result_passed('theme-hierarchy', incomplete))
+        command = oracle.studio_helper_command(Path('/frozen'), Path('/helper'), Path('/installed'), theme_hierarchy=True)
+        self.assertIn('--themes-hierarchy-only', command)
+
     def test_original_full_payload_can_verify_exact_retained_release_after_cache_prune(self):
         home=self.root/'home';home.mkdir();base=self.root/'base';base.mkdir()
         releases=home/'.local/share/isolde-appliance/releases'
@@ -1101,10 +1312,10 @@ class OracleTests(unittest.TestCase):
             self.assertEqual(x11.XDestroyImage.call_count,2)
 
     def test_theme_fault_receipt_requires_loading_error_recovery_and_native_preservation(self):
-        phases=[tag+phase for tag in ('dark','pastel','custom') for phase in ('gallery','loading','error','retry','return')]
-        receipt=dict(passed=True,journey='themefaults',freshProfile=True,normalProfileUsed=False,palettes=['dark','pastel','custom'],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore={'sources.xml':'kept'},nativeKodiAfter={'sources.xml':'kept'},controlledFaults=3,loadingFrames={tag+'loading-frame.png':'a'*64 for tag in ('dark','pastel','custom')})
+        phases=[tag+phase for tag in ('dark','pastel','custom') for phase in ('gallery','loading','error','retry','longlabel','selectionreturn','return')]
+        receipt=dict(passed=True,journey='themefaults',freshProfile=True,normalProfileUsed=False,palettes=['dark','pastel','custom'],phases=phases,layoutBytesUnchanged=True,nativeKodiBefore={'sources.xml':'kept'},nativeKodiAfter={'sources.xml':'kept'},controlledFaults=3,busyRefreshDenied=True,longLabelAndSelectionCaptured=True,loadingFrames={tag+'loading-frame.png':'a'*64 for tag in ('dark','pastel','custom')})
         self.assertTrue(oracle.visual_result_passed('themefaults',receipt))
-        for field,value in (('controlledFaults',2),('phases',phases[:-1]),('nativeKodiAfter',{'sources.xml':'changed'})):
+        for field,value in (('controlledFaults',2),('phases',phases[:-1]),('busyRefreshDenied',False),('nativeKodiAfter',{'sources.xml':'changed'})):
             self.assertFalse(oracle.visual_result_passed('themefaults',dict(receipt,**{field:value})))
         command=oracle.studio_helper_command(Path('/frozen'),Path('/helper'),Path('/app'),themefaults=True)
         self.assertIn('--themes-faults-only',command)
@@ -1593,6 +1804,30 @@ class OracleTests(unittest.TestCase):
         self.assertFalse((run/'source.tar.gz').exists());oracle.verify_tree(run/'source',oracle.manifest(run/'files.sha256'))
         self.assertEqual((payload/'isolde').read_bytes(),b'retain staged candidate')
 
+    def test_duplicate_source_transport_cleanup_removes_unpinned_tree_and_archive(self):
+        """Use the host-backed archive as the sole recovery copy for ended runs without payloads."""
+        run,runs=self.recovery_snapshot('redundant-transport')
+        (run/'status.json').write_text('{"state":"failed"}')
+        backup=[{'runId':run.name,'sha256':oracle.digest(run/'source.tar.gz')}]
+        removed=oracle.remove_backed_up_archives(
+            runs.parent,backup,allow_source_copy=True,target_free=10**18)
+        self.assertEqual(removed,backup)
+        self.assertFalse((run/'source').exists())
+        self.assertFalse((run/'source.tar.gz').exists())
+        self.assertTrue((run/'files.sha256').exists())
+
+    def test_duplicate_source_cleanup_reclaims_host_backed_tree_without_guest_archive(self):
+        """Reclaim obsolete extracted source when the exact archive is already backed up on the host."""
+        run,runs=self.recovery_snapshot('host-backed')
+        (run/'status.json').write_text('{"state":"failed"}')
+        backup=[{'runId':run.name,'sha256':(run/'archive.sha256').read_text().split()[0]}]
+        (run/'source.tar.gz').unlink()
+        removed=oracle.remove_backed_up_archives(runs.parent,backup,allow_source_copy=True,target_free=10**18)
+        self.assertEqual(removed,backup)
+        self.assertFalse((run/'source').exists())
+        self.assertTrue((run/'files.sha256').exists())
+        self.assertTrue((run/'archive.sha256').exists())
+
     def test_failed_source_cleanup_preserves_current_pinned_active_and_evidence(self):
         eligible,runs=self.recovery_snapshot('eligible')
         candidates={'eligible':eligible}
@@ -1604,18 +1839,19 @@ class OracleTests(unittest.TestCase):
         (candidates['payload']/'payload').mkdir()
         (candidates['tested']/'test-result.json').write_text('{}')
         (candidates['guide']/'guide-soak-receipt.json').write_text('{}')
+        tampered=runs/'tampered';oracle.shutil.copytree(eligible,tampered)
+        (tampered/'status.json').write_text(json.dumps({'state':'failed'}))
         with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
-            removed=oracle.remove_failed_source_copies(runs.parent,candidates['current'],active=[candidates['active']/'source/src/main.cpp'],protected=[candidates['pinned']])
-        self.assertEqual(removed,[str(eligible/'source')])
+            removed=oracle.remove_failed_source_copies(runs.parent,candidates['current'],active=[candidates['active']/'source/src/main.cpp'],protected=[candidates['pinned'],tampered])
+        self.assertEqual(removed,[str(eligible/'source'),str(eligible/'source.tar.gz')])
         for name,candidate in candidates.items():
             self.assertEqual((candidate/'source').exists(),name!='eligible')
-            self.assertTrue((candidate/'source.tar.gz').is_file())
+            self.assertEqual((candidate/'source.tar.gz').is_file(),name!='eligible')
             self.assertEqual((candidate/'evidence.log').read_text(),'keep evidence')
-        oracle.extract_snapshot(eligible)
-        (eligible/'source.tar.gz').write_bytes(b'tampered')
+        (tampered/'source.tar.gz').write_bytes(b'tampered')
         with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
             with self.assertRaises(RuntimeError):oracle.remove_failed_source_copies(runs.parent,candidates['current'],protected=list(candidates.values())[1:])
-        self.assertTrue((eligible/'source/src/main.cpp').is_file())
+        self.assertTrue((tampered/'source/src/main.cpp').is_file())
 
     @unittest.skipUnless(sys.platform=='linux','Guest source hardlinks')
     def test_source_dedup_preserves_paths_and_refuses_modified_or_mounted_source(self):
@@ -1632,6 +1868,45 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(len(records),1);self.assertEqual(files[0].stat().st_ino,files[1].stat().st_ino)
         for index,path in enumerate(files):self.assertEqual(path.read_bytes(),before[index])
         for run in (first,second):self.assertTrue((run/'source.tar.gz').is_file());oracle.verify_tree(run/'source',oracle.manifest(run/'files.sha256'))
+
+    @unittest.skipUnless(sys.platform=="linux","Guest-only maintenance orchestration")
+    def test_managed_kodi_object_cleanup_requires_verified_install_and_native_build_paths(self):
+        """Keep the running dependency and discard only Ninja-declared, inactive build bytes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            work = root / "support/managed-kodi"
+            build = work / "build"
+            sources = work / "distribution-source/kodi"
+            sources.mkdir(parents=True)
+            build.mkdir()
+            install = root / "verified-install"
+            install.mkdir(mode=0o755)
+            binary = install / "kodi.bin"
+            binary.write_bytes(b"installed Kodi")
+            manifest = install / "manifest.json"
+            manifest.write_text(json.dumps({"feature": "isolde-sources-v1", "binarySha256": oracle.digest(binary)}))
+            binary.chmod(0o644)
+            manifest.chmod(0o644)
+            (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={sources}\n")
+            (build / "build.ninja").write_text("build declared.cpp.o: CXX_COMPILER__kodi source.cpp\n")
+            declared = build / "declared.cpp.o"
+            undeclared = build / "unknown.cpp.o"
+            for path in (declared, undeclared):
+                path.write_bytes(b"\x7fELFmock")
+            settings = {"installation": install, "owner_uid": os.getuid(), "target_free": 10**18}
+            self.assertEqual(oracle.remove_managed_kodi_archives(root, **settings), [])
+            self.assertEqual(oracle.remove_managed_kodi_archives(root, active=[build], include_objects=True, **settings), [])
+            with self.assertRaisesRegex(RuntimeError, "Mounted"):
+                oracle.remove_managed_kodi_archives(root, mounts=[build], include_objects=True, **settings)
+            binary.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                oracle.remove_managed_kodi_archives(root, include_objects=True, **settings)
+            binary.write_bytes(b"installed Kodi")
+            removed = oracle.remove_managed_kodi_archives(root, include_objects=True, **settings)
+            self.assertEqual(removed, [{"path": str(declared), "bytes": 8}])
+            self.assertFalse(declared.exists())
+            self.assertTrue(undeclared.is_file())
+            self.assertEqual(binary.read_bytes(), b"installed Kodi")
 
     @unittest.skipUnless(sys.platform=="linux","Guest-only maintenance orchestration")
     def test_source_maintenance_preserves_unrecoverable_payload_and_recent_runs(self):
@@ -1674,14 +1949,15 @@ class OracleTests(unittest.TestCase):
         proof={'baseRunId':'1','verified':True}
         focused=old[1]/'test-result.json'
         tested=json.loads(focused.read_text());tested.update(fullSuite=False,suite='store',coverageReuse=proof);focused.write_text(json.dumps(tested))
-        # All generated trees are old by directory mtime, while payload 3–5 are
-        # the latest actual staged candidates. Directory cleanup must not unpin them.
+        # Directory mtime cannot pin multiple obsolete executables. Retain only
+        # the latest staged payload plus the explicit coverage base.
         with patch.object(runner,'command',return_value='isolde-test'),patch.object(runner,'stage'),patch.object(oracle.Path,'home',return_value=home),patch.object(oracle.Path,'read_text',read_text),patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=2*1024**3)),patch.object(oracle,'focused_qml_coverage',return_value={'changed':True}):
             with self.assertRaisesRegex(RuntimeError,'coverage changed'):runner.prepare_guest_space(3,prune_payloads=True)
         self.assertTrue((old[1]/'payload').is_dir())
         with patch.object(runner,'command',return_value='isolde-test'),patch.object(runner,'stage'),patch.object(oracle.Path,'home',return_value=home),patch.object(oracle.Path,'read_text',read_text),patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=2*1024**3)),patch.object(oracle,'focused_qml_coverage',return_value=proof):
             runner.prepare_guest_space(3,prune_payloads=True)
-        for run in old[2:]:self.assertTrue((run/'payload/bin/isolde').is_file())
+        self.assertTrue((old[4]/'payload/bin/isolde').is_file())
+        for run in old[2:4]:self.assertFalse((run/'payload').exists())
         for run in old:self.assertEqual((run/'source.log').read_text(),'retain evidence')
         self.assertTrue((old[0]/'payload/bin/isolde').is_file())
         self.assertFalse((old[1]/'payload').exists());self.assertTrue((old[1]/'test-result.json').is_file())
@@ -1829,12 +2105,28 @@ class OracleTests(unittest.TestCase):
         self.assertFalse(oracle.visual_result_passed('collections',dict(authored,galleryPresentationApplied=False)))
 
     def test_visual_results_use_each_harness_contract(self):
-        history=dict.fromkeys(("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","layoutUnchanged","mediaUnchanged"),True)
-        history.update(normalProfileUsed=False,independentInstances=[dict(count=5,capacity=3),dict(count=1,capacity=1)],captures=["historylibrary","historyplaying","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
+        playlist_flags = (
+            "passed", "realKodi", "remotePictureSize", "remoteSubtitles", "realNextPrevious",
+            "controlsCloseRestoresVideoFocus", "remoteSeekPreviewCancelCommit",
+            "playbackInformationKeepsKodiPaused", "mediaUnchanged",
+        )
+        playlist_playback = dict.fromkeys(playlist_flags, True)
+        self.assertTrue(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        del playlist_playback["remoteSeekPreviewCancelCommit"]
+        self.assertFalse(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        playlist_playback["remoteSeekPreviewCancelCommit"] = True
+        del playlist_playback["playbackInformationKeepsKodiPaused"]
+        self.assertFalse(oracle.visual_result_passed("playlist-playback", playlist_playback))
+        history=dict.fromkeys(("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","firstUnwatchedSeasonAndEpisode","kodiInProgressFixture","layoutUnchanged","mediaUnchanged"),True)
+        history.update(normalProfileUsed=False,independentInstances=[dict(count=5,capacity=3),dict(count=1,capacity=1)],captures=["historylibrary","historyplaying","episodelibraryreturn","firstunwatchedseason","firstunwatchedepisode","historyrecentlyadded","historyinprogress","historyresumed","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
         self.assertTrue(oracle.visual_result_passed("history",history))
-        for key in ("realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","layoutUnchanged"):
+        for key in ("realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","layoutUnchanged"):
             self.assertFalse(oracle.visual_result_passed("history",dict(history,**{key:False})))
         self.assertFalse(oracle.visual_result_passed("history",dict(history,captures=history['captures'][:-1])))
+        controls_history=dict(history,captures=history['captures'][:-2]+['historycontrols']+history['captures'][-2:],
+                              historyControlsPauseResume=True,historyOkOpensControls=True,unassistedHistoryReturn=True)
+        self.assertTrue(oracle.visual_result_passed("history",controls_history))
+        self.assertFalse(oracle.visual_result_passed("history",dict(controls_history,unassistedHistoryReturn=False)))
         guide=dict(passed=True,freshProfile=True,normalProfileUsed=False,pvrAddon="pvr.iptvsimple",sourceChannels=1,sourceListings=50,
                    remoteImport=True,actualPvrPlayback=True,returned=True,automaticNativeReturn=True,mediaUnchanged=True,syntheticSource=True,providerSubscriptionVerified=False,
                    captures=["guidestartup","guideorigin","guidehome","guideempty","guidesource","guidepvr","guidevideo","guidereturn"])
@@ -1856,7 +2148,7 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(oracle.CASES["guide-surfaces"],("tv-library-acceptance.py",["--guide","--guide-surfaces","--inspect"]))
         spec=importlib.util.spec_from_file_location('guide_feature_contract',Path(__file__).resolve().parents[1]/'tools/guide_features.py')
         features=importlib.util.module_from_spec(spec);spec.loader.exec_module(features)
-        feature_flags=('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache')
+        feature_flags=('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache','distinctBufferingAndReconnect','protectedPvrGroupWritesDenied')
         feature_result=dict(surfaces,captures=surfaces['captures']+features.PHASES,cachedChannelCount=10,**dict.fromkeys(feature_flags,True))
         self.assertTrue(oracle.visual_result_passed('guide-features',feature_result))
         for phase in features.PHASES:
@@ -1864,6 +2156,9 @@ class OracleTests(unittest.TestCase):
             self.assertFalse(oracle.visual_result_passed('guide-features',incomplete),phase)
         for flag in feature_flags:
             self.assertFalse(oracle.visual_result_passed('guide-features',dict(feature_result,**{flag:False})),flag)
+        historical = dict(feature_result)
+        del historical['protectedPvrGroupWritesDenied']
+        self.assertTrue(oracle.visual_result_passed('guide-features', historical))
         lifecycle_phases=['guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired']
         lifecycle=dict(surfaces,captures=surfaces['captures']+lifecycle_phases,continuousTransition=True,remoteSurf=True,actualDeletedFile=True,targetedRepair=True,unaffectedSlotsPreserved=True,cachedFirstPaintMs=[40,80])
         self.assertTrue(oracle.visual_result_passed('guide-lifecycle',lifecycle))
@@ -1876,14 +2171,14 @@ class OracleTests(unittest.TestCase):
         for elapsed in (True,43199,'43201'):
             self.assertFalse(oracle.visual_result_passed('guide-soak',dict(soak,elapsedOffSeconds=elapsed)))
         emulators=dict(passed=True,freshProfile=True,remoteRuntimeSetup=True,remoteRegistration=True,nativeGameStarted=True,
-            returned=True,sourceUnchanged=True,runtime="ppsspp",gameplayVerified=False,physicalControllerVerified=False,
+            returned=True,sourceUnchanged=True,runtime="ppsspp",gameplayVerified=True,physicalControllerVerified=False,
             captures=["emulatorsempty","emulatorssetup","emulatorsinstallreview","emulatorsready","emulatorsadd","emulatorsreview",
                 "emulatorsdetails","emulatorspermission","emulatorsmenu","emulatorsplay","emulatorsaction","emulatorsreturn","emulatorsrestored"])
         self.assertTrue(oracle.visual_result_passed("emulators",emulators))
         for key in emulators:
             incomplete=dict(emulators);incomplete.pop(key)
             self.assertFalse(oracle.visual_result_passed("emulators",incomplete))
-        claimed=dict(emulators,gameplayVerified=True)
+        claimed=dict(emulators,gameplayVerified=False)
         self.assertFalse(oracle.visual_result_passed("emulators",claimed))
         independent = {"passed": True, "native_clients": True, "steam_client_downloaded": False, "subscriptionPlaybackVerified": False, "household_unchanged": True}
         self.assertTrue(oracle.visual_result_passed("clients", independent))
@@ -1963,6 +2258,36 @@ class OracleTests(unittest.TestCase):
                 runner.visual('studio')
         self.assertNotIsInstance(error.exception,oracle.RestoredVisualFailure)
         self.assertTrue((self.root/'service-lease.json').is_file())
+
+    def test_failed_installed_visual_rerun_overwrites_previous_pass(self):
+        """Keep report extraction from leaving a passing receipt after a failed rerun."""
+        runner = oracle.Oracle(self.root, "retest-installed")
+        release = self.root / "release"
+        executable = release / "bin/isolde"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"tested executable")
+        (runner.run / "files.sha256").write_text("source manifest", encoding="utf-8")
+        oracle.atomic_json(runner.run / "deploy-result.json", {"release": str(release)})
+        oracle.atomic_json(runner.run / "test-result.json", {
+            "passed": True, "fullSuite": True,
+            "payload": {"bin/isolde": oracle.digest(executable)},
+        })
+        receipt_path = runner.run / "backlog2-visual-studio.json"
+        oracle.atomic_json(receipt_path, {"passed": True})
+        service = {"ActiveState": "active"}
+        with patch.object(runner, "prepare_visual_desktop"), \
+                patch.object(runner, "tested_payload", side_effect=AssertionError("installed visual should not need staging")), \
+                patch.object(runner, "service", return_value=service), \
+                patch.object(runner, "links", return_value={"current": str(release)}), \
+                patch.object(runner, "layout_hashes", return_value={}), \
+                patch.object(runner, "stage", side_effect=RuntimeError("fixture failed")), \
+                patch.object(runner, "restore", return_value=service):
+            with self.assertRaisesRegex(oracle.RestoredVisualFailure, "fixture failed"):
+                runner.visual("studio", installed=True)
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertIs(receipt["passed"], False)
+        self.assertEqual(receipt["release"], str(release))
+        self.assertEqual(receipt["executableSha256"], oracle.digest(executable))
 
     def test_visual_desktop_refuses_host_and_only_cancels_prompt(self):
         runner=oracle.Oracle(self.root/'isolde-oracle','desktop')
@@ -2144,6 +2469,36 @@ class SourcesJourneyContracts(unittest.TestCase):
             self.assertEqual(payload.read_bytes(),b'pinned tested executable')
             self.assertTrue(all((runs/str(index)/'raw-evidence.log').exists() for index in range(7)))
             self.assertTrue((runs/'2/report.tar.gz').exists())
+
+    def test_visual_transport_cleanup_requires_an_exact_backup_of_a_finished_run(self):
+        """Retain pinned and active cases and refuse redirects or corrupted host copies."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backups = []
+            for name, state in (('ended','failed'),('active','running'),('pinned','passed')):
+                run = root/'runs'/name
+                run.mkdir(parents=True)
+                (run/'status.json').write_text(json.dumps({'state':state}))
+                archive = run/'evidence-playlists-123.tar.gz'
+                archive.write_bytes(b'installed visual evidence')
+                backups.append({'runId':name,'evidenceName':archive.name,'sha256':oracle.digest(archive)})
+            capture = root/'runs/ended/studio-test-playlist-focus.png'
+            capture.write_bytes(b'\x89PNG\r\n\x1a\nverified host capture')
+            capture_backup = {'runId':'ended','evidenceName':capture.name,'sha256':oracle.digest(capture)}
+            with patch.object(oracle.shutil,'disk_usage',return_value=SimpleNamespace(free=0)):
+                for field, value, error in (('sha256','0'*64,'checksum'),('evidenceName','../report.tar.gz','filename')):
+                    with self.assertRaisesRegex(RuntimeError,error):
+                        oracle.remove_backed_up_reports(root,[dict(backups[0],**{field:value})],preserve_recent=False)
+                with self.assertRaisesRegex(RuntimeError,'Mounted'):
+                    oracle.remove_backed_up_reports(root,backups,[root/'runs/ended'],preserve_recent=False)
+                removed = oracle.remove_backed_up_reports(root,[*backups,capture_backup],
+                    protected={root/'runs/pinned'},preserve_recent=False)
+            self.assertEqual(removed,[backups[0],capture_backup])
+            self.assertFalse(capture.exists())
+            for entry in backups:
+                run = root/'runs'/entry['runId']
+                self.assertTrue((run/'status.json').is_file())
+                self.assertEqual((run/entry['evidenceName']).exists(),entry['runId'] != 'ended')
 
     def test_sources_requires_complete_receipt_and_verified_helper_flag(self):
         phases=["sourcesdefault","sourceslist","sourcesdraft","sourceshidden","sourcesrestored","sourceshandlers","sourcesdisconnected","sourcesretry","sourcespolicy","sourcespolicysaved","sourceskeep","sourceskept","darksourcesbounded","darksourcesactions","darksourcesnotice","pastelsourcesbounded","pastelsourcesactions","pastelsourcesnotice"]

@@ -182,6 +182,23 @@ Item {
         Component {id:menuHomeComponent;App.HomeScreen {width:1280;height:720;sections:[];brandVisible:false;backgroundStart:"black";backgroundEnd:"black";tileRoundness:0.2;internetAvailable:false;localNetworkAvailable:false;hasContextualSources:false}}
         SignalSpy {id:menuSpy;signalName:"launch"}
         SignalSpy {id:menuHomeSpy;signalName:"actionActivated"}
+        // Header shortcuts use the live page button and follow its label and action.
+        function test_page_button_can_be_reused_in_header(){
+            const action={schemaVersion:1,type:"settings",section:2}
+            const item={id:"custom-shortcut",name:"My sources",componentType:"button",actions:[action],presentation:{icon:"gamepad"}}
+            const view=createTemporaryObject(menuHomeComponent,tests.parent,{items:[item]})
+            verify(view!==null)
+            const control="button:"+item.id
+            compare(view.headerControlLabel(control),"My sources")
+            compare(view.headerControlIcon(control),"gamepad")
+            menuHomeSpy.target=view
+            menuHomeSpy.clear()
+            view.activateHeaderControl(control)
+            compare(menuHomeSpy.count,1)
+            compare(menuHomeSpy.signalArguments[0][0].actions,[action])
+            view.items=[]
+            compare(view.visibleHeaderControls([control,"settings"]),["settings"])
+        }
         QtObject {id:fakeRegistry;property var apps:[]}
         Component {id:carouselComponent;App.PageAppCarousel {width:900;height:160;registry:fakeRegistry;appearance:({textColor:"#514b67",surfaceColor:"#f7edff",focusColor:"#bd8198"});style:({variant:"orb",layout:{visibleColumns:2}})}}
         Component {id:globalCarouselComponent;App.PageAppCarousel {
@@ -196,16 +213,142 @@ Item {
             property int selectedIndex:-1
             property bool busy:false
             property string status:"Nothing viewed yet"
+            property string viewKind:"all"
+            property int pageStart:0
+            property bool hasNextPage:false
             signal changed()
             function selectIndex(value){selectedIndex=Math.max(-1,Math.min(value,items.length-1))}
+            function openView(kind,view,value){viewKind=view}
         }
         QtObject {
             id:historyProviderFixture
             property int revision:0
+            property int refreshes:0
+            property var activatedItem:null
+            // Expose an active song so transport navigation can be exercised without playing media.
+            function audioPlayer(){return transportPlayerFixture}
             function client(key,style){return historyClientFixture}
             function artwork(kind,id){return null}
+            function refresh(client){refreshes++}
+            // Record the item handed to the shared playback provider for remote input assertions.
+            function activate(client,index,resume,origin){activatedItem=client.items[index]}
+        }
+        QtObject {
+            id:transportPlayerFixture
+            property bool playbackActive:true
+            property string playbackMediaType:"song"
+            property int playbackMediaId:17
+            property var playbackTimeline:({state:"playing",title:"Sample track"})
+            property bool playbackCanPrevious:false
+            property bool playbackCanNext:true
+            property bool playbackCanPause:true
         }
         Component {id:historyWidgetComponent;App.PageLibraryWidget {width:900;height:220;provider:historyProviderFixture;widgetKey:"history-empty-update";style:({libraryKind:"history",libraryView:"watched",libraryChrome:false,libraryLayout:"row",libraryColumns:3});appearance:homeLayout.studioAppearance}}
+        Component {id:compactGamesComponent;App.GamesLibraryWidget {
+            width:900;height:420;engaged:true;style:({libraryMenuActions:true,libraryView:"all"})
+            appearance:homeLayout.studioAppearance
+        }}
+        // Saved shelves retain their old controls, while the compact preset groups utility actions.
+        function test_compact_games_remote_filters_and_options(){
+            const widget=createTemporaryObject(compactGamesComponent,tests.parent)
+            verify(widget!==null)
+            compare(widget.browseTools,["Cycle view","Game library options"])
+            verify(widget.handleCommand(inputManager.confirm))
+            compare(widget.queryView,"favorites")
+            verify(widget.handleCommand(inputManager.confirm))
+            compare(widget.queryView,"recent")
+            verify(widget.handleCommand(inputManager.confirm))
+            compare(widget.queryView,"all")
+            widget.optionsInHeader=true
+            compare(widget.browseTools,["Cycle view"])
+            verify(!widget.handleCommand(inputManager.navigateDown))
+            verify(widget.handleCommand(inputManager.menu))
+            compare(widget.mode,"libraryTools")
+            verify(widget.libraryTools.includes("Emulator setup"))
+            verify(widget.libraryTools.includes("Catalog backup"))
+            verify(!widget.libraryTools.includes("Previous"))
+            verify(widget.handleCommand(inputManager.back))
+            compare(widget.mode,"browse")
+        }
+        // Utility rows are gone from the page, while filters and both menu levels remain remote-operable.
+        function test_compact_music_shelf_keeps_remote_filters_and_utilities(){
+            historyClientFixture.items=[{mediaType:"song",mediaId:17,title:"Sample track"}]
+            historyClientFixture.selectedIndex=-1
+            historyClientFixture.viewKind="all"
+            historyProviderFixture.refreshes=0
+            const widget=createTemporaryObject(historyWidgetComponent,tests.parent,{
+                style:{libraryKind:"songs",libraryLayout:"list",libraryTrackRows:true,libraryMenuActions:true}
+            })
+            verify(widget!==null)
+            compare(widget.toolbarActions.map(row=>row.index),[3,4,5])
+            widget.handleCommand(inputManager.navigateRight)
+            widget.handleCommand(inputManager.confirm)
+            compare(historyClientFixture.viewKind,"recent")
+            widget.handleCommand(inputManager.navigateDown)
+            widget.handleCommand(inputManager.menu)
+            verify(widget.trackMenu)
+            for(let index=1;index<widget.detailActions.length;index++)widget.handleCommand(inputManager.navigateDown)
+            widget.handleCommand(inputManager.confirm)
+            verify(widget.shelfMenuOpen)
+            widget.handleCommand(inputManager.back)
+            verify(widget.trackMenu)
+            compare(historyClientFixture.selectedIndex,0)
+            widget.openShelfMenu()
+            widget.handleCommand(inputManager.confirm)
+            compare(historyProviderFixture.refreshes,1)
+            verify(!widget.shelfMenuOpen)
+        }
+        // Both shelves move vertically and activate the exact queue slot or saved playlist.
+        function test_queue_and_playlists_use_vertical_rows_data(){
+            return [
+                {tag:"Up Next",kind:"audioqueue",rows:[{mediaType:"song",queueIndex:3},{mediaType:"song",queueIndex:4}]},
+                {tag:"Playlists",kind:"musicplaylists",rows:[{mediaType:"playlist",playlistName:"One"},{mediaType:"playlist",playlistName:"Two"}]}
+            ]
+        }
+        function test_queue_and_playlists_use_vertical_rows(data){
+            historyClientFixture.items=data.rows
+            historyClientFixture.selectedIndex=-1
+            historyProviderFixture.activatedItem=null
+            const widget=createTemporaryObject(historyWidgetComponent,tests.parent,{
+                style:{libraryKind:data.kind,libraryLayout:"list",libraryTrackRows:true,libraryMenuActions:true}
+            })
+            verify(widget!==null)
+            if(widget.chrome)verify(widget.handleCommand(inputManager.navigateDown))
+            tryCompare(historyClientFixture,"selectedIndex",0)
+            verify(widget.handleCommand(inputManager.navigateDown))
+            compare(historyClientFixture.selectedIndex,1)
+            verify(!widget.handleCommand(inputManager.navigateLeft))
+            verify(!widget.handleCommand(inputManager.navigateRight))
+            verify(!widget.handleCommand(inputManager.navigateDown))
+            verify(widget.handleCommand(inputManager.confirm))
+            compare(historyProviderFixture.activatedItem,data.rows[1])
+            if(data.kind==="audioqueue"){
+                historyProviderFixture.activatedItem=null
+                verify(widget.handleCommand(inputManager.menu))
+                compare(widget.detailActions[0],"Play from here")
+                verify(widget.handleCommand(inputManager.confirm))
+                compare(historyProviderFixture.activatedItem,data.rows[1])
+            }
+        }
+        // The transport can be focused during playback without blocking the rows below it.
+        function test_active_transport_releases_vertical_navigation(){
+            const widget=createTemporaryObject(historyWidgetComponent,tests.parent,{style:{libraryKind:"nowplaying"}})
+            verify(widget!==null)
+            verify(widget.hasSong)
+            verify(widget.handleCommand(inputManager.navigateRight))
+            verify(!widget.handleCommand(inputManager.navigateDown))
+            verify(!widget.handleCommand(inputManager.navigateUp))
+        }
+        // An empty queue must let the next Down reach Playlists on the composed page.
+        function test_empty_queue_releases_down(){
+            historyClientFixture.items=[]
+            historyClientFixture.selectedIndex=-1
+            const widget=createTemporaryObject(historyWidgetComponent,tests.parent,{
+                style:{libraryKind:"audioqueue",libraryLayout:"list",libraryTrackRows:true,libraryMenuActions:true}
+            })
+            verify(widget!==null)
+            verify(!widget.handleCommand(inputManager.navigateDown))
+        }
         function test_headless_history_selects_first_card_after_empty_update(){
             historyClientFixture.items=[];historyClientFixture.selectedIndex=-1
             const widget=createTemporaryObject(historyWidgetComponent,tests.parent);verify(widget!==null)
@@ -487,8 +630,42 @@ Item {
             const page=editor.session.document.pages.find(p=>p.id===id).layout
             compare(page.composition.pageNavigation,"none");compare(page.components.length,1)
             compare(page.components[0].family,"page-menu");compare(editor.session.changeCount,count+1)
+            const menuPage=editor.session.model.pageModel(id)
+            const inspector=createTemporaryObject(playlistInspector,tests.parent,{
+                session:editor.session,page:menuPage,pageId:id,options:homeLayout.studioOptions,
+                appearance:menuPage.appearance,selectedIds:[page.components[0].id]
+            })
+            verify(inspector!==null)
+            inspector.activateField({tab:"Content",scope:"presentation",key:"pageMenuPages",type:"buttonList"})
+            verify(inspector.buttonDraft.includes(id))
+            for(const entry of inspector.buttonDraft.slice())if(entry!==id)inspector.toggleDraftButton(entry)
+            inspector.selected=inspector.buttonRows.length
+            inspector.handleCommand(inputManager.confirm)
+            compare(menuPage.items[0].presentation.pageMenuPages,[id])
+            verify(editor.session.undo())
             verify(editor.session.undo());compare(JSON.stringify(editor.session.document),before)
             compare(studioFixture.disk(),diskBaseline)
+        }
+        // The same component filters, reorders and activates live page identities in either orientation.
+        function test_page_menu_authored_pages_and_live_destinations(){
+            const menu=createTemporaryObject(menuComponent,tests.parent,{
+                pages:[{id:"",name:"Home"},{id:"games",name:"Games"},{id:"music",name:"Music"}],
+                activeId:"other",
+                style:{pageMenuPages:["music","removed-page","games"],pageMenuEntryStyle:"orb",
+                    layout:{mode:"column",rows:3,padding:8,gap:8}}
+            })
+            verify(menu!==null)
+            compare(menu.entries.map(page=>page.id),["music","games"])
+            menuSpy.target=menu
+            menuSpy.clear()
+            verify(menu.handleCommand(inputManager.navigateDown))
+            verify(menu.handleCommand(inputManager.confirm))
+            compare(menuSpy.signalArguments[0][0].pageId,"games")
+            menu.pages=[{id:"",name:"Home"},{id:"music",name:"My music"}]
+            compare(menu.entries.map(page=>page.name),["My music"])
+            menu.style={pageMenuPages:[],layout:{mode:"row",columns:3}}
+            verify(!menu.handleCommand(inputManager.confirm))
+            menuSpy.target=null
         }
         function test_page_menu_uses_production_home_remote_dispatch() {
             const prototype=editor.session.componentPrototype("page-menu")

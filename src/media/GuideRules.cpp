@@ -388,6 +388,7 @@ ComponentSchema::validateGuideOptionsBasics(const QVariantMap& value, QString* e
                "sourceBadges",
                "labels",
                "toolbar",
+               "toolbarAliases",
                "sources",
                "surface",
                "overlayWidth",
@@ -431,14 +432,17 @@ ComponentSchema::validateGuideToolbar(const QVariantMap& value, QString* error)
         const auto item = v.toMap();
         const auto id = item.value("id").toString();
         if (!keys(item, {"id", "label"}) ||
-            !QStringList{"now", "add", "manage", "sources", "browse", "close"}.contains(id) || seen.contains(id) ||
+            !QStringList{"now", "manage", "browse", "close"}.contains(id) || seen.contains(id) ||
             !text(item.value("label"), 60))
             return reject(error, "Invalid guide toolbar.");
         seen.insert(id);
     }
-    if (!seen.contains("now") || !seen.contains("add") || !seen.contains("manage") || !seen.contains("sources") ||
-        !seen.contains("close"))
+    if (!seen.contains("now") || !seen.contains("manage") || !seen.contains("close"))
         return reject(error, "Keep guide recovery and creation controls reachable.");
+    if (value.contains("toolbarAliases") &&
+        (value.value("toolbarAliases").metaType().id() != QMetaType::QVariantMap ||
+         value.value("toolbarAliases").toMap() != QVariantMap{{"add", "manage"}, {"sources", "manage"}}))
+        return reject(error, "Invalid Guide toolbar aliases.");
     return true;
 }
 

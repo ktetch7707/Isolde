@@ -46,7 +46,7 @@ Item {
     }
     function chooseFamily(index){
         const entry=families[index];if(!entry)return;if(entry.id==="more"){moreComponents=true;selected=0;return}family=entry.id;configuration=({});selected=0
-        if(family==="clock" || family==="page-panel"){finish(family);return}
+        if(["clock","page-panel","slideshow","looping-video"].includes(family)){finish(family);return}
         if(variants.length){view="variants";return}
         if(family==="button")view="links"
         else if(family==="shape")view="shapes"

@@ -58,7 +58,7 @@ def open_display(name):
 def send(environment, window, name):
     """Send a complete press and release to the named window, avoiding global input."""
     global _connection
-    if name not in {"Up", "Down", "Left", "Right", "Return"} or not re.fullmatch(r"0x[0-9a-f]+", window, re.I):
+    if name not in {"Up", "Down", "Left", "Right", "Return", "Home", "Escape"} or not re.fullmatch(r"0x[0-9a-f]+", window, re.I):
         raise ValueError("Invalid remote acceptance input")
     if _connection is None:
         _connection = open_display(environment["DISPLAY"])

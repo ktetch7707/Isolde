@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QSysInfo>
 #include "KodiService.h"
 #include "MediaGrants.h"
 #include "sessions/NativeSandbox.h"
@@ -79,12 +80,21 @@ KodiService::capabilityInventory() const
 isValidCapabilityItem(const QJsonObject& row)
 {
     const auto id = row["id"].toString();
-    if (row.size() != 4 || id.isEmpty() || id.size() > 64 || row["name"].toString().isEmpty() ||
+    if (id.isEmpty() || id.size() > 64 || row["name"].toString().isEmpty() ||
         row["name"].toString().size() > 160 || row["description"].toString().isEmpty() ||
         row["description"].toString().size() > 2048 ||
+        !QStringList{"nav", "action", "toggle", "info", "list"}.contains(row["type"].toString()) ||
+        !QStringList{"profile"}.contains(row["scope"].toString()) ||
         !QStringList{"sources", "folders", "videoscan", "musicscan", "playback", "import", "restart", "none"}
-             .contains(row["route"].toString()))
+             .contains(row["route"].toString()) ||
+        !QStringList{"open", "scan", "toggle", "read", "configure"}.contains(row["allowedAction"].toString()))
         return false;
+    const auto choices = row["choices"].toArray();
+    for (const auto& choice : choices)
+    {
+        if (!choice.isString() || choice.toString().isEmpty() || choice.toString().size() > 80)
+            return false;
+    }
     return true;
 }
 
@@ -104,7 +114,7 @@ KodiService::libraryViews() const
     {
         const auto row = item.toObject();
         const auto kind = row["kind"].toString();
-        if (row.size() != 3 || !QStringList{"movies", "shows", "albums"}.contains(kind) || kinds.contains(kind) ||
+        if (row.size() != 3 || !QStringList{"movies", "shows", "albums", "musicvideos", "pictures", "watched", "browse-options", "sets", "artists", "musicgenres", "nodes", "node-create"}.contains(kind) || kinds.contains(kind) ||
             row["name"].toString().isEmpty() || row["name"].toString().size() > 160 ||
             !QStringList{"primary", "trailing"}.contains(row["position"].toString()))
             return {};
@@ -609,6 +619,19 @@ KodiService::resetAlwaysPlayLocally()
 }
 
 void
+KodiService::invalidateProfileGeneration()
+{
+    // Invalidates the profile generation counter so QML bindings can detect a
+    // profile switch during a write/reconnect cycle. Reloads confirmed state on
+    // the new generation before any settings action proceeds.
+    ++m_profileGeneration;
+    m_status = "Profile switched. Reconnecting with new generation.";
+    emit profileGenerationChanged();
+    emit changed();
+    markReady();
+}
+
+void
 KodiService::markReady()
 {
     if (m_ready || m_process.state() != QProcess::Running)
@@ -821,13 +844,14 @@ KodiService::setupKeymaps(const QString& originalKeys, const QString& runtimeKey
         "<keymap><global><keyboard><home>NotifyAll(Isolde,home)</home><h>NotifyAll(Isolde,home)</h></keyboard></global>"
         "<FullscreenVideo><keyboard><escape>NotifyAll(Isolde,stop)</escape><backspace>NotifyAll(Isolde,stop)</"
         "backspace>"
-        "<return>NotifyAll(Isolde,options)</return><space>NotifyAll(Isolde,pause)</space>"
+        "<return>NotifyAll(Isolde,options)</return><enter>NotifyAll(Isolde,options)</enter><space>NotifyAll(Isolde,pause)</space>"
         "<left>NotifyAll(Isolde,backward)</left><right>NotifyAll(Isolde,forward)</right>"
         "<up>NotifyAll(Isolde,channel-previous)</up><down>NotifyAll(Isolde,channel-next)</down>"
         "<menu>NotifyAll(Isolde,options)</menu><m>NotifyAll(Isolde,options)</m>"
+        "<return mod=\"longpress\">NotifyAll(Isolde,options)</return><enter mod=\"longpress\">NotifyAll(Isolde,options)</enter>"
         "</keyboard></FullscreenVideo>"
         "<VideoOSD><keyboard><escape>NotifyAll(Isolde,stop)</escape><backspace>NotifyAll(Isolde,stop)</backspace>"
-        "<return>NotifyAll(Isolde,options)</return><space>NotifyAll(Isolde,pause)</space>"
+        "<return>NotifyAll(Isolde,options)</return><enter>NotifyAll(Isolde,options)</enter><space>NotifyAll(Isolde,pause)</space>"
         "<left>NotifyAll(Isolde,backward)</left><right>NotifyAll(Isolde,forward)</right>"
         "<up>NotifyAll(Isolde,channel-previous)</up><down>NotifyAll(Isolde,channel-next)</down>"
         "<menu>NotifyAll(Isolde,options)</menu><m>NotifyAll(Isolde,options)</m>"
@@ -847,7 +871,7 @@ QStringList
 KodiService::buildSandboxExtras(const QString& addonsOverlay, const QString& overlayPath,
                                 const QStringList& libraryFolders)
 {
-    const QStringList extra{
+    QStringList extra{
         "--ro-bind",
         "/usr/share/kodi/addons",
         "/run/isolde-original-addons",
@@ -866,6 +890,16 @@ KodiService::buildSandboxExtras(const QString& addonsOverlay, const QString& ove
         "--setenv",
         "ISOLDE_LIBRARY_ROOTS",
         QString::fromUtf8(QJsonDocument::fromVariant(libraryFolders).toJson(QJsonDocument::Compact))};
+    // The managed binary lives in /opt, while distro binary add-ons stay in the system library tree.
+    const QString distroKodi = "/usr/lib/" + QSysInfo::buildCpuArchitecture() + "-linux-gnu/kodi";
+    for (const auto& directory : {distroKodi, QString("/usr/lib/kodi")})
+    {
+        if (!QDir(directory + "/addons").exists())
+            continue;
+        extra.append({"--setenv", "KODI_BIN_HOME", directory,
+                      "--setenv", "KODI_BINADDON_PATH", directory + "/addons/"});
+        break;
+    }
     return extra;
 }
 

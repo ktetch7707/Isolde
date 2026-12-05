@@ -19,6 +19,8 @@ prompt, then launch Isolde from the applications menu. It must not replace the
 operating system, change login settings, or start automatically without consent.
 An appliance image remains a separate future option.
 
+See [Install on an existing Ubuntu desktop](user-setup.md#install-on-an-existing-ubuntu-desktop) for the graphical install steps.
+
 **This experience is not ready to ship.** There is no published, verified
 desktop package yet, and the package builder below has not been validated on a
 clean Ubuntu 26.04 desktop. The existing commands are for developers/pilots,
@@ -49,6 +51,23 @@ python3 tools/install-appliance.py install --startup
 Only the dependency action needs administrator privileges. The installation action configures CMake, builds, runs all tests, stages a complete payload, and then atomically selects a content-addressed application release. A failed build or test does not activate a release. It preserves existing Isolde profiles/settings and does not stop a running instance. Internet/package repositories are needed for missing dependencies; existing local capabilities do not require internet afterward.
 
 Default location: `~/.local/share/isolde-appliance`. The executable is `current/bin/isolde`. Optional `--startup` installs a regular-user systemd service and desktop autostart entry. It starts at **graphical login**, not before login, and restarts a failed/exited interface after five seconds. Three starts within a minute is the limit, preventing an endless rapid crash loop. Repeated failure opens the independent **Isolde Recovery** screen: Retry clears the restart limit and starts Isolde; Use previous release requires a second confirmation before switching and starting it. Missing/invalid previous releases are disabled. The service stops its entire process group on shutdown. Logs: `journalctl --user -u isolde.service` and `journalctl --user -u isolde-recovery.service`.
+
+### Install the appliance once and update from Settings
+
+Use the per-user appliance installation on Ubuntu 26.04 for this workflow.
+It uses a stable launcher that follows the selected application release.
+When a newer signed appliance release is available, open **Settings → System
+→ Software Updates**, choose **Check for updates**, then **Install update**.
+Restart Isolde to run the new version. Updating this way leaves the OS and
+profile data in place and keeps the previous application release available
+for rollback.
+
+Publish a release tag that matches `VERSION` and is newer than the installed
+version. The release workflow requires the signing secret that matches the
+public key already trusted by the installation. Publish the appliance
+archive and its signature together with the signed update manifest. Confirm
+the published channel with an older installed appliance before relying on
+it for routine updates.
 
 Recovery uses a separate Qt Quick executable without loading Isolde's profiles, app catalog, sessions, or Chromium. Its executable is pinned to the release installed with startup configuration, so rolling back to an older app without recovery support does not remove the recovery UI. Actions share the installer lock and reject release switching while Isolde is running. Recovery itself does not auto-restart indefinitely. This covers application failures, not compositor/OS crashes, missing shared Qt libraries, a broken recovery executable, or storage failure. Those still require an OS recovery path. It is not a factory reset or data-migration rollback.
 

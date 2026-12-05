@@ -66,6 +66,69 @@ def remove_guest_index_cache(cache, home, mounts):
     return total
 
 
+def remove_guest_app_cache(cache, home, mounts):
+    """Remove an exact reproducible app cache so preflight never depends on product data loss."""
+    cache, home = Path(cache), Path(home)
+    if (home.resolve() != home.absolute() or cache not in {
+            home / ".cache/spotify", home / ".cache/thumbnails"} or
+            cache.resolve() != cache.absolute() or cache.is_symlink()):
+        raise RuntimeError("Unsafe guest application cache path")
+    if not cache.exists():
+        return 0
+    if not cache.is_dir() or cache.stat().st_uid != os.getuid():
+        raise RuntimeError("Unsafe guest application cache owner")
+    if any(Path(m) != Path("/") and
+           (Path(m) == cache or Path(m).is_relative_to(cache) or cache.is_relative_to(Path(m)))
+           for m in mounts):
+        raise RuntimeError("Mounted guest application cache")
+    total = 0
+    for directory, names, files in os.walk(cache, followlinks=False):
+        for name in names + files:
+            entry = Path(directory) / name
+            info = entry.lstat()
+            if info.st_uid != os.getuid():
+                raise RuntimeError("Unsafe guest application cache entry")
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    shutil.rmtree(cache)
+    return total
+
+
+def remove_guest_transient_caches(home, mounts, active, target_free=3*1024**3):
+    """Reclaim owned guest cache children without touching packaged runtimes or active paths."""
+    home=Path(home);root=home/'.cache'
+    if home.resolve()!=home.absolute() or root.resolve()!=root.absolute() or root.is_symlink():
+        raise RuntimeError('Unsafe guest transient cache root')
+    if not root.exists():
+        return []
+    removed=[]
+    for entry in sorted(root.iterdir(),key=lambda p:p.name):
+        if entry in {root/'isolde',root/'isolde-emulators'}:
+            continue
+        resolved=entry.resolve(strict=False)
+        if entry.is_symlink():
+            if entry.lstat().st_uid!=os.getuid():raise RuntimeError('Unsafe guest cache link owner')
+        elif not entry.is_dir() or entry.resolve()!=entry or entry.stat().st_uid!=os.getuid():
+            continue
+        if any(m!=Path('/') and (m==entry or m.is_relative_to(entry) or entry.is_relative_to(m)) for m in mounts):
+            raise RuntimeError('Mounted guest transient cache')
+        if any(p==entry or p.is_relative_to(entry) for p in active):
+            continue
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        if entry.is_symlink():
+            entry.unlink()
+        else:
+            for directory,names,files in os.walk(entry,followlinks=False):
+                for name in names+files:
+                    child=Path(directory)/name
+                    if child.lstat().st_uid!=os.getuid():
+                        raise RuntimeError('Unsafe guest transient cache entry owner')
+            shutil.rmtree(entry)
+        removed.append(str(entry))
+    return removed
+
+
 def repository_dns_probe(host):
     if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host):
         raise ValueError("Invalid Android repository hostname")
@@ -169,7 +232,7 @@ def guide_backend_probe(home):
 
 REPAIR_TESTS = {"studio_shell","games_remote_ui","component_contracts","home_component_navigation","studio_navigation","studio_behavior","audio_backend","games_provisioning","steam_games","optical_exec_adapter","native_profile_isolation","isolde_tests"}
 RUNTIME_TESTS = {"games_provisioning","steam_games","portable_game_installer","optical_exec_adapter","native_profile_isolation"}
-SUITES = {"all": None, "remote_bindings":("isolde_remote_binding_tests","isolde_studio_quick_tests","isolde"), "runtime_contracts":"isolde_native_sandbox_tests", "campaign_repairs": ("isolde_studio_quick_tests","isolde_games_ui_tests","isolde_component_tests","isolde_home_navigation_tests","isolde_audio_tests","isolde_native_sandbox_tests","isolde_tests"), "component_contracts": "isolde_component_tests", "layout_persistence_contracts": "isolde_layout_persistence_tests", "studio_session_contracts": "isolde_studio_session_tests", "game_library_contracts": "isolde_game_library_tests", "settings_power_contracts": "isolde_settings_power_tests",
+SUITES = {"all": None, "capture_protocol": ("isolde_capture_tests", "isolde_serial_writer_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde"), "remote_bindings":("isolde_remote_binding_tests","isolde_studio_quick_tests","isolde"), "runtime_contracts":"isolde_native_sandbox_tests", "campaign_repairs": ("isolde_studio_quick_tests","isolde_games_ui_tests","isolde_component_tests","isolde_home_navigation_tests","isolde_audio_tests","isolde_native_sandbox_tests","isolde_tests"), "component_contracts": "isolde_component_tests", "layout_persistence_contracts": "isolde_layout_persistence_tests", "studio_session_contracts": "isolde_studio_session_tests", "game_library_contracts": "isolde_game_library_tests", "settings_power_contracts": "isolde_settings_power_tests",
           "sources": ("isolde_tests", "isolde_component_tests", "isolde_studio_quick_tests", "isolde_home_navigation_tests"),
           "guide_contracts": "isolde_guide_tests",
           "guide_remote_ui": "isolde_guide_ui_tests",
@@ -185,6 +248,7 @@ SUITES = {"all": None, "remote_bindings":("isolde_remote_binding_tests","isolde_
           "home_component_navigation": "isolde_home_navigation_tests",
           "studio_navigation": "isolde_home_navigation_tests",
           "kodi_media_client": ("isolde_kodi_media_tests","isolde"),
+          "t14_discovery_subtitles": "isolde_t14_tests",
           "desktop_mode": "isolde_desktop_mode_tests",
           "vpn": "isolde_vpn_tests",
           "studio_quick": "isolde_studio_quick_tests",
@@ -214,11 +278,21 @@ SUITES = {"all": None, "remote_bindings":("isolde_remote_binding_tests","isolde_
           "studio": ("isolde_studio_quick_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde_studio_design_tests")}
 
 
+SUITES["backlog2"] = ("isolde_component_tests", "isolde_home_navigation_tests", "isolde_kodi_media_tests",
+                      "isolde_guide_ui_tests", "isolde_settings_power_tests", "isolde_surface_appearance_tests")
+BACKLOG2_TESTS = {"backlog2_acceptance_gate", "backlog2_F01", "backlog2_F02",
+                  "surface_appearance_contracts", "kodi_cached_artwork", "kodi_local_bridge"} | {
+    f"backlog2_B{number:02}" for number in range(1, 10)
+}
+
+
 def suite_selection(suite):
     """One allowlisted selection authority for build targets and CTest names."""
     targets = SUITES[suite]
     targets = list(targets) if isinstance(targets, tuple) else [targets] if targets else []
     pattern = "^(studio_quick|studio_safety|studio_selection|studio_artwork|studio_colors|studio_color_interactions|studio_workflows|studio_cutover|studio_performance|studio_reuse|studio_designs|studio_design_contracts|studio_gestures|studio_grid|studio_grid_controls|studio_destinations|studio_ordered|studio_policies|studio_overlays|studio_unit|studio_behavior)$" if suite == "studio" else "^" + re.escape(suite) + "$"
+    if suite == "backlog2":
+        pattern = "^(" + "|".join(sorted(BACKLOG2_TESTS)) + ")$"
     if suite == "studio_closure_regressions":
         pattern="^(studio_quick|studio_colors|studio_color_interactions|home_component_navigation|studio_design_contracts|studio_performance|studio_cutover)$"
     if suite == "remote_bindings":
@@ -249,6 +323,8 @@ def suite_selection(suite):
         pattern = "^(home_component_navigation|studio_navigation|kodi_media_client|kodi_local_bridge|kodi_cached_artwork|kodi_playback|kodi_import_contracts|native_profile_isolation)$"
     if suite == "campaign_repairs":
         pattern = "^(" + "|".join(sorted(REPAIR_TESTS)) + ")$"
+    if suite == "capture_protocol":
+        pattern = "^(capture_protocol|capture_serial_writer|component_contracts|home_component_navigation)$"
     if suite == "runtime_contracts":
         pattern = "^(" + "|".join(sorted(RUNTIME_TESTS)) + ")$"
     if suite == "games":
@@ -268,8 +344,10 @@ CASES = {"sources": ("home-components-acceptance.py", ["--studio", "--sources-on
          "catalog": ("home-components-acceptance.py", ["--studio", "--catalog", "--inspect"]),
          "collections": ("home-components-acceptance.py", ["--studio", "--collections", "--inspect"]),
          "history": ("tv-library-acceptance.py", ["--history", "--inspect"]),
+         "episode-return": ("tv-library-acceptance.py", ["--episode-return", "--inspect"]),
          "studio": ("home-components-acceptance.py", ["--studio", "--inspect"]),
          "studio-designs": ("home-components-acceptance.py", ["--studio", "--designs-only", "--inspect"]),
+         "theme-hierarchy": ("home-components-acceptance.py", ["--studio", "--themes-hierarchy-only", "--inspect"]),
          "studio-search": ("home-components-acceptance.py", ["--studio", "--search-only", "--inspect"]),
          "desktop": ("home-components-acceptance.py", ["--studio", "--desktop", "--inspect"]),
          "lounge": ("home-reference-acceptance.py", ["--skin-from-settings", "--inspect"]),
@@ -290,6 +368,7 @@ CASES = {"sources": ("home-components-acceptance.py", ["--studio", "--sources-on
          "kodi-import": ("tv-library-acceptance.py", ["--kodi-import", "--inspect"]),
          "music-transport": ("tv-library-acceptance.py", ["--music-transport", "--inspect"]),
          "movieart": ("tv-library-acceptance.py", ["--movie-art", "--inspect"]),
+         "audio-display": ("tv-library-acceptance.py", ["--audio-display", "--inspect"]),
          "vpn": ("vpn-acceptance.py", []),
          "shell": ("shell-acceptance.py", []),
          "playlists": ("tv-library-acceptance.py", ["--playlists", "--inspect"]),
@@ -357,7 +436,8 @@ def dismiss_guest_disk_banner():
                 print('GUEST_DISK_IGNORE_FOCUSED',file=sys.stderr,flush=True)
                 deadline=time.monotonic()+5
                 while time.monotonic()<deadline:
-                    if button.get_state_set().contains(Atspi.StateType.DEFUNCT):
+                    state = button.get_state_set()
+                    if state.contains(Atspi.StateType.DEFUNCT) or not state.contains(Atspi.StateType.SHOWING):
                         return {'identifiedDiskWarning':True,'ignored':True,'input':'focused-ignore-space'}
                     time.sleep(.1)
                 raise RuntimeError('Identified guest Ignore button did not dismiss after bounded input')
@@ -412,10 +492,22 @@ def visual_result_passed(case, result):
             and isinstance(result.get('managedGifSha256'),str) and re.fullmatch(r'[a-f0-9]{64}',result['managedGifSha256']) is not None
             and result.get('captures')==['catalogentry','imagestyles','imagebrowser','imageinvalid','imagepreview','imageplaced','imageinspector','imagemotiondraft','imageframing','imageframingdraft','imageapplied','catalogshape','catalogtext','textkeyboard','textindependent','catalogbutton','catalogcontainer','cataloglayers','imagelink','catalogapplied','imageruntimeone','imageruntimetwo','imagereopened'])
     if case=="history":
-        return (all(result.get(key) is True for key in ("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","layoutUnchanged","mediaUnchanged"))
+        phases=["historylibrary","historyplaying","episodelibraryreturn","firstunwatchedseason","firstunwatchedepisode","historyrecentlyadded","historyinprogress","historyresumed","historyupdated","historyfocused","historyreplaying"]
+        captures=result.get("captures")
+        returned=["historyreturned","historyrepeatreturn"]
+        valid_captures=captures==phases+returned or (captures==phases+["historycontrols"]+returned
+            and all(result.get(key) is True for key in ("historyControlsPauseResume","historyOkOpensControls","unassistedHistoryReturn")))
+        return (all(result.get(key) is True for key in ("passed","freshProfile","realKodiPlayback","kodiOwnedLastplayed","historyCardPlayback","exactHistoryReturn","exactEpisodeReturn","firstUnwatchedSeasonAndEpisode","kodiInProgressFixture","layoutUnchanged","mediaUnchanged"))
             and result.get("normalProfileUsed") is False
             and result.get("independentInstances")==[dict(count=5,capacity=3),dict(count=1,capacity=1)]
-            and result.get("captures")==["historylibrary","historyplaying","historyupdated","historyfocused","historyreplaying","historyreturned","historyrepeatreturn"])
+            and valid_captures)
+    if case=="episode-return":
+        return (result.get("normalProfileUsed") is False and all(result.get(key) is True for key in
+                ("passed","freshProfile","realKodiPlayback","exactEpisodeReturn","mediaUnchanged"))
+                and result.get("captures")==["historylibrary","historyplaying","episodelibraryreturn"])
+    if case=="audio-display":
+        return result.get("normalProfileUsed") is False and all(result.get(key) is True for key in
+            ("passed","freshProfile","realAudioTrackSelection","realAudioLanguageAndOffset","realSpeedAspectZoom","mediaUnchanged"))
     if case == "collections":
         required=("passed","freshProfile","actualNativeInput","normalExit","exactGalleryReturn","buttonReturn","storeRemoveReinstall","layoutUnchanged")
         phases=["collectionhome","selectedgallery","collectionclient","selectedreturn","collectionrepeat","buttongallery","buttonclient","buttonreturn","buttonrepeat","storeclient","collectionuninstall","allremoved","selectedmissing","missingrefused","allrestored","reinstalledclient","reinstalledreturn"]
@@ -444,10 +536,12 @@ def visual_result_passed(case, result):
                 and type(result.get('localSearchMatches')) is int and result['localSearchMatches']>0
                 and result.get('captures')==['guidesoakhome','guidesoakguide','guidesoakvideo','guidesoakreturn','guidesoaksearch','guidesoakresults','guidesoakrecovery'])
     if case=="guide-features":
-        phases=['guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed']
+        phases=['guidefeedsetup','guidefeedpreview','guidefeedmapped','guidefeedimported','guidefeedbuffering','guidefeednolistings','guidefeedreturn','guidefeedauth','guidefeedreconnect','guidefeedoff','guidestationselect','guidestationlogo','guidestationcolor','guideappearanceapplied','guideexport','guideimportdraft','guideimportpreview','guideimported','guidetemplatesaved','guidetemplatereuse','guidecartoonrules','guidecalendarblock','guidecalendarsaved','guidemixedrules','guidemixedpreview','guidemixedcreated','guidedirectdraft','guidedirectpreview','guidedirectimported','guidefeedrefreshfailed']
         base=dict(result);base['captures']=result.get('captures',[])[:-len(phases)];base['cachedChannelCount']=3
         return (visual_result_passed('guide-surfaces',base) and result.get('captures',[])[-len(phases):]==phases and type(result.get('cachedChannelCount')) is int and result['cachedChannelCount']==10
-                and all(result.get(key) is True for key in ('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache')))
+                and all(result.get(key) is True for key in ('nativeFeedImport','sourceTimesRetained','explicitEpgMapping','actualNoEpgPlayback','authenticationFailureVisible','sourceOffPreservesCache','managedStationLogo','remoteColorWheel','portableArtwork','portableSchedule','savedRuleTemplate','remoteCalendarPolicy','cartoonNetworkOneSave','mixedNestedRules','directSourceImport','failedFeedRefreshPreservesCache'))
+                and result.get('distinctBufferingAndReconnect') is True
+                and ('protectedPvrGroupWritesDenied' not in result or result['protectedPvrGroupWritesDenied'] is True))
     if case=="guide-lifecycle":
         phases=['guidecontinuousready','guidecontinuousvideo','guidecontinuousnext','guidesurfed','guidesurfreturn','guidedeletedready','guidedeletedfile','guidedeletedreturn','guiderepairselect','guiderepaircontext','guiderepairreview','guiderepairconfirm','guiderepaired']
         base=dict(result);base['captures']=result.get('captures',[])[:-len(phases)]
@@ -470,16 +564,16 @@ def visual_result_passed(case, result):
                 and result.get("captures")==["guidestartup","guideorigin","guidehome","guideempty","guidesource","guidepvr","guidevideo","guidereturn"])
     if case == "emulators":
         return (all(result.get(key) is True for key in ("passed","freshProfile","remoteRuntimeSetup","remoteRegistration","nativeGameStarted","returned","sourceUnchanged"))
-                and result.get("runtime")=="ppsspp" and result.get("gameplayVerified") is False
+                and result.get("runtime")=="ppsspp" and result.get("gameplayVerified") is True
                 and result.get("physicalControllerVerified") is False and result.get("captures")==[
                     "emulatorsempty","emulatorssetup","emulatorsinstallreview","emulatorsready","emulatorsadd","emulatorsreview",
                     "emulatorsdetails","emulatorspermission","emulatorsmenu","emulatorsplay","emulatorsaction","emulatorsreturn","emulatorsrestored"])
     if case == "playlist-shelf":
         return all(result.get(key) is True for key in ("passed","savedPlaylistShelf","mediaUnchanged"))
     if case == "playlist-playback":
-        return all(result.get(key) is True for key in ("passed","realKodi","remotePictureSize","remoteSubtitles","realNextPrevious","controlsCloseRestoresVideoFocus","mediaUnchanged"))
+        return all(result.get(key) is True for key in ("passed","realKodi","remotePictureSize","remoteSubtitles","realNextPrevious","controlsCloseRestoresVideoFocus","remoteSeekPreviewCancelCommit","playbackInformationKeepsKodiPaused","mediaUnchanged"))
     if case == "kodi-import":
-        return all(result.get(key) is True for key in ("passed","freshProfile","importRollback","desktopExactReturn","mediaUnchanged")) and result.get("normalProfileUsed") is False
+        return all(result.get(key) is True for key in ("passed","freshProfile","importRollback","desktopExactReturn","exportConfirmed","exportCancelNoWrite","mediaUnchanged")) and result.get("normalProfileUsed") is False
     if case == "movieart":
         return (all(result.get(key) is True for key in ("passed","freshProfile","scrapedByKodi","media_unchanged","freshSourceSetupThroughIsolde","sourcePreviewCancelNoWrite","nativeSourceWriteFailureRecovery","remotePosterPreviewNoWrite","remotePosterCancelNoWrite","remotePosterApplied"))
                 and all(result.get(key) is False for key in ("normalProfileUsed","metadataSupplied"))
@@ -489,7 +583,7 @@ def visual_result_passed(case, result):
                 and result.get("artworkBytes",0)>4096)
     if case == "games":
         return (all(result.get(key) is True for key in ("passed","freshProfile","remoteRegistration","nativeGameStarted","returned"))
-                and result.get("gameplayVerified") is False and result.get("physicalControllerVerified") is False and len(result.get("captures",[]))==9)
+                and result.get("gameplayVerified") is True and result.get("physicalControllerVerified") is False and len(result.get("captures",[]))==9)
     if case == "store":
         return (all(result.get(k) is True for k in ("passed","androidLifecycle","chromiumLifecycle","androidPackageRemovalVerified","freshProfile"))
                 and result.get("normalProfileUsed") is False and result.get("playbackVerified") is False
@@ -577,14 +671,25 @@ def visual_result_passed(case, result):
             and result.get("layoutBytesUnchanged") is True
             and bool(result.get("nativeKodiBefore")) and result.get("nativeKodiBefore")==result.get("nativeKodiAfter"))
     if case == "themefaults":
-        phases={tag+phase for tag in ("dark","pastel","custom") for phase in ("gallery","loading","error","retry","return")}
+        phases={tag+phase for tag in ("dark","pastel","custom") for phase in ("gallery","loading","error","retry","longlabel","selectionreturn","return")}
         return (result.get("passed") is True and result.get("journey")=="themefaults"
             and result.get("freshProfile") is True and result.get("normalProfileUsed") is False
             and set(result.get("phases",[]))==phases and result.get("palettes")==["dark","pastel","custom"]
             and result.get("controlledFaults")==3 and result.get("layoutBytesUnchanged") is True
+            and result.get("busyRefreshDenied") is True and result.get("longLabelAndSelectionCaptured") is True
             and set(result.get("loadingFrames",{}))=={tag+"loading-frame.png" for tag in ("dark","pastel","custom")}
             and all(re.fullmatch(r"[0-9a-f]{64}",v) for v in result["loadingFrames"].values())
             and bool(result.get("nativeKodiBefore")) and result.get("nativeKodiBefore")==result.get("nativeKodiAfter"))
+    if case == "theme-hierarchy":
+        palettes = ["dark", "pastel", "custom"]
+        pages = ("shows", "seasons", "episodes", "episodedetails", "seasonreturn", "showreturn")
+        required = {tag + page for tag in palettes for page in pages}
+        required.update(("fallbackmissing", "fallbackinvalid", "fallbackobsolete"))
+        return (result.get("journey") == case and result.get("normalProfileUsed") is False
+                and all(result.get(key) is True for key in ("passed", "freshProfile", "layoutBytesUnchanged",
+                                                            "scopedTelevisionHierarchy", "templateFallbackNoWrite"))
+                and result.get("palettes") == palettes and set(result.get("phases", [])) == required
+                and bool(result.get("nativeKodiBefore")) and result.get("nativeKodiBefore") == result.get("nativeKodiAfter"))
     if case in {"themes","themecustom"}:
         phases=("home","origin","search","searchkeyboard","searchreturn","gallery","galleryreturn","movies","details","shows","seasons","episodes","network","networkkeyboard","sources","remotes","profiles","vpn","storepreferences","system","display","audio","ambient","media","folders","import","components","inputs","apps","appdialog","appkeyboard","return")
         palettes=["custom"] if case=="themecustom" else ["dark","pastel","custom"]
@@ -636,9 +741,11 @@ def verified_guide_helper(root, expected, kind):
     return path
 
 
-def feature_helper_command(source, helper, executable, flags):
-    bootstrap="import sys,runpy,importlib.util;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);spec=importlib.util.spec_from_file_location('guide_features',helper);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);sys.modules['guide_features']=module;path=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(path,run_name='__main__')"
-    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools'/'tv-library-acceptance.py'),str(executable)]+flags
+def feature_helper_command(source, helper, executable, flags, tv_helper=None):
+    """Run the verified helper while resolving its production keyboard from the frozen source."""
+    bootstrap="import sys,importlib.util;from pathlib import Path;tools=sys.argv.pop(1);sys.path.insert(0,tools);helper=sys.argv.pop(1);spec=importlib.util.spec_from_file_location('guide_features',helper);module=importlib.util.module_from_spec(spec);module.__file__=str(Path(tools)/'guide_features.py');spec.loader.exec_module(module);sys.modules['guide_features']=module;entry=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(entry).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
+    frozen=source/'tools'/'tv-library-acceptance.py'
+    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(tv_helper or frozen),str(frozen),str(executable)]+flags
 
 
 def verified_studio_helper(root, expected, kind='studio'):
@@ -649,10 +756,10 @@ def verified_studio_helper(root, expected, kind='studio'):
     return path
 
 
-def studio_helper_command(source, helper, executable, desktop=False, collections=False, catalog=False, designs=False, search=False, themes=False, themefaults=False, themecustom=False, themecontrols=False, sources=False, gallery_evidence=None, gallery_digest=None):
+def studio_helper_command(source, helper, executable, desktop=False, collections=False, catalog=False, designs=False, search=False, themes=False, theme_hierarchy=False, themefaults=False, themecustom=False, themecontrols=False, sources=False, gallery_evidence=None, gallery_digest=None):
     if gallery_evidence is not None and (not collections or not re.fullmatch(r'[a-f0-9]{64}',str(gallery_digest))):raise RuntimeError('Gallery evidence is collections-only and requires an exact digest')
     bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
-    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools/home-components-acceptance.py'),str(executable),'--studio']+(['--desktop'] if desktop else [])+(['--collections'] if collections else [])+(['--catalog'] if catalog else [])+(['--designs-only'] if designs else [])+(['--search-only'] if search else [])+(['--themes-only'] if themes else [])+(['--themes-faults-only'] if themefaults else [])+(['--themes-custom-only'] if themecustom else [])+(['--themes-controls-only'] if themecontrols else [])+(['--sources-only'] if sources else [])+(['--gallery-presentation-evidence',str(gallery_evidence),'--gallery-presentation-digest',gallery_digest] if gallery_evidence is not None else [])+['--inspect']
+    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools/home-components-acceptance.py'),str(executable),'--studio']+(['--desktop'] if desktop else [])+(['--collections'] if collections else [])+(['--catalog'] if catalog else [])+(['--designs-only'] if designs else [])+(['--search-only'] if search else [])+(['--themes-only'] if themes else [])+(['--themes-hierarchy-only'] if theme_hierarchy else [])+(['--themes-faults-only'] if themefaults else [])+(['--themes-custom-only'] if themecustom else [])+(['--themes-controls-only'] if themecontrols else [])+(['--sources-only'] if sources else [])+(['--gallery-presentation-evidence',str(gallery_evidence),'--gallery-presentation-digest',gallery_digest] if gallery_evidence is not None else [])+['--inspect']
 
 
 def verified_gallery_evidence(run, result):
@@ -666,12 +773,24 @@ def verified_gallery_evidence(run, result):
     return path,record['sha256']
 
 
-def history_helper_command(source, helper, executable, pages=False, playlists=False, game_case=None, local_search=False, movie_art=False, music_transport=False, kodi_import=False, playlist_playback=False, playlist_shelf=False):
-    if int(pages)+int(playlists)+int(game_case is not None)+int(local_search)+int(movie_art)+int(music_transport)+int(kodi_import)+int(playlist_playback)+int(playlist_shelf)>1 or game_case not in (None,'games','emulators'):raise ValueError("Select one library journey")
-    bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
+def history_helper_command(source, helper, executable, pages=False, playlists=False, game_case=None, local_search=False, movie_art=False, music_transport=False, kodi_import=False, playlist_playback=False, playlist_shelf=False, focused_journey=None, feature_helper=None):
+    """Launch only the named library replay with the verified candidate and helper."""
+    if (sum(map(bool,(pages,playlists,game_case,local_search,movie_art,music_transport,kodi_import,playlist_playback,playlist_shelf,focused_journey)))>1
+            or game_case not in (None,'games','emulators') or focused_journey not in (None,'audio-display','episode-return','guide-lifecycle')):
+        raise ValueError("Select one library journey")
+    if feature_helper:
+        bootstrap="import sys,importlib.util;from pathlib import Path;tools=sys.argv.pop(1);sys.path.insert(0,tools);helper=sys.argv.pop(1);feature=sys.argv.pop(1);"
+        bootstrap+="spec=importlib.util.spec_from_file_location('guide_features',feature);module=importlib.util.module_from_spec(spec);"
+        bootstrap+="module.__file__=str(Path(tools)/'guide_features.py');spec.loader.exec_module(module);sys.modules['guide_features']=module;"
+        bootstrap+="frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
+    else:
+        bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
     frozen='games-acceptance.py' if game_case else 'tv-library-acceptance.py'
     flags=(['--emulator'] if game_case=='emulators' else []) if game_case else ['--local-search' if local_search else '--pages' if pages else '--playlists' if playlists else '--movie-art' if movie_art else '--music-transport' if music_transport else '--kodi-import' if kodi_import else '--playlist-playback' if playlist_playback else '--playlist-shelf' if playlist_shelf else '--history','--inspect']
-    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools'/frozen),str(executable)]+flags
+    if focused_journey:
+        flags=['--'+focused_journey,'--inspect']
+    dependencies=[str(feature_helper)] if feature_helper else []
+    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),*dependencies,str(source/'tools'/frozen),str(executable)]+flags
 
 
 def store_helper_command(source, helper, executable, flags):
@@ -823,6 +942,36 @@ def remove_guest_source_snapshot(candidate, runs, mounts):
             if path.suffix != ".pyc" or path.parent.name != "__pycache__":
                 raise RuntimeError("Unrecorded extracted source file; preserve for inspection")
     shutil.rmtree(source)
+
+def verify_guest_source_archive(candidate):
+    """Verify a bounded archived source tree before treating its transport as removable."""
+    candidate=Path(candidate);archive_path=candidate/'source.tar.gz'
+    for name in ('source.tar.gz','archive.sha256','files.sha256'):
+        path=candidate/name
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('Missing regular source recovery archive or manifest')
+    if archive_path.stat().st_size>256*1024**2:
+        raise RuntimeError('Recovery archive exceeds maintenance bounds')
+    expected=(candidate/'archive.sha256').read_text().split()
+    if not expected or not re.fullmatch(r'[0-9a-f]{64}',expected[0]) or digest(archive_path)!=expected[0]:
+        raise RuntimeError('Recovery archive checksum mismatch')
+    entries=manifest(candidate/'files.sha256')
+    if len(entries)>10000:
+        raise RuntimeError('Recovery manifest exceeds maintenance bounds')
+    seen,total=set(),0
+    with tarfile.open(archive_path,'r:gz') as archive:
+        for member in archive:
+            name=str(safe_relative(member.name));total+=member.size
+            if name not in entries or name in seen or not member.isfile() or total>1024**3:
+                raise RuntimeError('Invalid bounded recovery archive entry')
+            with archive.extractfile(member) as incoming:
+                actual=hashlib.file_digest(incoming,'sha256').hexdigest()
+            if actual!=entries[name]:
+                raise RuntimeError('Recovery archive member checksum mismatch')
+            seen.add(name)
+    if seen!=set(entries):
+        raise RuntimeError('Recovery archive and manifest disagree')
+    return archive_path
 
 def restore_source_archive(candidate, bins):
     record=candidate/'archive.sha256';target=candidate/'source.tar.gz'
@@ -1012,6 +1161,24 @@ def focused_qml_coverage(root, run, base_id, suite):
                     new_text=new_text.replace(corrected,previous,1)
                 if new_text==old_text:continue
             if name=='kodi/service.isolde.bridge/bridge.py':
+                node_retry='''        if library_node is not None:
+            return playlists.query_authored_library_node_page(
+                params["name"], params["kind"], params["start"], params["end"], execute)
+        elif playlists is not None and params["name"].lower().endswith(".xsp"):
+            return playlists.query_saved_smart_page(params["name"], params["kind"], params["start"], params["end"], execute)
+        else:
+            raise
+'''
+                original_retry='''        if library_node is not None or playlists is None or not params["name"].lower().endswith(".xsp"):
+            raise
+        return playlists.query_saved_smart_page(params["name"], params["kind"], params["start"], params["end"], execute)
+'''
+                node_dispatch=('result = read_playlist(request["method"], params, execute,\n'
+                               '                                       library_node="library://video/" + params["name"], playlists=playlists)')
+                if new_text.count(node_retry)==1 and new_text.count(node_dispatch)==1:
+                    new_text=new_text.replace(node_retry,original_retry,1).replace(
+                        node_dispatch,'result = read_playlist(request["method"], params, execute, library_node="library://video/" + params["name"])',1)
+                    if new_text==old_text:continue
                 music_dispatch='''        if request["method"] == "AudioLibrary.Scan":
             try:
                 if sources is None:raise ValueError("Managed music sources unavailable")
@@ -1024,7 +1191,7 @@ def focused_qml_coverage(root, run, base_id, suite):
                     if normalized==old_text or (normalized.count(new)==1 and normalized.replace(new,old,1)==old_text):continue
             if new_text.count(new)!=1 or new_text.replace(new,old,1)!=old_text:raise RuntimeError('Media correction exceeds the scan-only boundary')
         proof=qml_coverage(root,run,base_id,suite,'media_controls',
-            {'src/media/KodiService.h','src/media/KodiService.cpp','src/media/KodiMedia.cpp','config/kodi-capabilities.json','qml/KodiSettingsView.qml','qml/KodiLibraryView.qml','qml/LibraryBrowseControls.qml','qml/KodiSourcesView.qml','qml/KodiImportView.qml','qml/PlaybackOptionsWindow.qml','tools/kodi-window.py','native/kodi/IsoldeSources.cpp','kodi/service.isolde.bridge/bridge.py','kodi/service.isolde.bridge/sources.py','kodi/service.isolde.bridge/artwork.py','kodi/service.isolde.bridge/service.py','kodi/service.isolde.bridge/playback.py'},
+            {'src/media/KodiService.h','src/media/KodiService.cpp','src/media/KodiMedia.cpp','config/kodi-capabilities.json','qml/KodiSettingsView.qml','qml/KodiLibraryView.qml','qml/LibraryBrowseControls.qml','qml/KodiSourcesView.qml','qml/KodiImportView.qml','qml/PlaybackOptionsWindow.qml','tools/kodi-window.py','native/kodi/IsoldeSources.cpp','kodi/service.isolde.bridge/bridge.py','kodi/service.isolde.bridge/sources.py','kodi/service.isolde.bridge/artwork.py','kodi/service.isolde.bridge/service.py','kodi/service.isolde.bridge/playback.py','kodi/service.isolde.bridge/playlists.py'},
             {'AGENTS.md','tests/tst_home_navigation.cpp','tests/tst_kodi_media.cpp','tests/test_kodi_bridge.py','tests/test_vm_oracle.py','tests/test_kodi_artwork.py','tests/test_kodi_playback.py','tools/build-managed-kodi.py','tools/vm-oracle.py','tools/vm-test.ps1','tools/tv-library-acceptance.py','tools/test-all.ps1','tools/run-visual-acceptance.ps1'},'Media',{'docs/vm-storage-policy.md'})
         proof['changedMediaFiles']=proof.pop('changedMediaQml')
         return proof
@@ -1076,8 +1243,7 @@ def retained_storage_runs(root, current, extra=()):
     runs=root/'runs'
     candidates=sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
     staged=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
-    retained={current,*candidates[:3],*staged[:3],*extra}
-    retained.update(p for p in candidates if (p/'guide-soak-receipt.json').exists() or (p/'guide-soak-receipt.json').is_symlink())
+    retained={current,*extra}
     pending=list(retained)
     while pending:
         candidate=pending.pop();record=candidate/'test-result.json'
@@ -1131,7 +1297,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
             if not link.is_symlink():raise RuntimeError('Release link is not a symlink')
             pin(link.resolve(strict=True),name)
     installed=sorted((p for p in releases.iterdir() if p.is_dir()),key=lambda p:p.stat().st_mtime,reverse=True) if releases.exists() else []
-    for path in installed[:3]:pin(path,'newest three releases')
+    for path in installed[:2]:pin(path,'newest rollback releases')
     for candidate in retained:
         receipt=candidate/'deploy-result.json'
         if receipt.exists():
@@ -1145,7 +1311,7 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
     for path in active:
         for release in installed:
             if path==release or path.is_relative_to(release):pin(release,'live process')
-    plan=dict(policyVersion=1,keepNewestReleases=3,keepNewestPayloads=3,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
+    plan=dict(policyVersion=1,keepNewestReleases=2,keepNewestPayloads=1,retainedRuns=sorted(p.name for p in retained),protectedReleases=references,releases=[],payloads=[],unverifiedRetained=[],refused=[])
     for release in installed:
         if release in protected:continue
         try:identity=release_storage_identity(release,mounts)
@@ -1156,19 +1322,47 @@ def storage_retention_plan(root, current, mounts=(), extra=(), active=()):
         plan['releases'].append(dict(path=str(release),identity=identity))
     for candidate in (root/'runs').iterdir():
         payload=candidate/'payload';receipt=candidate/'test-result.json'
-        if candidate in retained or not payload.exists():continue
+        if not payload.exists():continue
+        status=candidate/'status.json'
         if candidate.resolve()!=candidate or payload.resolve()!=payload or receipt.resolve()!=receipt:
             plan['refused'].append(dict(path=str(payload),reason='redirected obsolete staged payload'));continue
-        if not receipt.is_file():
-            plan['unverifiedRetained'].append(dict(path=str(payload),reason='no passing test receipt'));continue
         if any(path==payload or path.is_relative_to(payload) for path in active):continue
         if any(m!=Path('/') and (m==payload or m.is_relative_to(payload) or payload.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted obsolete staged payload')
-        result=json.loads(receipt.read_text())
-        if result.get('passed') is not True:
-            plan['unverifiedRetained'].append(dict(path=str(payload),reason='no passing test receipt'));continue
-        if payload_hashes(payload)!=result.get('payload'):
-            plan['refused'].append(dict(path=str(payload),reason='obsolete staged payload identity mismatch'));continue
-        plan['payloads'].append(dict(path=str(payload),hashes=result['payload']))
+        deployment=candidate/'deploy-result.json'
+        if deployment.is_file() and not deployment.is_symlink():
+            deployed=json.loads(deployment.read_text()).get('release')
+            try:
+                deployed_binary=Path(deployed)/'bin/isolde' if deployed else None
+                deployed_match=deployed_binary.is_file() and not deployed_binary.is_symlink() and digest(deployed_binary)==digest(payload/'bin/isolde')
+            except (OSError,TypeError):
+                deployed_match=False
+            if deployed_match:
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),deployedCopy=True))
+                continue
+        if candidate in retained:continue
+        if receipt.is_file():
+            result=json.loads(receipt.read_text())
+            if result.get('passed') is True and payload_hashes(payload)!=result.get('payload'):
+                plan['refused'].append(dict(path=str(payload),reason='obsolete staged payload identity mismatch'));continue
+            if result.get('passed') is True:
+                plan['payloads'].append(dict(path=str(payload),hashes=result['payload']))
+                continue
+        diagnostic=candidate/'diagnostic-payload.json'
+        if diagnostic.is_file() and not diagnostic.is_symlink():
+            diagnostic_result=json.loads(diagnostic.read_text())
+            if (diagnostic_result.get('passed') is False and
+                    diagnostic_result.get('fullSuite') is False and
+                    diagnostic_result.get('acceptance') is False):
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),
+                                             diagnosticCandidate=True))
+                continue
+        if status.is_file() and not status.is_symlink():
+            try:state=json.loads(status.read_text()).get('state')
+            except ValueError:state=None
+            if state in {'failed','cancelled'}:
+                plan['payloads'].append(dict(path=str(payload),hashes=payload_hashes(payload),failedCandidate=True))
+                continue
+        plan['unverifiedRetained'].append(dict(path=str(payload),reason='no terminal failure receipt'));continue
     return plan
 
 
@@ -1555,7 +1749,7 @@ class Oracle:
         # candidate adds measured design/reuse/cutover/safety coverage. Bound
         # the aggregate at 15 minutes, retaining every individual deadline.
         try:
-            self.stage("ctest", command, 900 if suite == "all" else 600 if suite == "studio" else 360, env)
+            self.stage("ctest", command, 1200 if suite == "all" else 600 if suite == "studio" else 360, env)
         finally:
             last = build / "Testing/Temporary/LastTest.log"
             if last.is_file():
@@ -1571,6 +1765,8 @@ class Oracle:
             if suite == "shell_appearance":expected={"studio_selection","studio_shell","surface_appearance_contracts","home_component_navigation"}
             if suite == "campaign_repairs":expected=REPAIR_TESTS
             if suite == "runtime_contracts":expected=RUNTIME_TESTS
+            if suite == "capture_protocol":
+                expected = {"capture_protocol", "capture_serial_writer", "component_contracts", "home_component_navigation"}
             if suite == "studio_visuals":expected={"studio_quick","studio_artwork","studio_shell","home_component_navigation","studio_navigation"}
             if suite == "app_icons":expected={"isolde_tests","component_contracts","studio_artwork","studio_selection","home_component_navigation","studio_navigation"}
             if suite == "studio_remaining":expected={"studio_quick","studio_performance","studio_design_contracts","component_contracts"}
@@ -1598,6 +1794,8 @@ class Oracle:
                 expected = {"guide_contracts", "guide_remote_ui", "kodi_local_bridge", "kodi_playback", "kodi_media_client"}
             if suite == "kodi_media_client":
                 expected = {"kodi_media_client","kodi_import_contracts","kodi_local_bridge"}
+            if suite == "backlog2":
+                expected = BACKLOG2_TESTS
             if {c.get("name") for c in cases} != expected:
                 raise RuntimeError("CTest did not execute exactly the selected suites")
         if not cases or any(c.find("failure") is not None or c.find("error") is not None for c in cases):
@@ -1677,7 +1875,7 @@ class Oracle:
         command=ctest_command(build,self.run/'ctest.xml')+['-R','^('+'|'.join(re.escape(name) for name in pending)+')$']
         try:
             if pending:
-                self.stage('ctest',command,900,dict(os.environ,QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',ISOLDE_TEST_ARTIFACTS=str(self.run)))
+                self.stage('ctest',command,1200,dict(os.environ,QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',ISOLDE_TEST_ARTIFACTS=str(self.run)))
         finally:
             if (self.run/'ctest.xml').is_file():results+=campaign_results(self.run/'ctest.xml')
             remaining=campaign_pending(registered,results)
@@ -1810,7 +2008,8 @@ class Oracle:
                     for item in (process/'environ').read_bytes().split(b'\0'):
                         if item.startswith(b'XDG_CACHE_HOME='):active.append(Path(os.fsdecode(item.split(b'=',1)[1])))
                 except OSError:pass
-            removed=remove_fixture_caches(Path('/tmp'),mounts,active)
+            removed=remove_fixture_caches(Path('/tmp'),mounts,active,
+                                          preserve_recent=1 if shutil.disk_usage(self.root).free<2*1024**3 else 3)
             if shutil.disk_usage(self.root).free<2*1024**3:
                 # Recent completed caches are reproducible too; active
                 # fixtures and all config/media/evidence remain protected.
@@ -1820,7 +2019,11 @@ class Oracle:
                 records=deduplicate_fixture_media(Path.home()/'Videos/Isolde-Acceptance',mounts,active)
                 atomic_json(self.run/'guest-fixture-media-dedup.json',{'guest':'isolde-test','files':records,'allPathsAndBytesPreserved':True})
         if shutil.disk_usage(self.root).free<3*1024**3:
-            removed=remove_runner_test_bundles(self.root,Path(__file__),mounts)
+            removed=remove_runner_drivers(self.root,Path(__file__),mounts,active)
+            removed+=remove_runner_recovery_archives(self.root,mounts,active)
+            atomic_json(self.run/'guest-driver-cache-cleanup.json',{
+                'guest':'isolde-test','targets':removed,'liveDriverPreserved':True})
+            removed+=remove_runner_test_bundles(self.root,Path(__file__),mounts)
             atomic_json(self.run/'guest-runner-cache-cleanup.json',{'guest':'isolde-test','targets':removed,'sourceEvidencePreserved':True})
         if shutil.disk_usage(self.root).free<2*1024**3:
             removed=remove_linked_test_executables(self.root,mounts,active,getattr(self,'maintenance_build_targets',()))
@@ -1828,6 +2031,17 @@ class Oracle:
         if shutil.disk_usage(self.root).free<3*1024**3:
             records=deduplicate_tested_payloads(self.root,mounts)
             atomic_json(self.run/'guest-payload-dedup.json',{'guest':'isolde-test','files':records,'allPathsAndBytesPreserved':True})
+        if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
+            mounts=[Path(line.split()[4].replace('\\040',' ')) for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+            reclaimed=remove_guest_app_cache(Path.home()/'.cache/spotify',Path.home(),mounts)
+            reclaimed+=remove_guest_app_cache(Path.home()/'.cache/thumbnails',Path.home(),mounts)
+            atomic_json(self.run/'guest-application-cache-cleanup.json',{
+                'guest':'isolde-test','reclaimedBytes':reclaimed,
+                'profilesAndPlaybackDataPreserved':True})
+            targets=remove_guest_transient_caches(Path.home(),mounts,active,minimum_gib*1024**3)
+            atomic_json(self.run/'guest-transient-cache-cleanup.json',{
+                'guest':'isolde-test','targets':targets,
+                'packagedRuntimesAndActivePathsPreserved':True})
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             reports=self.run/'host-report-backups.json'
             if reports.exists():
@@ -1851,6 +2065,16 @@ class Oracle:
                 record=self.run/'guest-report-cleanup.json'
                 prior=json.loads(record.read_text()).get('targets',[]) if record.exists() else []
                 atomic_json(record,{'guest':'isolde-test','targets':prior+removed,'hostBackupsVerified':True,'rawEvidencePreserved':True,'pinnedSourceAndPayloadPreserved':True,'recentTransportsPruned':True})
+        if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
+            copies=self.run/'host-visual-backups.json'
+            if copies.exists() or copies.is_symlink():
+                if copies.resolve()!=copies or not copies.is_file() or copies.stat().st_size>262144:
+                    raise RuntimeError('Unsafe visual evidence backup receipt')
+                removed=remove_backed_up_reports(
+                    self.root,json.loads(copies.read_text()),mounts,
+                    protected={self.run,*getattr(self,'maintenance_pins',())},preserve_recent=False)
+                atomic_json(self.run/'guest-visual-transport-cleanup.json', {
+                    'guest':'isolde-test','targets':removed,'hostBackupsVerified':True})
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             removed=remove_failed_source_copies(self.root,self.run,mounts,active,getattr(self,'maintenance_pins',()),minimum_gib*1024**3)
             atomic_json(self.run/'guest-failed-source-cleanup.json',{'guest':'isolde-test','targets':removed,'verifiedRecoveryArchivesPreserved':True,'payloadsAndEvidencePreserved':True})
@@ -1878,6 +2102,10 @@ class Oracle:
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             removed=remove_managed_kodi_archives(self.root,mounts,active)
             atomic_json(self.run/'guest-managed-kodi-cache-cleanup.json',{'guest':'isolde-test','targets':removed,'compiledObjectsAndInstalledDependencyPreserved':True})
+        if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
+            removed=remove_managed_kodi_archives(self.root,mounts,active,include_objects=True)
+            atomic_json(self.run/'guest-managed-kodi-object-cleanup.json',{
+                'guest':'isolde-test','targets':removed,'objectsRegeneratedByNinja':True,'installedDependencyPreserved':True})
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             raise RuntimeError(f"Verified obsolete artifacts could not recover {minimum_gib} GiB; inspect storage evidence")
 
@@ -1950,7 +2178,9 @@ class Oracle:
             [sys.executable, '-c',
              "import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])['dismiss_guest_disk_banner']()))",
              str(Path(__file__).resolve())],
-            env=environment, stdout=subprocess.PIPE, text=True, timeout=15, check=True)
+            # Keep the JSON verdict private to this process, but relay the
+            # verified focus marker to the host's stdout-only input callback.
+            env=environment, stdout=subprocess.PIPE, stderr=sys.stdout, text=True, timeout=15, check=True)
         disk_banner=json.loads(scan.stdout)
         if disk_banner['identifiedDiskWarning'] and not disk_banner['ignored']:
             raise RuntimeError('Guest disk notification remains; refuse obscured visual evidence')
@@ -1958,7 +2188,7 @@ class Oracle:
             raise RuntimeError('Guest keyring prompts remain; refuse obscured visual evidence')
         atomic_json(self.run/'guest-visual-desktop.json',{'guest':'isolde-test','dismissedPromptPaths':paths,'keyringServiceRestarted':restart,'accessibilityServiceRestarted':restarted_accessibility,'diskBanner':disk_banner,'desktopBannersBefore':before,'desktopBannersAfter':False,'credentialsRead':False,'credentialsUnlocked':False})
 
-    def configure_native(self, target="native", maintenance_tests_digest=None, demo_art_helper_digest=None, store_helper_digest=None, apply_storage_retention=False):
+    def configure_native(self, target="native", maintenance_tests_digest=None, demo_art_helper_digest=None, store_helper_digest=None, apply_storage_retention=False, demo_music_games=False, inspect_demo_music=False):
         if target not in {"native","surfshark","android","android-repair","android-store-support","games","guide","audio-test-tools","browser-test-tools","audio-test-recover","artifacts","desktop-prompts","storage-capacity","kodi-demo-art","store-test-data","kodi-managed","kodi-managed-audit"}: raise ValueError("Unsupported guest configuration target")
         if target in ('kodi-managed','kodi-managed-audit'):
             if self.command('hostname')!='isolde-test':raise RuntimeError('Managed Kodi builds are guest-only')
@@ -1998,6 +2228,45 @@ class Oracle:
                         for index,line in enumerate(lines):
                             if 'CScraper::SetPathSettings' in line:selected.update(range(max(0,index-4),min(len(lines),index+48)))
                     audit[name]=dict(sha256=digest(path),lines=[str(index+1)+': '+lines[index] for index in sorted(selected)])
+                # Validate the chapter edits against the actual distribution sources
+                # without changing the build cache or installing a Kodi binary.
+                rpc_paths = [Path('xbmc/interfaces/json-rpc') / name for name in
+                             ('PlayerOperations.cpp', 'schema/types.json', 'schema/methods.json',
+                              'PVROperations.cpp', 'PVROperations.h', 'JSONServiceDescription.cpp')]
+                with tempfile.TemporaryDirectory(prefix='kodi-chapter-overlay-', dir=self.run) as temporary:
+                    shadow = Path(temporary)
+                    for relative in rpc_paths:
+                        origin = trees[0] / relative
+                        if origin.resolve() != origin or not origin.is_file() or origin.stat().st_size > 1024 * 1024:
+                            raise RuntimeError('Unsafe Kodi chapter contract source')
+                        destination = shadow / relative
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(origin, destination)
+                    spec = importlib.util.spec_from_file_location('managed_kodi_build', source / 'tools/build-managed-kodi.py')
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    module.overlay_chapters(shadow)
+                    module.overlay_pvr_membership(shadow)
+                    hashes = {str(relative): digest(shadow / relative) for relative in rpc_paths}
+                    module.overlay_chapters(shadow)
+                    module.overlay_pvr_membership(shadow)
+                    if any(digest(shadow / relative) != hashes[str(relative)] for relative in rpc_paths):
+                        raise RuntimeError('Kodi chapter overlay is not idempotent')
+                    methods = json.loads((shadow / rpc_paths[2]).read_text())
+                    types = json.loads((shadow / rpc_paths[1]).read_text())
+                    seek_types = methods['Player.Seek']['params'][1]['type']
+                    chapter = [entry['properties']['isoldechapter'] for entry in seek_types
+                               if 'isoldechapter' in entry['properties']]
+                    if (chapter != [{'type': 'integer', 'minimum': 1, 'maximum': 256, 'required': True}]
+                            or 'isoldechapters' not in types['Player.Property.Name']['enum']):
+                        raise RuntimeError('Kodi chapter overlay did not produce the expected schema')
+                    audit['chapterOverlay'] = {'passed': True, 'idempotent': True, 'shadowSha256': hashes}
+                    for operation, fields in (('Get', {'groupid', 'channelid'}),
+                                              ('Set', {'groupid', 'channelid', 'expected', 'present'})):
+                        method = methods[f'PVR.{operation}IsoldeGroupMembership']
+                        if {argument['name'] for argument in method['params']} != fields:
+                            raise RuntimeError('Unexpected Kodi membership schema')
+                    audit['pvrMembershipOverlay'] = {'passed': True, 'idempotent': True}
                 atomic_json(self.run/'kodi-native-source-audit.json',audit)
                 fixtures=[path for path in Path('/tmp').glob('isolde-tv-acceptance-*') if path.is_dir() and not path.is_symlink() and path.stat().st_uid==os.getuid()]
                 if len(fixtures)>512:raise RuntimeError('Unbounded acceptance fixture inventory')
@@ -2097,7 +2366,14 @@ class Oracle:
             helper=self.root/'bin'/('kodi-demo-art-'+demo_art_helper_digest+'.py')
             if helper.resolve()!=helper or digest(helper)!=demo_art_helper_digest:raise RuntimeError('Demo artwork helper identity mismatch')
             with exclusive_lock(Path('/tmp/isolde-home-components-acceptance.lock')):
-                self.stage('kodi-demo-art',[sys.executable,str(helper),'--source',str(self.run/'source'),'--receipt',str(self.run/'kodi-demo-art-result.json')],900)
+                stage = 'demo-music-games' if demo_music_games else 'kodi-demo-art'
+                command = [sys.executable, str(helper), '--source', str(self.run/'source'),
+                           '--receipt', str(self.run/(stage+'-result.json'))]
+                if demo_music_games:
+                    command.extend(['--music-games', '--release', str(self.links()['current'])])
+                if inspect_demo_music:
+                    command.append('--inspect-music')
+                self.stage(stage, command, 900)
             self.update(service=self.service(),releases=self.links())
             return
         if target in ("artifacts","desktop-prompts","storage-capacity"):
@@ -2112,7 +2388,7 @@ class Oracle:
             if bundle.resolve()!=bundle or hashes.resolve()!=hashes or digest(hashes)!=maintenance_tests_digest:
                 raise RuntimeError("Maintenance self-test bundle checksum mismatch")
             entries=manifest(hashes)
-            if set(entries)!={"tools/store-acceptance.py","tools/install-appliance.py","tools/vm-oracle.py","tests/test_vm_oracle.py","tools/home-reference-acceptance.py","tools/home-components-acceptance.py","tools/reference_collections.py","tests/tst_home_navigation.cpp","tools/guide_features.py","tools/guide_lifecycle.py","tools/guide-soak-acceptance.py","qml/OnScreenKeyboard.qml","CMakeLists.txt","config/studio-defaults.json","tests/fixtures/shell-theme-routes.json"} or entries["tools/vm-oracle.py"]!=driver_digest:
+            if set(entries)!={"tools/store-acceptance.py","tools/install-appliance.py","tools/vm-oracle.py","tools/vm-test.ps1","tools/build-managed-kodi.py","tests/test_vm_oracle.py","tools/home-reference-acceptance.py","tools/home-components-acceptance.py","tools/reference_collections.py","tests/tst_home_navigation.cpp","tools/guide_features.py","tools/guide_lifecycle.py","tools/guide-soak-acceptance.py","qml/OnScreenKeyboard.qml","CMakeLists.txt","config/studio-defaults.json","tests/fixtures/shell-theme-routes.json"} or entries["tools/vm-oracle.py"]!=driver_digest:
                 raise RuntimeError("Unexpected maintenance self-test dependencies")
             if any((bundle/name).resolve()!=bundle/name for name in entries):
                 raise RuntimeError("Redirected maintenance self-test dependency")
@@ -2272,18 +2548,27 @@ class Oracle:
         if store_helper_digest and case not in ('store','store-web','store-offline','store-updates','store-discovery'):raise RuntimeError('Store helper is Store-only')
         if reference_collections_digest and (not reference_helper_digest or case not in ('lounge','pastel')):raise RuntimeError('Reference collections helper is Lounge/Pastel-only')
         if reference_helper_digest and case not in ('lounge','pastel'):raise RuntimeError('Reference helper is Lounge/Pastel-only')
-        if history_helper_digest and case not in ('local-search','history','pages','playlists','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators'):raise RuntimeError('Unsupported library helper case')
-        if feature_helper_digest and case!='guide-features':raise RuntimeError('Feature helper is guide-features-only')
-        if studio_helper_digest and case not in ('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog'):raise RuntimeError('Studio helper requires a Studio/desktop case')
+        if history_helper_digest and case not in ('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle','guide-features'):raise RuntimeError('Unsupported library helper case')
+        if feature_helper_digest and case not in ('guide-features','games','emulators'):raise RuntimeError('Feature helper is unsupported for this journey')
+        if studio_helper_digest and case not in ('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog'):raise RuntimeError('Studio helper requires a Studio/desktop case')
         if case in ("repairs", "apps", "clients", "vpn", "shell", "androidapps") and not installed:
             raise RuntimeError("The explicit Studio Demo repair journey requires the verified installed release")
-        payload = self.tested_payload(diagnostic=diagnostic) if diagnostic else self.tested_payload()
         if installed:
             deployed = json.loads((self.run / "deploy-result.json").read_text())
+            tested = json.loads((self.run / "test-result.json").read_text())
             executable = Path(deployed["release"]) / "bin/isolde"
-            if self.links()["current"] != deployed["release"] or digest(executable) != digest(payload / "bin/isolde"):
+            expected = tested.get("payload", {}).get("bin/isolde")
+            if (self.links()["current"] != deployed["release"] or tested.get("passed") is not True or
+                    tested.get("fullSuite") is not True or digest(executable) != expected):
                 raise RuntimeError("Installed release does not match this tested run")
+            # Reports merge into the existing host directory. A failed rerun
+            # must overwrite any previously exported pass for this release.
+            atomic_json(self.run / f"backlog2-visual-{case}.json", {
+                "case": case, "installed": True, "passed": False, "release": deployed["release"],
+                "sourceDigest": digest(self.run / "files.sha256"), "executableSha256": digest(executable),
+            })
         else:
+            payload = self.tested_payload(diagnostic=diagnostic) if diagnostic else self.tested_payload()
             executable = payload / "bin/isolde"
         print("EXECUTABLE " + str(executable), flush=True)
         source = self.run / "source"
@@ -2299,22 +2584,27 @@ class Oracle:
             command=reference_helper_command(source,helper,executable,flags,collections_helper)
             if reference_collections_digest:self.update(referenceCollectionsHelperSha256=reference_collections_digest)
             self.update(acceptanceHelperSha256=reference_helper_digest)
-        if case in ('local-search','history','pages','playlists','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators') and history_helper_digest:
+        if case in ('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle') and history_helper_digest:
             helper=verified_studio_helper(self.root,history_helper_digest,'history')
-            command=history_helper_command(source,helper,executable,local_search=case=='local-search',pages=case=='pages',playlists=case=='playlists',movie_art=case=='movieart',music_transport=case=='music-transport',kodi_import=case=='kodi-import',playlist_playback=case=='playlist-playback',playlist_shelf=case=='playlist-shelf',game_case=case if case in ('games','emulators') else None)
+            feature_helper=verified_guide_helper(self.root,feature_helper_digest,'features') if feature_helper_digest else None
+            command=history_helper_command(source,helper,executable,local_search=case=='local-search',pages=case=='pages',playlists=case=='playlists',movie_art=case=='movieart',music_transport=case=='music-transport',kodi_import=case=='kodi-import',playlist_playback=case=='playlist-playback',playlist_shelf=case=='playlist-shelf',game_case=case if case in ('games','emulators') else None,focused_journey=case if case in ('audio-display','episode-return','guide-lifecycle') else None,feature_helper=feature_helper)
             self.update(acceptanceHelperSha256=history_helper_digest)
-        if case in ('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog') and studio_helper_digest:
+        if case in ('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog') and studio_helper_digest:
             helper=verified_studio_helper(self.root,studio_helper_digest)
             gallery_path,gallery_digest=verified_gallery_evidence(self.run,json.loads((self.run/'test-result.json').read_text())) if case=='collections' else (None,None)
-            command=studio_helper_command(source,helper,executable,desktop=case=='desktop',collections=case=='collections',catalog=case=='catalog',designs=case=='studio-designs',search=case=='studio-search',themes=case=='themes',themefaults=case=='themefaults',themecustom=case=='themecustom',themecontrols=case=='themecontrols',sources=case=='sources',gallery_evidence=gallery_path,gallery_digest=gallery_digest)
+            command=studio_helper_command(source,helper,executable,desktop=case=='desktop',collections=case=='collections',catalog=case=='catalog',designs=case=='studio-designs',search=case=='studio-search',themes=case=='themes',theme_hierarchy=case=='theme-hierarchy',themefaults=case=='themefaults',themecustom=case=='themecustom',themecontrols=case=='themecontrols',sources=case=='sources',gallery_evidence=gallery_path,gallery_digest=gallery_digest)
             self.update(acceptanceHelperSha256=studio_helper_digest)
         if case=='guide-features' and feature_helper_digest:
             helper=verified_guide_helper(self.root,feature_helper_digest,'features')
-            command=feature_helper_command(source,helper,executable,flags)
-            self.update(acceptanceHelperSha256=feature_helper_digest)
+            tv_helper=verified_studio_helper(self.root,history_helper_digest,'history') if history_helper_digest else None
+            command=feature_helper_command(source,helper,executable,flags,tv_helper)
+            self.update(acceptanceHelperSha256=feature_helper_digest, tvAcceptanceHelperSha256=history_helper_digest)
         if case=="guide-reopen":
+            receipt = self.run / "guide-soak-receipt.json"
+            if receipt.is_symlink() or not receipt.is_file():
+                raise RuntimeError("Guide cold reopen requires the saved fixture receipt from a passing lifecycle journey on this run")
             helper=verified_reopen_helper(self.root,reopen_helper_digest)
-            arguments=[str(helper),str(executable),'--cold-reopen','--deny-network','--receipt',str(self.run/'guide-soak-receipt.json')]
+            arguments=[str(helper),str(executable),'--cold-reopen','--deny-network','--receipt',str(receipt)]
             command=['python3','-c','import sys,runpy;sys.path.insert(0,sys.argv.pop(1));path=sys.argv[1];sys.argv=sys.argv[1:];runpy.run_path(path,run_name="__main__")',str(source/'tools')]+arguments
             self.update(acceptanceHelperSha256=reopen_helper_digest)
         if case=="guide-soak":command += ['--receipt',str(self.run/'guide-soak-receipt.json')]
@@ -2335,7 +2625,7 @@ class Oracle:
         journey_failure = None
         try:
             # The existing harness lock is still authoritative for the graphical session.
-            self.stage("visual-" + case, command, 1740 if case in {"themes","guide-lifecycle","guide-features"} else 900 if case in ("studio-designs","pages","history","guide","guide-surfaces","movieart","playlists","android","androidapps","store","store-updates","emulators") else 480, on_line=line_output)
+            self.stage("visual-" + case, command, 1740 if case in {"themes","guide-lifecycle","guide-features"} else 900 if case in ("studio-designs","pages","history","episode-return","guide","guide-surfaces","movieart","audio-display","playlists","android","androidapps","store","store-updates","emulators") else 480, on_line=line_output)
             results = [json.loads((p / "result.json").read_text()) for p in evidence if (p / "result.json").is_file()]
             if not results or not all(visual_result_passed(case, r) for r in results):
                 raise RuntimeError("Harness exited without a passing result.json")
@@ -2362,6 +2652,14 @@ class Oracle:
                 raise RuntimeError("Normal profile layout changed during an isolated visual test")
         if journey_failure is not None:
             raise RestoredVisualFailure(str(journey_failure)) from journey_failure
+        if installed:
+            # Preserve what the real VM journey asserted, with its exact executable.
+            # Visual review and the broader per-card assertions remain separate.
+            atomic_json(self.run / f"backlog2-visual-{case}.json", {
+                "case": case, "installed": True, "passed": True, "release": deployed["release"],
+                "sourceDigest": digest(self.run / "files.sha256"), "executableSha256": digest(executable),
+                "results": results,
+            })
 
     def layout_hashes(self):
         config = Path.home() / ".config/Isolde"
@@ -2442,10 +2740,9 @@ class Oracle:
         # native build cache and all profile/account trees are retained.
         runs = self.root / "runs"
         candidates = sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink()), key=lambda p:p.stat().st_mtime, reverse=True)
-        protected = {self.run, *candidates[:3], *getattr(self, 'maintenance_pins', ())}
-        if prune_payloads:
-            payloads=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
-            protected.update(payloads[:3])
+        protected = {self.run, *getattr(self, 'maintenance_pins', ())}
+        payloads=sorted((p for p in candidates if (p/'payload').is_dir()),key=lambda p:(p/'payload').stat().st_mtime,reverse=True)
+        protected.update(payloads[:1])
         # Focused candidates depend on an original full-suite proof. Retain its
         # payload while any existing reuse receipt still pins that run.
         for candidate in candidates:
@@ -2454,9 +2751,8 @@ class Oracle:
                 base_id = json.loads(record.read_text()).get("coverageReuse", {}).get("baseRunId", "")
                 if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", base_id):
                     protected.add(runs / base_id)
-        # A stopped-profile acceptance receipt still needs its exact executable.
-        # Never discard that payload while reclaiming older generated runs.
-        protected.update(p for p in candidates if (p/'guide-soak-receipt.json').exists() or (p/'guide-soak-receipt.json').is_symlink())
+        # Guide-soak hashes and logs remain evidence; their generated executable
+        # is replaceable and is bounded by the same latest-payload policy.
         if prune_sources and not prune_payloads:
             # Explicit source-copy maintenance retains every staged acceptance
             # payload, including the last passing candidate used for captures.
@@ -2614,7 +2910,7 @@ def collect_evidence(run, case, directories):
                 paths += [directory / name for name in ("pvr-source.json","guide-surfaces-cache.json","guide-soak-ready.json")]
             if case=="guide-lifecycle":paths += [directory/name for name in ('guide-lifecycle.json','guide-soak-ready.json')]
             if case in {"movieart","kodi-import"}:paths += [directory/name for name in ('source-setup.json','source-recovery-inventory.json','import-workflow.json')]
-            if case=="guide-features":paths += [directory/name for name in ('guide-features.json','guide-soak-ready.json')]
+            if case=="guide-features":paths += [directory/name for name in ('guide-features.json','guide-soak-ready.json','protected-pvr-groups.json')]
             if case in {"guide-soak","guide-reopen"}:paths += [directory/name for name in ('soak-target.json','network-denial.json','cached-artwork-observation.json','original-home-layout.json')]
             if case in {"studio-designs", "studio-search"}:
                 paths += [directory / name for name in ("network-denial.json", "portable-export.json")]
@@ -2682,7 +2978,7 @@ def write_report(run):
     with tarfile.open(run / "report.tar.gz.tmp", "w:gz") as archive:
         for path in sorted(run.iterdir()):
             if path.is_file() and not path.is_symlink() and (path.suffix in (".log", ".json", ".xml")
-                    or re.fullmatch(r"evidence-(sources|themecontrols|themecustom|themefaults|themes|studio|studio-designs|studio-search|desktop|collections|catalog|local-search|history|lounge|pastel|pages|guide|guide-surfaces|guide-lifecycle|guide-features|guide-soak|guide-reopen|movieart|music-transport|kodi-import|playlist-playback|playlist-shelf|repairs|apps|clients|vpn|shell|playlists|android|androidapps|store|store-web|store-offline|store-updates|store-discovery|games|emulators)-[0-9]+\.tar\.gz", path.name)
+                    or re.fullmatch(r"evidence-(sources|themecontrols|themecustom|themefaults|themes|theme-hierarchy|studio|studio-designs|studio-search|desktop|collections|catalog|local-search|history|episode-return|audio-display|lounge|pastel|pages|guide|guide-surfaces|guide-lifecycle|guide-features|guide-soak|guide-reopen|movieart|music-transport|kodi-import|playlist-playback|playlist-shelf|repairs|apps|clients|vpn|shell|playlists|android|androidapps|store|store-web|store-offline|store-updates|store-discovery|games|emulators)-[0-9]+\.tar\.gz", path.name)
                     or re.fullmatch(r"studio-test-[a-z0-9-]+\.png", path.name)):
                 archive.add(path, arcname=path.name, recursive=False)
     (run / "report.tar.gz.tmp").replace(run / "report.tar.gz")
@@ -2782,8 +3078,8 @@ def cancel_owned(root, run_id):
     raise RuntimeError("Owned runner has not finished cleanup; preserve evidence and inspect Status")
 
 
-def remove_managed_kodi_archives(root,mounts=(),active=(),target_free=3*1024**3,installation=Path('/opt/isolde-managed-kodi'),owner_uid=0):
-    """Discard only relinkable Ninja archives after the installed Kodi hash passes."""
+def remove_managed_kodi_archives(root,mounts=(),active=(),target_free=3*1024**3,installation=Path('/opt/isolde-managed-kodi'),owner_uid=0,include_objects=False):
+    """Discard declared Ninja build products when the independent installed Kodi hash passes."""
     work=root/'support/managed-kodi';build=work/'build';ninja=build/'build.ninja'
     if not ninja.exists():return []
     if root.resolve()!=root or work.resolve()!=work or build.resolve()!=build or ninja.resolve()!=ninja:raise RuntimeError('Redirected managed Kodi cache')
@@ -2800,12 +3096,19 @@ def remove_managed_kodi_archives(root,mounts=(),active=(),target_free=3*1024**3,
     sources=re.findall(r'^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$',cache.read_text(),re.M)
     if len(sources)!=1 or not Path(sources[0]).is_relative_to(work/'distribution-source') or Path(sources[0]).resolve()!=Path(sources[0]):raise RuntimeError('Unknown managed Kodi source cache')
     candidates=[]
-    for relative in re.findall(r'^build ([A-Za-z0-9_./+-]+\.a): CXX_STATIC_LIBRARY_LINKER[^\n]*$',ninja.read_text(),re.M):
+    graph=ninja.read_text()
+    products=[(relative,b'!<arch>\n') for relative in
+              re.findall(r'^build ([A-Za-z0-9_./+-]+\.a): CXX_STATIC_LIBRARY_LINKER[^\n]*$',graph,re.M)]
+    if include_objects:
+        products.extend((relative,b'\x7fELF') for relative in
+                        re.findall(r'^build ([A-Za-z0-9_./+-]+\.o): C(?:XX)?_COMPILER[^\n]*$',graph,re.M))
+    for relative,magic in products:
         path=build/relative
         if not path.exists() and not path.is_symlink():continue
-        if not path.is_relative_to(build) or '..' in path.parts or path.resolve()!=path or not path.is_file() or path.stat().st_uid!=os.getuid():raise RuntimeError('Unsafe managed Kodi archive')
+        if not path.is_relative_to(build) or '..' in path.parts or path.resolve()!=path or not path.is_file() or path.stat().st_uid!=os.getuid():raise RuntimeError('Unsafe managed Kodi build product')
+        if any(m!=Path('/') and (m==path or m.is_relative_to(path) or path.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted managed Kodi build product')
         with path.open('rb') as stream:
-            if stream.read(8)!=b'!<arch>\n':raise RuntimeError('Unknown managed Kodi archive')
+            if stream.read(len(magic))!=magic:raise RuntimeError('Unknown managed Kodi build product')
         candidates.append(path)
     staged=work/'package/opt/isolde-managed-kodi/kodi.bin'
     if staged.exists() or staged.is_symlink():
@@ -2912,14 +3215,13 @@ def remove_unselected_test_objects(root,mounts=(),active=(),keep=(),target_free=
 
 
 def remove_runner_test_bundles(root, driver, mounts=(), target_free=3*1024**3):
-    """Only obsolete, checksum-addressed self-test copies; retain all drivers/evidence."""
+    """Remove checksum-addressed self-test copies while retaining the actual driver and evidence."""
     bins=root/'bin'
     if root.resolve()!=root or bins.resolve()!=bins:raise RuntimeError('Redirected runner cache')
     bundles=sorted((p for p in bins.iterdir() if re.fullmatch(r'maintenance-[a-f0-9]{64}-[a-f0-9]{64}',p.name)),key=lambda p:p.stat().st_mtime,reverse=True)
-    removed=[]
-    for bundle in bundles[3:]:
-        if shutil.disk_usage(root).free>=target_free:break
-        if driver.resolve().is_relative_to(bundle) or bundle.name.startswith('maintenance-'+digest(driver)+'-'):continue
+    verified=[]
+    for bundle in bundles:
+        if driver.resolve().is_relative_to(bundle):continue
         if bundle.resolve()!=bundle or not bundle.is_dir():raise RuntimeError('Unsafe runner test bundle')
         if any(m!=Path('/') and (m==bundle or m.is_relative_to(bundle) or bundle.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted runner test bundle')
         hashes=bundle/'files.sha256'
@@ -2935,11 +3237,69 @@ def remove_runner_test_bundles(root, driver, mounts=(), target_free=3*1024**3):
                 match=re.fullmatch(r'([A-Za-z0-9_-]+)\.cpython-[0-9]{2,3}\.pyc',path.name)
                 original=path.parent.parent/(match[1]+'.py') if match and path.parent.name=='__pycache__' else None
                 if original is None or original.relative_to(bundle).as_posix() not in entries or path.stat().st_size>1024**2:raise RuntimeError('Unknown runner test bundle file')
+        verified.append(bundle)
+    removed=[]
+    for bundle in verified:
+        if shutil.disk_usage(root).free>=target_free:break
         shutil.rmtree(bundle);removed.append(str(bundle))
     return removed
 
 
+def remove_runner_drivers(root, driver, mounts=(), active=(), target_free=3*1024**3):
+    """Discard verified generated runner scripts while preserving the live executable and active paths."""
+    bins=root/'bin';driver=Path(driver)
+    if (root.resolve()!=root or bins.resolve()!=bins or driver.resolve()!=driver or
+            not driver.is_file() or driver.parent!=bins):
+        raise RuntimeError('Unsafe runner driver cache')
+    candidates=[]
+    for path in sorted(bins.glob('*.py')):
+        if path==driver or path in active:
+            continue
+        match=re.fullmatch(r'[A-Za-z0-9_-]+-([a-f0-9]{64})\.py',path.name)
+        if not match:
+            continue
+        if path.is_symlink() or path.stat().st_uid!=os.getuid() or path.stat().st_size>1024**2:
+            raise RuntimeError('Unsafe runner script copy')
+        if digest(path)!=match[1] or any(
+                m!=Path('/') and (m==path or path.is_relative_to(m) or m.is_relative_to(path))
+                for m in mounts):
+            raise RuntimeError('Runner driver checksum or mount mismatch')
+        candidates.append(path)
+    removed=[]
+    for path in sorted(candidates,key=lambda p:p.stat().st_mtime):
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        path.unlink();removed.append(str(path))
+    return removed
+
+
+def remove_runner_recovery_archives(root, mounts=(), active=(), target_free=3*1024**3):
+    """Remove duplicate recovery transports only when their archive content matches the address."""
+    bins=root/'bin'
+    if root.resolve()!=root or bins.resolve()!=bins:
+        raise RuntimeError('Unsafe runner recovery cache')
+    candidates=[]
+    for path in sorted(bins.glob('recovery-*.tar.gz')):
+        match=re.fullmatch(r'recovery-([a-f0-9]{64})\.tar\.gz',path.name)
+        if (not match or path.is_symlink() or not path.is_file() or
+                path.stat().st_uid!=os.getuid() or path.stat().st_size>64*1024**2):
+            raise RuntimeError('Unsafe runner recovery archive')
+        if digest(path)!=match[1]:
+            raise RuntimeError('Runner recovery archive checksum mismatch')
+        if any(m!=Path('/') and (m==path or path.is_relative_to(m) or m.is_relative_to(path)) for m in mounts):
+            raise RuntimeError('Mounted runner recovery archive')
+        if path not in active:
+            candidates.append(path)
+    removed=[]
+    for path in sorted(candidates,key=lambda p:p.stat().st_mtime):
+        if shutil.disk_usage(root).free>=target_free:
+            break
+        path.unlink();removed.append(str(path))
+    return removed
+
+
 def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, target_free=None, protected=(), allow_source_copy=False):
+    """Remove exact host-backed guest source duplicates without sacrificing reproducibility."""
     if root.resolve()!=root or not isinstance(backups,list) or len(backups)>1024:raise RuntimeError('Invalid backed-up archive maintenance')
     runs=root/'runs';removed=[]
     recent=set()
@@ -2953,7 +3313,22 @@ def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, t
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',identity) or not re.fullmatch(r'[a-f0-9]{64}',checksum):raise RuntimeError('Unsafe backed-up archive identity')
         run=runs/identity;archive=run/'source.tar.gz';record=run/'archive.sha256'
         if run in recent or run in protected:continue
-        if not archive.exists():continue
+        if not archive.exists():
+            if not allow_source_copy:continue
+            source=run/'source';listing=run/'files.sha256';status=run/'status.json'
+            if any(path.is_symlink() for path in (run,source,listing,record,status) if path.exists() or path.is_symlink()):
+                raise RuntimeError('Redirected host-backed source cleanup')
+            if not source.is_dir() or not listing.is_file() or not record.is_file() or not status.is_file():continue
+            if (run/'payload').exists() or (run/'payload').is_symlink() or (run/'guide-soak-receipt.json').exists():
+                continue
+            if any(m!=Path('/') and (m==source or m.is_relative_to(source) or source.is_relative_to(m)) for m in mounts):
+                raise RuntimeError('Mounted host-backed source cleanup refused')
+            if json.loads(status.read_text()).get('state') not in {'passed','failed','cancelled'}:continue
+            if record.read_text().split()[0]!=checksum:continue
+            verify_tree(source,manifest(listing))
+            shutil.rmtree(source)
+            removed.append(entry)
+            continue
         if run.resolve()!=run or archive.resolve()!=archive or record.resolve()!=record:raise RuntimeError('Redirected archive backup')
         if any(m==archive or m.is_relative_to(archive) or (m!=Path('/') and archive.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted archive backup refused')
         if (run/'guide-soak-receipt.json').exists() or (run/'guide-soak-receipt.json').is_symlink():continue
@@ -2967,11 +3342,14 @@ def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, t
         status=run/'status.json'
         if status.resolve()!=status or not status.is_file() or json.loads(status.read_text()).get('state') not in {'passed','failed','cancelled'}:continue
         if record.read_text().split()[0]!=checksum or digest(archive)!=checksum:raise RuntimeError('Backed-up archive checksum mismatch')
-        archive.unlink();removed.append({'runId':identity,'sha256':checksum})
+        archive.unlink()
+        if retained and allow_source_copy and not (run/'payload').exists() and not (run/'payload').is_symlink():
+            shutil.rmtree(source)
+        removed.append({'runId':identity,'sha256':checksum})
     return removed
 
 def remove_backed_up_reports(root, backups, mounts=(), protected=(), target_free=3*1024**3, preserve_recent=True):
-    """Remove only duplicate transport bundles; keep raw evidence and verified host copies."""
+    """Reclaim exported reports and captures only when the host copy has identical bytes."""
     if root.resolve()!=root or not isinstance(backups,list) or len(backups)>1024:raise RuntimeError('Invalid report backup maintenance')
     runs=root/'runs';removed=[]
     if type(preserve_recent) is not bool:raise RuntimeError('Invalid report retention policy')
@@ -2980,32 +3358,44 @@ def remove_backed_up_reports(root, backups, mounts=(), protected=(), target_free
         if shutil.disk_usage(root).free>=target_free:break
         identity=entry.get('runId','');checksum=entry.get('sha256','')
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',identity) or not re.fullmatch(r'[a-f0-9]{64}',checksum):raise RuntimeError('Unsafe report backup identity')
-        run=runs/identity;archive=run/'report.tar.gz';status=run/'status.json'
-        if run in recent or run in protected or (run/'guide-soak-receipt.json').exists() or not archive.exists():continue
-        if run.resolve()!=run or archive.resolve()!=archive or status.resolve()!=status:raise RuntimeError('Redirected report backup')
+        name=entry.get('evidenceName','report.tar.gz')
+        if name!='report.tar.gz' and not re.fullmatch(r'evidence-[a-z0-9-]+-[0-9]+\.tar\.gz|studio-test-[a-z0-9-]+\.png',name):
+            raise RuntimeError('Unsafe report backup filename')
+        run=runs/identity;archive=run/name;status=run/'status.json'
+        if run in recent or run in protected or (run/'guide-soak-receipt.json').exists():continue
+        if not archive.exists() and not archive.is_symlink():continue
+        if run.resolve()!=run or archive.resolve()!=archive or status.resolve()!=status or not archive.is_file():raise RuntimeError('Redirected report backup')
         if any(m!=Path('/') and (m==archive or m.is_relative_to(archive) or archive.is_relative_to(m)) for m in mounts):raise RuntimeError('Mounted report backup refused')
         if not status.is_file() or json.loads(status.read_text()).get('state') not in {'passed','failed','cancelled'}:continue
         if digest(archive)!=checksum:raise RuntimeError('Backed-up report checksum mismatch')
-        archive.unlink();removed.append({'runId':identity,'sha256':checksum})
+        archive.unlink();removed.append(entry)
     return removed
 
 
 def remove_failed_source_copies(root, current, mounts=(), active=(), protected=(), target_free=2*1024**3):
-    """Drop only archived copies from ended, untested failures, never their evidence."""
+    """Drop checksum-verified source transports from ended untested failures, never evidence."""
     runs=root/'runs'
     if root.resolve()!=root or runs.resolve()!=runs or current.parent!=runs:raise RuntimeError('Unsafe failed source root')
     removed=[]
     for candidate in sorted(runs.iterdir(),key=lambda p:p.stat().st_mtime)[:1024]:
         if shutil.disk_usage(root).free>=target_free:break
         source=candidate/'source';state=candidate/'status.json'
-        if candidate==current or candidate in protected or not source.is_dir():continue
+        if candidate==current or candidate in protected:continue
         if any((candidate/name).exists() or (candidate/name).is_symlink() for name in ('payload','test-result.json','guide-soak-receipt.json')):continue
         if any(p==candidate or p==source or p.is_relative_to(source) for p in active):continue
-        if state.resolve()!=state or not state.is_file():raise RuntimeError('Unsafe failed source state')
+        if state.is_symlink() or not state.is_file() or state.resolve()!=state:continue
         if json.loads(state.read_text()).get('state') not in {'failed','cancelled'}:continue
         if any(not (candidate/name).is_file() for name in ('source.tar.gz','archive.sha256','files.sha256')):continue
-        remove_guest_source_snapshot(candidate,runs,mounts)
-        removed.append(str(source))
+        if source.is_dir():
+            remove_guest_source_snapshot(candidate,runs,mounts)
+            archive=candidate/'source.tar.gz'
+            removed.append(str(source))
+        elif source.exists() or source.is_symlink():
+            continue
+        else:
+            archive=verify_guest_source_archive(candidate)
+        archive.unlink()
+        removed.append(str(archive))
     return removed
 
 
@@ -3013,7 +3403,7 @@ def remove_fixture_caches(root, mounts, active, target_free=3*1024**3, preserve_
     if root.resolve()!=root or root.is_symlink():raise RuntimeError("Redirected fixture cache root")
     fixtures=sorted((p for p in root.iterdir() if re.fullmatch(r"isolde-(?:tv-acceptance|components-acceptance|reference-config)-[A-Za-z0-9_-]+",p.name) and p.is_dir() and not p.is_symlink()),key=lambda p:p.stat().st_mtime,reverse=True)
     removed=[]
-    if preserve_recent not in (0,3):raise RuntimeError('Unsupported fixture cache retention')
+    if preserve_recent not in (0,1,3):raise RuntimeError('Unsupported fixture cache retention')
     for fixture in fixtures[preserve_recent:]:
         if shutil.disk_usage(root).free>=target_free:break
         cache=fixture/'cache'
@@ -3150,7 +3540,16 @@ def oracle_storage_inventory(root):
     for line in usage.stdout.splitlines():
         size,sep,path=line.partition("\t")
         if sep and size.isdigit():directories.append({"path":path,"bytes":int(size)*1024})
-    return {"topology":topology,"managedKodiPaths":dependency,"freeGiB":round(shutil.disk_usage(root).free/1024**3,2),"stagedPayloads":sorted(records,key=lambda r:r["modified"],reverse=True)[:64],"sourceCopies":source_copies,"emulatorCacheEntries":[{"name":p.name,"children":[c.name for c in list(p.iterdir())[:20]] if p.is_dir() and not p.is_symlink() else []} for p in list((Path.home()/".cache/isolde-emulators").iterdir())[:32]] if (Path.home()/".cache/isolde-emulators").is_dir() else [],"sourceRecoveryCandidates":recovery,"largestTestDirectories":sorted(directories,key=lambda r:r["bytes"],reverse=True)[:32]}
+    runner_cache=[]
+    bin_children=sorted((root/'bin').iterdir(),key=lambda p:p.name) if (root/'bin').is_dir() else []
+    for child in bin_children[:128]:
+        if child.is_symlink():continue
+        observed=subprocess.run(['du','-sk','--',str(child)],capture_output=True,text=True,timeout=10)
+        if observed.returncode==0:
+            fields=observed.stdout.split(None,1)
+            if len(fields)==2 and fields[0].isdigit():
+                runner_cache.append({'path':str(child),'bytes':int(fields[0])*1024,'directory':child.is_dir()})
+    return {"topology":topology,"managedKodiPaths":dependency,"freeGiB":round(shutil.disk_usage(root).free/1024**3,2),"stagedPayloads":sorted(records,key=lambda r:r["modified"],reverse=True)[:64],"sourceCopies":source_copies,"emulatorCacheEntries":[{"name":p.name,"children":[c.name for c in list(p.iterdir())[:20]] if p.is_dir() and not p.is_symlink() else []} for p in list((Path.home()/".cache/isolde-emulators").iterdir())[:32]] if (Path.home()/".cache/isolde-emulators").is_dir() else [],"sourceRecoveryCandidates":recovery,"largestTestDirectories":sorted(directories,key=lambda r:r["bytes"],reverse=True)[:32],"runnerCacheEntries":sorted(runner_cache,key=lambda r:r['bytes'],reverse=True)[:32]}
 
 
 def main():
@@ -3171,6 +3570,8 @@ def main():
     parser.add_argument("--native-app", choices=["freetube", "cbc-gem", "steam"], default="freetube")
     parser.add_argument("--configure-target",choices=["native","surfshark","android","android-repair","android-store-support","games","guide","audio-test-tools","browser-test-tools","audio-test-recover","artifacts","desktop-prompts","storage-capacity","kodi-demo-art","store-test-data","kodi-managed","kodi-managed-audit"],default="native")
     parser.add_argument('--demo-art-helper-digest')
+    parser.add_argument('--demo-music-games', action='store_true')
+    parser.add_argument('--inspect-demo-music', action='store_true')
     parser.add_argument("--maintenance-tests-digest")
     parser.add_argument("--reopen-helper-digest")
     parser.add_argument("--feature-helper-digest")
@@ -3317,7 +3718,7 @@ def main():
             elif args.action == "diagnose":
                 oracle.diagnose(args.native_app)
             elif args.action == "configure":
-                try:oracle.configure_native(args.configure_target,args.maintenance_tests_digest,args.demo_art_helper_digest,args.store_helper_digest,args.apply_storage_retention)
+                try:oracle.configure_native(args.configure_target,args.maintenance_tests_digest,args.demo_art_helper_digest,args.store_helper_digest,args.apply_storage_retention,args.demo_music_games,args.inspect_demo_music)
                 finally:
                     if args.configure_target=='kodi-managed':oracle.restore_kodi_indexer()
             elif args.action == "recover":

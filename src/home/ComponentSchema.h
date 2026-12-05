@@ -58,6 +58,8 @@ bool validCompositionAppGallerySort(const QVariant& val);
 bool validCompositionAppGalleryField(const QString& key, const QVariant& val);
 
 QVariantMap normalizeConfiguration(const QVariant& value, QString* error);
+// Validate the bounded direct receiver overrides shared by Settings and profile storage.
+bool validDirectCaptureRoutes(const QVariant& value);
 
 bool validSurfaceThemes(const QVariant& value);
 bool readableSurfaceThemes(const QVariantMap& home, const QVariantMap& origin);
@@ -133,6 +135,21 @@ QVariantMap actionLaunchApp(const QVariantMap& input, QString* error);
 QVariantMap actionCollection(const QVariantMap& input, const QString& type, QString* error);
 QVariantMap actionOpenPage(const QVariantMap& input, QString* error);
 QVariantMap actionShellRoute(const QVariantMap& input, const QString& type, QString* error);
+QVariantMap actionMedia(const QVariantMap& input, const QString& type, QString* error);
+
+bool validateSlotComponent(const QVariantList& permitted, const QString& componentType, QString* error = nullptr);
+
+bool validateInspectorField(const QVariantMap& field, QString* error = nullptr);
+bool validateInspectorFields(const QVariantList& fields, QString* error = nullptr);
+
+bool validateRoleDefinition(const QVariantMap& role, QString* error = nullptr);
+bool validateRoleDefinitions(const QVariantList& roles, QString* error = nullptr);
+
+bool validateActionDefinition(const QVariantMap& action, QString* error = nullptr);
+bool validateActionDefinitions(const QVariantList& actions, QString* error = nullptr);
+
+bool validateActionCategoryDefinition(const QVariantMap& category, QString* error = nullptr);
+bool validateActionCategoryDefinitions(const QVariantList& categories, QString* error = nullptr);
 
 QString effectiveCategory(const QJsonArray& items, const QString& id);
 
@@ -680,9 +697,9 @@ bool validCompositionWallpaper(const QVariantMap& value);
  */
 bool validCompositionHeaderModeIdentity(const QVariantMap& value);
 
-/** Validates composition headerControls (unique, includes settings+edit).
- * @brief Validates composition headerControls (unique, includes settings+edit).
- * @details Checks that headerControls is a QVariantList, non-empty, size at most MaxHeaderControls, contains only known control IDs ("sources", "search", "settings", "edit"), no duplicates, and contains both "settings" and "edit".
+/** Validates the ordered composition header controls.
+ * @brief Keeps recovery reachable while allowing authored shortcuts.
+ * @details Requires a bounded, non-empty list of unique supported controls with Settings or Edit.
  * @param value The composition map.
  * @return true if headerControls is valid, false otherwise.
  */

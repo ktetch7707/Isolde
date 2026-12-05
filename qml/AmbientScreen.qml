@@ -110,6 +110,8 @@ Item {
 
     Screensaver {
         anchors.fill: parent
+        ambientPlayback: true
+        libraryProvider: !root.staticPreview && root.layoutModel === homeLayout && typeof pageData !== "undefined" ? pageData : null
         visible: root.settings.mode === "pages" && !!root.currentPage
         pageModel: root.currentPage
         artworkResolver:root.layoutModel

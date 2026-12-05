@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Check','Test','Visual','Deploy','Provision','Configure','Diagnose','Status','Recover','Cancel')][string]$Action = 'Test',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$RunId,
-    [ValidateSet('all','remote_bindings','runtime_contracts','campaign_repairs','sources','guide','guide_contracts','guide_remote_ui','games','store','store_remote_ui','web_remote','media_controls','audio_backend','vpn','studio','studio_quick','studio_safety','studio_selection','studio_artwork','studio_visuals','app_icons','shell_appearance','studio_colors','studio_workflows','studio_cutover','studio_designs','studio_design_contracts','studio_reuse','studio_performance','studio_remaining','studio_closure_regressions','studio_gestures','studio_grid','studio_destinations','studio_ordered','studio_policies','studio_overlays','studio_unit','studio_behavior','component_contracts','layout_persistence_contracts','studio_session_contracts','game_library_contracts','settings_power_contracts','home_component_navigation','studio_navigation','kodi_media_client','desktop_mode','profile_browser_isolation','software_updates')][string]$Suite = 'all',
+    [ValidateSet('all','backlog2','remote_bindings','runtime_contracts','capture_protocol','campaign_repairs','sources','guide','guide_contracts','guide_remote_ui','games','store','store_remote_ui','web_remote','media_controls','audio_backend','vpn','t14_discovery_subtitles','studio','studio_quick','studio_safety','studio_selection','studio_artwork','studio_visuals','app_icons','shell_appearance','studio_colors','studio_workflows','studio_cutover','studio_designs','studio_design_contracts','studio_reuse','studio_performance','studio_remaining','studio_closure_regressions','studio_gestures','studio_grid','studio_destinations','studio_ordered','studio_policies','studio_overlays','studio_unit','studio_behavior','component_contracts','layout_persistence_contracts','studio_session_contracts','game_library_contracts','settings_power_contracts','home_component_navigation','studio_navigation','kodi_media_client','desktop_mode','profile_browser_isolation','software_updates')][string]$Suite = 'all',
     [string[]]$Cases = @('studio','lounge','pastel'),
     [switch]$Installed,
     [switch]$FrozenReferenceHelpers,
@@ -10,8 +10,11 @@ param(
     [switch]$StopOnVisualFailure,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$ResumeRunId,
     [string]$GuideReplayPlan,
+    [switch]$ReplayGuideFixtures,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')][string]$ReuseFullRun,
     [switch]$ApplyStorageRetention,
+    [switch]$DemoMusicGames,
+    [switch]$InspectDemoMusic,
     [switch]$Capture,
     [switch]$Storage,
     [ValidateRange(0,2147483647)][int]$OrphanVisualPid=0,
@@ -27,9 +30,11 @@ $ErrorActionPreference = 'Stop'
 if ($Diagnostic -and ($Action -ne 'Visual' -or $Installed)) { throw 'Diagnostic visuals are staged-only; installation/deployment is prohibited.' }
 if ($ManualTest -and ($Action -ne 'Deploy' -or -not $RunId)) { throw 'ManualTest requires Deploy and an existing build RunId.' }
 if ($ApplyStorageRetention -and ($Action -ne 'Configure' -or $ConfigureTarget -ne 'storage-capacity')) { throw 'ApplyStorageRetention requires Configure storage-capacity.' }
+if ($DemoMusicGames -and ($Action -ne 'Configure' -or $ConfigureTarget -ne 'kodi-demo-art')) { throw 'DemoMusicGames requires Configure kodi-demo-art.' }
+if ($InspectDemoMusic -and -not $DemoMusicGames) { throw 'InspectDemoMusic requires DemoMusicGames.' }
 if ($ResumeRunId -and ($Action -ne 'Test' -or $Suite -ne 'all' -or $ReuseFullRun)) { throw 'Campaign resumption requires Test -Suite all, without coverage reuse.' }
 if ($OrphanVisualPid -and $Action -ne 'Recover') { throw 'OrphanVisualPid is Recover-only.' }
-$validCases = @('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','lounge','pastel','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')
+$validCases = @('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','episode-return','audio-display','lounge','pastel','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')
 $Cases = @($Cases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })
 $invalidCases = @($Cases | Where-Object { $_ -notin $validCases })
 if ($FrozenReferenceHelpers -and ($Action -ne 'Visual' -or @($Cases | Where-Object { $_ -notin @('lounge','pastel') }).Count)) { throw 'FrozenReferenceHelpers requires Visual with Lounge/Pastel only.' }
@@ -40,6 +45,7 @@ if ($RestoreSourceRunIds.Count -gt 32 -or ($RestoreSourceRunIds.Count -and ($Act
 if ($BackedUpSourceRunIds.Count -gt 128 -or ($BackedUpSourceRunIds.Count -and ($Action -ne 'Configure' -or $ConfigureTarget -ne 'artifacts'))) { throw 'Archive pruning requires artifact maintenance and at most 128 backed-up source runs.' }
 if ($GuideDiagnostics -and $Action -ne 'Status') { throw 'GuideDiagnostics is Status-only.' }
 if ($GuideReplayPlan -and ($Action -ne 'Visual' -or $Cases.Count -ne 1 -or $Cases[0] -notin @('guide-surfaces','guide-lifecycle','guide-reopen','guide-features'))) { throw 'GuideReplayPlan requires one supported Guide Visual case.' }
+if ($ReplayGuideFixtures -and ($Action -ne 'Visual' -or $GuideReplayPlan)) { throw 'ReplayGuideFixtures requires Visual without an explicit GuideReplayPlan.' }
 if ($WaitSeconds -and $Action -notin @('Test','Configure','Visual')) { throw 'Bounded lock waiting is available for Test/Configure/Visual only.' }
 if ($Capture -and $Action -ne 'Status') { throw 'Capture is restricted to Status of an active guest setup guardian.' }
 if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Use PowerShell 7 (pwsh), not Windows PowerShell.' }
@@ -89,6 +95,19 @@ try {
         $reportReceipt = Join-Path $local 'host-report-backups.json'
         ConvertTo-Json -InputObject @($reports) | Set-Content -LiteralPath $reportReceipt -Encoding utf8NoBOM
         $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($reportReceipt,"isolde-dev@127.0.0.1:$guestRun/host-report-backups.json")) -TimeoutSeconds 30 -Log $transport
+        # Hash exported evidence, starting with the workspace copies that can reclaim the most space.
+        $reportCopies = Join-Path $repo 'build/vm-oracle/*/report'
+        $visualCopies = Get-ChildItem -Path "$reportCopies/evidence-*.tar.gz", "$reportCopies/studio-test-*.png" -File
+        $evidenceBackups = @($visualCopies |
+            Where-Object { $_.Name -cmatch '^(?:evidence-[a-z0-9-]+-[0-9]+\.tar\.gz|studio-test-[a-z0-9-]+\.png)$' -and
+                $_.Directory.Parent.Name -cmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' -and
+                !(($_.Attributes -bor $_.Directory.Attributes -bor $_.Directory.Parent.Attributes) -band [IO.FileAttributes]::ReparsePoint) } |
+            Sort-Object Length -Descending | Select-Object -First 1024 | ForEach-Object {
+                @{ runId = $_.Directory.Parent.Name; evidenceName = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
+            })
+        $evidenceReceipt = Join-Path $local 'host-visual-backups.json'
+        ConvertTo-Json -InputObject $evidenceBackups | Set-Content -LiteralPath $evidenceReceipt -Encoding utf8NoBOM
+        $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($evidenceReceipt,"isolde-dev@127.0.0.1:$guestRun/host-visual-backups.json")) -TimeoutSeconds 30 -Log $transport
     }
     if ($Action -eq 'Test' -or ($Action -eq 'Configure' -and $ConfigureTarget -in @('kodi-managed','kodi-managed-audit'))) {
         $unknown = & git -C $repo ls-files --others --exclude-standard -- src qml config tests CMakeLists.txt
@@ -124,17 +143,17 @@ try {
                 $referenceCollectionsDigest = (Get-FileHash -LiteralPath $collectionsHelper -Algorithm SHA256).Hash.ToLowerInvariant()
                 $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($collectionsHelper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/reference-collections-helper-$referenceCollectionsDigest.py")) -TimeoutSeconds 30 -Log $transport
             }
-            if ($case -in @('studio','studio-designs','studio-search','themes','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog')) {
+            if ($case -in @('studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog')) {
                 $helper = Join-Path $PSScriptRoot 'home-components-acceptance.py'
                 $studioDigest = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
                 $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($helper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/studio-helper-$studioDigest.py")) -TimeoutSeconds 30 -Log $transport
             }
-            if ($case -eq 'guide-features') {
+            if ($case -in @('guide-features','games','emulators')) {
                 $helper = Join-Path $PSScriptRoot 'guide_features.py'
                 $featureDigest = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
                 $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($helper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/guide-features-$featureDigest.py")) -TimeoutSeconds 30 -Log $transport
             }
-            if ($case -in @('local-search','history','pages','playlists','movieart','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators')) {
+            if ($case -in @('local-search','history','episode-return','pages','playlists','movieart','audio-display','music-transport','kodi-import','playlist-playback','playlist-shelf','games','emulators','guide-lifecycle','guide-features')) {
                 $helper = Join-Path $PSScriptRoot $(if($case -in @('games','emulators')){'games-acceptance.py'}else{'tv-library-acceptance.py'})
                 $historyDigest = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
                 $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($helper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/history-helper-$historyDigest.py")) -TimeoutSeconds 30 -Log $transport
@@ -146,10 +165,14 @@ try {
             }
             $attempt = 'attempt-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
             $attemptPath = Join-Path $local "visual/$case/$attempt"
+            $caseReplay = $GuideReplayPlan
+            if ($ReplayGuideFixtures -and $case -in @('guide-features', 'guide-lifecycle', 'guide-reopen')) {
+                $caseReplay = Join-Path $PSScriptRoot "$case-inputs.json"
+            }
             try {
               & "$PSScriptRoot/run-visual-acceptance.ps1" -Case $case -SourceRoot "$guestRun/source" `
                 -GuestRunner $guestDriver -RunId $RunId -Installed:$Installed -Diagnostic:$Diagnostic -IdentityFile $IdentityFile `
-                -Executable "$guestRun/payload/bin/isolde" -OutputDirectory $attemptPath -WaitSeconds $WaitSeconds -GuideReplayPlan $GuideReplayPlan -ReopenHelperDigest $reopenDigest -FeatureHelperDigest $featureDigest -StudioHelperDigest $studioDigest -HistoryHelperDigest $historyDigest -StoreHelperDigest $storeDigest -ReferenceHelperDigest $referenceDigest -ReferenceCollectionsDigest $referenceCollectionsDigest -TimeoutSeconds $(if($case -in @('guide-lifecycle','guide-features')){1800}else{1000})
+                -Executable "$guestRun/payload/bin/isolde" -OutputDirectory $attemptPath -WaitSeconds $WaitSeconds -GuideReplayPlan $caseReplay -ReopenHelperDigest $reopenDigest -FeatureHelperDigest $featureDigest -StudioHelperDigest $studioDigest -HistoryHelperDigest $historyDigest -StoreHelperDigest $storeDigest -ReferenceHelperDigest $referenceDigest -ReferenceCollectionsDigest $referenceCollectionsDigest -TimeoutSeconds $(if($case -in @('themes','guide-lifecycle','guide-features')){1800}else{1000})
             } catch {
                 $caseLog = Join-Path $attemptPath "$case-output.log"
                 $restoredFailure = $_.Exception.Message -like 'ssh.exe exited 3.*' -and (Test-Path -LiteralPath $caseLog) -and ((Get-Content -LiteralPath $caseLog -Tail 6) -ccontains "VM_VISUAL_CASE_FAILED $case")
@@ -183,34 +206,55 @@ try {
             $demoHash = (Get-FileHash -LiteralPath $demoHelper -Algorithm SHA256).Hash.ToLowerInvariant()
             $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($demoHelper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/kodi-demo-art-$demoHash.py")) -TimeoutSeconds 30 -Log $transport
             $command += " --demo-art-helper-digest $demoHash"
+            if ($DemoMusicGames) { $command += ' --demo-music-games' }
+            if ($InspectDemoMusic) { $command += ' --inspect-demo-music' }
         }
         if ($Action -eq 'Configure' -and $ConfigureTarget -in @('artifacts','desktop-prompts','storage-capacity')) {
-            $maintenanceFiles = @('tools/install-appliance.py','tools/vm-oracle.py','tests/test_vm_oracle.py','tools/store-acceptance.py','tools/home-reference-acceptance.py','tools/home-components-acceptance.py','tools/reference_collections.py','tests/tst_home_navigation.cpp','tools/guide_features.py','tools/guide_lifecycle.py','tools/guide-soak-acceptance.py','qml/OnScreenKeyboard.qml','CMakeLists.txt','config/studio-defaults.json','tests/fixtures/shell-theme-routes.json')
+            $maintenanceFiles = @('tools/install-appliance.py','tools/vm-oracle.py','tools/vm-test.ps1','tools/build-managed-kodi.py','tests/test_vm_oracle.py','tools/store-acceptance.py','tools/home-reference-acceptance.py','tools/home-components-acceptance.py','tools/reference_collections.py','tests/tst_home_navigation.cpp','tools/guide_features.py','tools/guide_lifecycle.py','tools/guide-soak-acceptance.py','qml/OnScreenKeyboard.qml','CMakeLists.txt','config/studio-defaults.json','tests/fixtures/shell-theme-routes.json')
             $maintenanceLines = foreach ($relative in $maintenanceFiles) {
                 $hash = (Get-FileHash -LiteralPath (Join-Path $repo $relative) -Algorithm SHA256).Hash.ToLowerInvariant()
                 "$hash  $relative"
             }
             $maintenanceManifest = Join-Path $local 'maintenance-files.sha256'
-            [IO.File]::WriteAllText($maintenanceManifest,($maintenanceLines -join "`n")+"`n",[Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText($maintenanceManifest, ($maintenanceLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
             $maintenanceHash = (Get-FileHash -LiteralPath $maintenanceManifest -Algorithm SHA256).Hash.ToLowerInvariant()
             $bundle = "$guestHome/isolde-oracle/bin/maintenance-$driverHash-$maintenanceHash"
             $null = Invoke-OracleProcess -File ssh.exe -Arguments ($sshArgs + "mkdir -p $bundle/tools $bundle/tests $bundle/qml $bundle/config $bundle/tests/fixtures") -TimeoutSeconds 25 -Log $transport
             foreach ($relative in $maintenanceFiles) {
-                $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @((Join-Path $repo $relative),"isolde-dev@127.0.0.1:$bundle/$relative")) -TimeoutSeconds 30 -Log $transport
+                $sourceFile = Join-Path $repo $relative
+                $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($sourceFile,"isolde-dev@127.0.0.1:$bundle/$relative")) -TimeoutSeconds 30 -Log $transport
             }
             $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($maintenanceManifest,"isolde-dev@127.0.0.1:$bundle/files.sha256")) -TimeoutSeconds 30 -Log $transport
             $command += " --maintenance-tests-digest $maintenanceHash"
         }
         if ($WaitSeconds) { $command += " --wait-seconds $WaitSeconds" }
-        $seconds = if ($Action -eq 'Provision') { 2400 } elseif ($Action -eq 'Test') { 1800 } elseif ($ManualTest) { 1440 } elseif ($Action -eq 'Deploy') { 180 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -eq 'android') { 3900 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -in @('kodi-managed','kodi-managed-audit')) { 7500 } elseif ($Action -eq 'Configure' -and $ConfigureTarget -eq 'games') { 2500 } elseif ($Action -eq 'Configure') { 1100 } elseif ($Action -eq 'Diagnose') { 90 } else { 45 }
+        $seconds = switch ($Action) {
+            'Provision' { 2400 }
+            'Test' { 2100 }
+            'Deploy' { if ($ManualTest) { 1440 } else { 180 } }
+            'Configure' {
+                switch ($ConfigureTarget) {
+                    'android' { 3900 }
+                    'kodi-managed' { 7500 }
+                    'kodi-managed-audit' { 7500 }
+                    'games' { 2500 }
+                    default { 1100 }
+                }
+            }
+            'Diagnose' { 90 }
+            default { 45 }
+        }
         $launched = $Action -in @('Test','Deploy')
         $seconds += $WaitSeconds
         $desktopPreparation = {
             param($line)
             if ($Action -eq 'Configure' -and $ConfigureTarget -eq 'desktop-prompts' -and $line -eq 'GUEST_DISK_IGNORE_FOCUSED') {
-                $null = Invoke-OracleProcess -File 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe' -Arguments @('controlvm','Isolde-Test','keyboardputscancode','39') -TimeoutSeconds 20 -Log (Join-Path $local 'guest-keys.log')
+                $vbox = 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe'
+                $keys = @('controlvm','Isolde-Test','keyboardputscancode')
+                $keyLog = Join-Path $local 'guest-keys.log'
+                $null = Invoke-OracleProcess -File $vbox -Arguments ($keys + '39') -TimeoutSeconds 20 -Log $keyLog
                 Start-Sleep -Milliseconds 100
-                $null = Invoke-OracleProcess -File 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe' -Arguments @('controlvm','Isolde-Test','keyboardputscancode','b9') -TimeoutSeconds 20 -Log (Join-Path $local 'guest-keys.log')
+                $null = Invoke-OracleProcess -File $vbox -Arguments ($keys + 'b9') -TimeoutSeconds 20 -Log $keyLog
             }
         }
         $actionResult = Invoke-OracleProcess -File ssh.exe -Arguments ($sshArgs + $command) -TimeoutSeconds $seconds -Log (Join-Path $local "$remoteAction.log") -OnLine $desktopPreparation

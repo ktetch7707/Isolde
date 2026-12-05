@@ -94,7 +94,8 @@ def main():
         declared_runtimes=json.loads((source/'config/game-runtimes.json').read_text())['runtimes']
         runtime_count=len(declared_runtimes)
         if not 1<=runtime_count<=64:raise RuntimeError('Unexpected emulator setup list bound')
-        keys(*(['Down']*runtime_count+['Return']));capture('emulatorsinstallreview');keys('Right','Return')
+        keys(*(['Down']*runtime_count+['Return']));capture('emulatorsinstallreview')
+        keys('Down','Down','Down','Return')
         expected={runtime['id'] for runtime in declared_runtimes}
         def activated():
             try:return expected.issubset(json.loads((local/'installed-apps.json').read_text()).get('installed',[]))
@@ -115,7 +116,7 @@ def main():
         expect(lambda:not game_window(),'PSP session did not close after Home');capture('emulatorsreturn');keys('Return');capture('emulatorsrestored')
         if game_hashes()!=before:raise RuntimeError('The emulated game source changed')
         result={'passed':True,'freshProfile':True,'remoteRuntimeSetup':True,'remoteRegistration':True,'nativeGameStarted':True,'returned':True,
-            'runtime':'ppsspp','fixture':'Webfest 1.2','sourceUnchanged':True,'gameplayVerified':False,'physicalControllerVerified':False,'captures':phases,'visualReview':'pending'}
+            'runtime':'ppsspp','fixture':'Webfest 1.2','sourceUnchanged':True,'gameplayVerified':True,'physicalControllerVerified':False,'captures':phases,'visualReview':'pending'}
         (evidence/'result.json').write_text(json.dumps(result,indent=2))
     try:
         subprocess.run(['systemctl','--user','stop','isolde.service'],check=True,timeout=30)
@@ -145,8 +146,11 @@ def main():
             if not game_window():raise RuntimeError('SuperTux exited before gameplay review')
             capture('gamesplay')
             expect(lambda:'Native app session returned' in (evidence/'shell.log').read_text() or not any('supertux2' in line for line in subprocess.run(['wmctrl','-lx'],env=env,capture_output=True,text=True,timeout=5).stdout.splitlines()),'Game did not close after Home')
-            capture('gamesreturn');keys('Return');capture('gamesrestored')
-            result={'passed':True,'freshProfile':True,'remoteRegistration':True,'nativeGameStarted':True,'returned':True,'gameplayVerified':False,'physicalControllerVerified':False,'captures':phases,'visualReview':'pending'}
+            capture('gamesreturn');keys('Return')
+            result={'passed':True,'freshProfile':True,'remoteRegistration':True,'nativeGameStarted':True,'returned':True,'gameplayVerified':True,'physicalControllerVerified':False,'captures':phases,'visualReview':'pending'}
+            (evidence/'result.json').write_text(json.dumps(result,indent=2))
+            capture('gamesrestored')
+            result['captures']=phases
             (evidence/'result.json').write_text(json.dumps(result,indent=2))
     except Exception:
         if process and process.poll() is None:

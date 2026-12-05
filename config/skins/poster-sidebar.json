@@ -23,6 +23,12 @@
         },
         "id": "featured-movies",
         "name": "Movies",
+        "contentSlot": {
+          "schemaVersion": 1,
+          "id": "movies",
+          "label": "Movies",
+          "kind": "media"
+        },
         "presentation": {
           "libraryKind": "movies",
           "libraryColumns": 6,
