@@ -25,7 +25,7 @@
       },
       {
         "schemaVersion": 1, "id": "hdmi-one", "name": "HDMI 1", "kind": "action", "componentType": "launcher",
-        "parentId": "quick-devices", "categoryId": "devices", "symbol": "1",
+        "parentId": "quick-devices", "symbol": "1",
         "action": {"schemaVersion": 1, "type": "switch-input", "input": 1},
         "source": {"schemaVersion": 1, "provider": "isolde", "kind": "capture-input", "id": "1"},
         "placement": {"x": 0, "y": 0, "width": 1, "height": 1},
@@ -33,7 +33,7 @@
       },
       {
         "schemaVersion": 1, "id": "hdmi-two", "name": "HDMI 2", "kind": "action", "componentType": "launcher",
-        "parentId": "quick-devices", "categoryId": "devices", "symbol": "2",
+        "parentId": "quick-devices", "symbol": "2",
         "action": {"schemaVersion": 1, "type": "switch-input", "input": 2},
         "source": {"schemaVersion": 1, "provider": "isolde", "kind": "capture-input", "id": "2"},
         "placement": {"x": 1, "y": 0, "width": 1, "height": 1},
