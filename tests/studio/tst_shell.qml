@@ -31,6 +31,14 @@ Item {
         property string summary: "Isolated network boundary"
         property string connectivity: "Offline"
         property string errorString: ""
+        property string requestedSsid: ""
+        property int connectRequests: 0
+        // Record the request at the network boundary without touching the guest's connection.
+        function connectToWifi(ssid, password) {
+            requestedSsid = ssid
+            connectRequests++
+            return true
+        }
     }
     QtObject {
         id: themeCatalog
@@ -124,6 +132,49 @@ Item {
             compare(ambientSettings.timeoutMinutes,5);verify(ambientSettings.enabled)
             if(studioFixture.artifacts)grabImage(ambient).save(studioFixture.artifacts+"/studio-test-shell-ambient-"+data.tag+".png")
         }
+        // The horizontal action strip is one row regardless of the selected button.
+        function test_network_down_leaves_action_strip() {
+            networkSettings.devices = [{name: "eth0", type: "ethernet", state: "connected", connection: "Wired"}]
+            const network = createTemporaryObject(networkComponent, parent)
+            verify(network !== null)
+            network.forceActiveFocus()
+            for (let button = 0; button < network.actions.length; ++button) {
+                network.selectedIndex = button
+                keyClick(Qt.Key_Down)
+                compare(network.selectedIndex, network.actions.length)
+                keyClick(Qt.Key_Up)
+                compare(network.selectedIndex, network.actions.length - 1)
+            }
+            networkSettings.devices = []
+        }
+
+        // Submitting credentials must release the keyboard and deliver the next D-pad command.
+        function test_network_password_submission_restores_dpad() {
+            networkSettings.wifiNetworks = [{ssid: "Test Wi-Fi", security: "WPA2"}]
+            networkSettings.connectRequests = 0
+            const network = createTemporaryObject(networkComponent, parent)
+            verify(network !== null)
+            network.selectedIndex = network.firstNetworkIndex
+            network.handleCommand(inputManager.confirm)
+            settle()
+            const keyboard = findChild(network, "networkTvKeyboard")
+            verify(network.keyboardOpen)
+            keyboard.value = "fixture password"
+            keyboard.physicalTyping = true
+            // QuickTest creates the input fixture before the app event filter is available.
+            verify(keyboard.handlePhysicalKey(Qt.Key_Return, "", Qt.NoModifier, false))
+            compare(networkSettings.requestedSsid, "Test Wi-Fi")
+            compare(networkSettings.connectRequests, 1)
+            verify(!network.keyboardOpen)
+            verify(!network.passwordPrompt)
+            verify(network.activeFocus)
+            compare(keyboard.value, "")
+            keyClick(Qt.Key_Up)
+            compare(network.selectedIndex, network.actions.length - 1)
+            networkSettings.wifiNetworks = []
+        }
+
+        // Canceling a hidden network entry must release the TV keyboard and clear the draft.
         function test_network_keyboard_owns_remote_focus_and_cancels_without_reopening() {
             const network=createTemporaryObject(networkComponent,parent,{appearance:studioFixture.surfacePalette({}),selectedIndex:2})
             verify(network!==null)

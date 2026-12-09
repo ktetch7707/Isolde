@@ -17,7 +17,6 @@ Item {
     property int selectedConnectionAction: 0
     property bool keyboardOpen: false
     property string keyboardTarget: "password"
-    readonly property var focusRestorerId: "wifiPassword"
     readonly property var actions: ["Refresh", networkSettings.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on", "Join hidden Wi-Fi"]
     readonly property var cast: typeof localCast === "undefined" ? null : localCast
     readonly property bool tvCastActive: cast !== null && cast.enabled && cast.tvSelected
@@ -51,16 +50,7 @@ Item {
         return networkSettings.savedConnections[index]
     }
 
-    Connections {
-        target: tvKeyboard
-        function onFocusRestored() {
-            if (passwordPrompt || hiddenNetworkPrompt) {
-                passwordPrompt = false
-                hiddenNetworkPrompt = false
-                wifiPassword.forceActiveFocus()
-            }
-        }
-    }
+    // Route remote input to the visible dialog or to the network list after it closes.
     function handleCommand(command) {
         if (keyboardOpen) {
             tvKeyboard.handleCommand(command)
@@ -85,22 +75,14 @@ Item {
             return
         }
         if (passwordPrompt || hiddenNetworkPrompt) {
-            tvKeyboard.focusRestorerId = "wifiPassword"
             if (command === inputManager.back) {
-                passwordPrompt = false
-                hiddenNetworkPrompt = false
-                wifiSsid.text = ""
-                wifiPassword.text = ""
+                closePasswordPrompts()
             } else if (command === inputManager.confirm) {
                 if (hiddenNetworkPrompt && wifiSsid.activeFocus) {
                     wifiPassword.forceActiveFocus()
                     return
                 }
-                networkSettings.connectToWifi(hiddenNetworkPrompt ? wifiSsid.text : selectedSsid, wifiPassword.text)
-                passwordPrompt = false
-                hiddenNetworkPrompt = false
-                wifiSsid.text = ""
-                wifiPassword.text = ""
+                submitPassword(wifiPassword.text)
             }
             return
         }
@@ -110,8 +92,11 @@ Item {
             selectedIndex++
         else if (command === inputManager.navigateUp)
             selectedIndex = Math.max(0, selectedIndex - 1)
-        else if (command === inputManager.navigateDown)
-            selectedIndex = Math.min(Math.max(0, totalRows - 1), selectedIndex + 1)
+        else if (command === inputManager.navigateDown) {
+            const nextRow = selectedIndex < actions.length ? actions.length : selectedIndex + 1
+            if (nextRow < totalRows)
+                selectedIndex = nextRow
+        }
         else if (command === inputManager.confirm) {
             if (selectedIndex === 0) networkSettings.refresh()
             else if (selectedIndex === 1) networkSettings.setWifiEnabled(!networkSettings.wifiEnabled)
@@ -177,12 +162,22 @@ Item {
         root.forceActiveFocus()
     }
 
+    // Release text input and return focus before the dialog's fields become unavailable.
     function closePasswordPrompts() {
         passwordPrompt = false
         hiddenNetworkPrompt = false
         keyboardOpen = false
+        tvKeyboard.value = ""
         wifiSsid.text = ""
         wifiPassword.text = ""
+        root.forceActiveFocus()
+    }
+
+    // All input paths submit once and return to the same network selection.
+    function submitPassword(password) {
+        const ssid = hiddenNetworkPrompt ? wifiSsid.text : selectedSsid
+        closePasswordPrompts()
+        networkSettings.connectToWifi(ssid, password)
     }
 
     Rectangle {
@@ -268,10 +263,7 @@ Item {
                     placeholderTextColor: shell.inputMuted
                     background: Rectangle { radius: shell.radius; color: shell.input; border.width: 2; border.color: shell.inputFocus }
                     onActiveFocusChanged: if (activeFocus && (root.passwordPrompt || root.hiddenNetworkPrompt)) root.openKeyboard("password")
-                    onAccepted: {
-                        networkSettings.connectToWifi(root.hiddenNetworkPrompt ? wifiSsid.text : root.selectedSsid, text)
-                        root.closePasswordPrompts()
-                    }
+                    onAccepted: root.submitPassword(text)
                 }
                 Text { font.family: shell.fontFamily; text: "Enter connect    Esc cancel    Text fields open TV keyboard"; color: shell.elevatedMuted; font.pixelSize: 16 * shell.textScale }
             }
@@ -298,16 +290,10 @@ Item {
                 root.keyboardOpen = false
                 wifiPassword.forceActiveFocus()
             } else {
-                wifiPassword.text = text
-                networkSettings.connectToWifi(root.hiddenNetworkPrompt ? wifiSsid.text : root.selectedSsid, wifiPassword.text)
-                root.closePasswordPrompts()
+                root.submitPassword(text)
             }
         }
-        onCanceled: {
-            tvKeyboard.value = ""
-            root.closePasswordPrompts()
-            root.forceActiveFocus()
-        }
+        onCanceled: root.closePasswordPrompts()
     }
 
     Flickable {
