@@ -10,6 +10,7 @@
 #include "../src/home/HomeLayout.h"
 #include "../src/settings/PowerSettings.h"
 #include "../src/settings/LocalCast.h"
+#include "../src/settings/NetworkSettings.h"
 #include "../src/settings/ProfileManager.h"
 #include "../src/settings/SearchSettings.h"
 #include "tst_component_common.h"
@@ -76,6 +77,7 @@ class SettingsPowerTests : public QObject
     settingsRestrictionsPersistAfterReopen();
     void localCastAllowsSharedPasswordsAndStartsClosed();
     void localCastSelectsViewsIndependently();
+    void wifiJoinKeepsTheEventLoopResponsive();
 };
 
 int
@@ -87,6 +89,59 @@ main(int argc, char* argv[])
 }
 
 #include "tst_settings_power.moc"
+
+// Exercise the real process lifecycle with a disposable nmcli fixture, never the host network.
+void SettingsPowerTests::wifiJoinKeepsTheEventLoopResponsive()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("The NetworkManager process fixture runs on Linux.");
+#else
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    QFile nmcli(fixture.filePath("nmcli"));
+    QVERIFY(nmcli.open(QIODevice::WriteOnly));
+    QVERIFY(nmcli.write(R"(#!/bin/sh
+case "$*" in
+    *'device wifi connect success'*) exit 0 ;;
+    *'device wifi connect rejected'*) echo "$*" >&2; exit 4 ;;
+    *'device wifi connect timeout'*) exit 3 ;;
+    *'device wifi connect pending'*) exec /bin/sleep 20 ;;
+    *'STATE,CONNECTIVITY'*) echo 'connected:full' ;;
+    *' -f WIFI '*|'-t -f WIFI radio') echo disabled ;;
+esac
+exit 0
+)") > 0);
+    nmcli.close();
+    QVERIFY(nmcli.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    const QByteArray originalPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&] { qputenv("PATH", originalPath); });
+    QVERIFY(qputenv("PATH", fixture.path().toUtf8() + ':' + originalPath));
+
+    NetworkSettings network;
+    QSignalSpy results(&network, &NetworkSettings::wifiConnectionFinished);
+    QVERIFY(network.connectToWifi("pending", "fixture-secret"));
+    QVERIFY(!network.connectToWifi("success"));
+    QVERIFY(results.isEmpty());
+    network.cancelWifiConnection();
+    QCOMPARE(results.takeFirst(), QVariantList({false, QString{}}));
+
+    QVERIFY(network.connectToWifi("rejected", "fixture-secret"));
+    QTRY_COMPARE(results.size(), 1);
+    QVERIFY(!results.takeFirst().at(0).toBool());
+    QVERIFY(network.errorString().contains("password"));
+    QVERIFY(!network.errorString().contains("fixture-secret"));
+
+    QVERIFY(network.connectToWifi("timeout"));
+    QTRY_COMPARE(results.size(), 1);
+    QVERIFY(!results.takeFirst().at(0).toBool());
+    QVERIFY(network.errorString().contains("too long"));
+
+    QVERIFY(network.connectToWifi("success"));
+    QTRY_COMPARE(results.size(), 1);
+    QCOMPARE(results.takeFirst(), QVariantList({true, QString{}}));
+    QVERIFY(network.errorString().isEmpty());
+#endif
+}
 
 // Verify that password edits stay local and allow the same credential for both views.
 void SettingsPowerTests::localCastAllowsSharedPasswordsAndStartsClosed()

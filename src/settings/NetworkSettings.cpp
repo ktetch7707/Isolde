@@ -2,6 +2,7 @@
 
 #include <QProcess>
 #include <QRegularExpression>
+#include <QTimer>
 
 NetworkSettings::NetworkSettings(QObject* parent) : QObject(parent)
 {
@@ -67,8 +68,16 @@ NetworkSettings::errorString() const
     return m_errorString;
 }
 
+// Explicit refresh is the place to request a fresh wireless scan.
 bool
 NetworkSettings::refresh()
+{
+    return refreshState(true);
+}
+
+// After joining, read NetworkManager's cached scan so the result doesn't trigger another scan.
+bool
+NetworkSettings::refreshState(bool rescan)
 {
     bool ok = false;
     const auto state = runNmcli(
@@ -180,7 +189,7 @@ NetworkSettings::refresh()
                                           QStringLiteral("wifi"),
                                           QStringLiteral("list"),
                                           QStringLiteral("--rescan"),
-                                          QStringLiteral("yes")},
+                                          rescan ? QStringLiteral("yes") : QStringLiteral("no")},
                                          &ok);
         if (!ok)
             return false;
@@ -247,9 +256,12 @@ NetworkSettings::forgetConnection(const QString& uuid)
     return refresh();
 }
 
+// Keep remote input available while NetworkManager negotiates the connection.
 bool
-NetworkSettings::connectToWifi(const QString& ssid, const QString& password)
+NetworkSettings::connectToWifi(const QString& ssid, const QString& password, bool hidden)
 {
+    if (m_wifiConnection)
+        return false;
     const auto cleanSsid = ssid.trimmed();
     if (cleanSsid.isEmpty())
     {
@@ -274,14 +286,64 @@ NetworkSettings::connectToWifi(const QString& ssid, const QString& password)
         return false;
     }
 
-    QStringList arguments{QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("connect"), cleanSsid};
+    QStringList arguments{QStringLiteral("--wait"), QStringLiteral("25"), QStringLiteral("device"),
+                          QStringLiteral("wifi"), QStringLiteral("connect"), cleanSsid};
     if (!password.isEmpty())
         arguments << QStringLiteral("password") << password;
-    bool ok = false;
-    runNmcli(arguments, &ok);
-    if (!ok)
-        return false;
-    return refresh();
+    if (hidden)
+        arguments << QStringLiteral("hidden") << QStringLiteral("yes");
+    auto* process = new QProcess(this);
+    m_wifiConnection = process;
+    process->setStandardOutputFile(QProcess::nullDevice());
+    process->setStandardErrorFile(QProcess::nullDevice());
+    connect(process, &QProcess::finished, this,
+            [this, process](int code, QProcess::ExitStatus status)
+            {
+                const bool connected = status == QProcess::NormalExit && code == 0;
+                const QString message = connected ? QString{} : code == 3
+                    ? tr("Wi-Fi took too long to connect.")
+                    : tr("Couldn't connect. Check the Wi-Fi password and try again.");
+                finishWifiConnection(process, connected, message);
+            });
+    connect(process, &QProcess::errorOccurred, this,
+            [this, process](QProcess::ProcessError error)
+            {
+                if (error == QProcess::FailedToStart)
+                    finishWifiConnection(process, false, tr("Wi-Fi settings are unavailable."));
+            });
+    QTimer::singleShot(27000, process, [this, process]
+    {
+        if (m_wifiConnection == process)
+            finishWifiConnection(process, false, tr("Wi-Fi took too long to connect."));
+    });
+    setError({});
+    process->start(QStringLiteral("nmcli"), arguments);
+    return true;
+}
+
+// Stop waiting locally without disconnecting the computer's existing connection.
+void
+NetworkSettings::cancelWifiConnection()
+{
+    if (m_wifiConnection)
+        finishWifiConnection(m_wifiConnection, false, {});
+}
+
+// Retire the exact request before reporting its outcome so stale callbacks cannot replace a retry.
+void
+NetworkSettings::finishWifiConnection(QProcess* process, bool connected, const QString& message)
+{
+    if (m_wifiConnection != process)
+        return;
+    m_wifiConnection = nullptr;
+    process->disconnect(this);
+    if (process->state() != QProcess::NotRunning)
+        process->kill();
+    process->deleteLater();
+    if (connected)
+        refreshState(false);
+    setError(message);
+    emit wifiConnectionFinished(connected, message);
 }
 
 QString

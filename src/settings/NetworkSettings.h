@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QVariantList>
 
+class QProcess;
+
 class NetworkSettings final : public QObject
 {
     Q_OBJECT
@@ -46,7 +48,9 @@ class NetworkSettings final : public QObject
     Q_INVOKABLE bool
     setWifiEnabled(bool enabled);
     Q_INVOKABLE bool
-    connectToWifi(const QString& ssid, const QString& password = {});
+    connectToWifi(const QString& ssid, const QString& password = {}, bool hidden = false);
+    Q_INVOKABLE void
+    cancelWifiConnection();
     Q_INVOKABLE bool
     reconnect(const QString& uuid);
     Q_INVOKABLE bool
@@ -57,8 +61,14 @@ class NetworkSettings final : public QObject
     changed();
     void
     errorStringChanged();
+    void
+    wifiConnectionFinished(bool connected, const QString& message);
 
   private:
+    bool
+    refreshState(bool rescan);
+    void
+    finishWifiConnection(QProcess* process, bool connected, const QString& message);
     QString
     runNmcli(const QStringList& arguments, bool* ok = nullptr) const;
     static QString
@@ -78,4 +88,5 @@ class NetworkSettings final : public QObject
     QVariantList m_savedConnections;
     QVariantList m_wifiNetworks;
     QString m_errorString;
+    QProcess* m_wifiConnection = nullptr;
 };

@@ -174,7 +174,8 @@ Item {
         }
         if (route === "sources" && sourcePage.editing) { sourcePage.handleCommand(command); return }
         if (route === "profiles" && profilePage.editing) { profilePage.handleCommand(command); return }
-        if (route === "network" && (networkPage.keyboardOpen || networkPage.passwordPrompt || networkPage.hiddenNetworkPrompt || networkPage.connectionPrompt)) {
+        if (route === "network" && (networkPage.keyboardOpen || networkPage.passwordPrompt || networkPage.hiddenNetworkPrompt
+                                  || networkPage.connectionPrompt || networkPage.joinDialogOpen)) {
             networkPage.handleCommand(command); return
         }
         if (route === "vpn" && vpnPage.editing) { vpnPage.handleCommand(command); return }

@@ -24,7 +24,8 @@ Rectangle {
     }
     function handleCommand(command) {
         if (adjusting) {
-            const nested = setupState.step === 1 && (network.passwordPrompt || network.hiddenNetworkPrompt || network.connectionPrompt)
+            const nested = setupState.step === 1 && (network.passwordPrompt || network.hiddenNetworkPrompt
+                         || network.connectionPrompt || network.joinDialogOpen)
                          || setupState.step === 5 && profiles.editing
             if (command === inputManager.back && !nested) { adjusting = false; return }
             page().handleCommand(command)

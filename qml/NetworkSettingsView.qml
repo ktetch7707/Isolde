@@ -17,6 +17,12 @@ Item {
     property int selectedConnectionAction: 0
     property bool keyboardOpen: false
     property string keyboardTarget: "password"
+    property string joinState: ""
+    property string joinSsid: ""
+    property string joinMessage: ""
+    property bool joinNeedsPassword: false
+    property bool joinHidden: false
+    readonly property bool joinDialogOpen: joinState.length > 0
     readonly property var actions: ["Refresh", networkSettings.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on", "Join hidden Wi-Fi"]
     readonly property var cast: typeof localCast === "undefined" ? null : localCast
     readonly property bool tvCastActive: cast !== null && cast.enabled && cast.tvSelected
@@ -52,6 +58,28 @@ Item {
 
     // Route remote input to the visible dialog or to the network list after it closes.
     function handleCommand(command) {
+        if (joinDialogOpen) {
+            if (joinState === "pending") {
+                if (command === inputManager.back || command === inputManager.confirm)
+                    networkSettings.cancelWifiConnection()
+            } else if (command === inputManager.back || command === inputManager.confirm) {
+                const retry = command === inputManager.confirm && joinState === "failed"
+                joinState = ""
+                if (retry && joinNeedsPassword) {
+                    selectedSsid = joinSsid
+                    hiddenNetworkPrompt = joinHidden
+                    if (joinHidden)
+                        wifiSsid.text = joinSsid
+                    passwordPrompt = true
+                    wifiPassword.forceActiveFocus()
+                } else if (retry) {
+                    startWifiJoin(joinSsid, "", false, false)
+                } else {
+                    root.forceActiveFocus()
+                }
+            }
+            return
+        }
         if (keyboardOpen) {
             tvKeyboard.handleCommand(command)
             return
@@ -118,7 +146,7 @@ Item {
                         passwordPrompt = true
                         wifiPassword.forceActiveFocus()
                     } else {
-                        networkSettings.connectToWifi(selectedSsid, "")
+                        startWifiJoin(selectedSsid, "", false, false)
                     }
                 }
             }
@@ -176,8 +204,69 @@ Item {
     // All input paths submit once and return to the same network selection.
     function submitPassword(password) {
         const ssid = hiddenNetworkPrompt ? wifiSsid.text : selectedSsid
+        const hidden = hiddenNetworkPrompt
         closePasswordPrompts()
-        networkSettings.connectToWifi(ssid, password)
+        startWifiJoin(ssid, password, true, hidden)
+    }
+
+    // Claim the progress dialog before starting the request so immediate errors have a visible home.
+    function startWifiJoin(ssid, password, needsPassword, hidden) {
+        joinSsid = ssid
+        joinNeedsPassword = needsPassword
+        joinHidden = hidden
+        joinMessage = ""
+        joinState = "pending"
+        if (!networkSettings.connectToWifi(ssid, password, hidden)) {
+            joinMessage = networkSettings.errorString || "Wi-Fi is busy. Try again."
+            joinState = "failed"
+        }
+    }
+
+    Connections {
+        target: networkSettings
+        // Only the view that started the request owns its confirmation and focus.
+        function onWifiConnectionFinished(connected, message) {
+            if (root.joinState !== "pending")
+                return
+            root.joinMessage = message
+            root.joinState = connected ? "connected" : message.length ? "failed" : ""
+            if (root.visible)
+                root.forceActiveFocus()
+        }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: shell.scrim
+        z: 30
+        visible: root.joinDialogOpen
+        MouseArea { anchors.fill: parent }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(620, parent.width - 80)
+            height: joinContent.implicitHeight + 56
+            radius: shell.radius
+            color: shell.elevated
+            Column {
+                id: joinContent
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 28 }
+                spacing: 16 * shell.gapScale
+                Text {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: shell.elevatedText
+                    font.pixelSize: 26 * shell.textScale
+                    text: root.joinState === "pending" ? "Connecting to " + root.joinSsid
+                          : root.joinState === "connected" ? "Connected to " + root.joinSsid : root.joinMessage
+                    Accessible.role: Accessible.StaticText
+                }
+                Button {
+                    highlighted: true
+                    text: root.joinState === "pending" ? "Stop waiting" : root.joinState === "failed" ? "Try again" : "Done"
+                    onClicked: root.handleCommand(inputManager.confirm)
+                }
+            }
+        }
     }
 
     Rectangle {

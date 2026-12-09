@@ -33,12 +33,15 @@ Item {
         property string errorString: ""
         property string requestedSsid: ""
         property int connectRequests: 0
+        signal wifiConnectionFinished(bool connected, string message)
         // Record the request at the network boundary without touching the guest's connection.
-        function connectToWifi(ssid, password) {
+        function connectToWifi(ssid, password, hidden) {
             requestedSsid = ssid
             connectRequests++
             return true
         }
+        // Simulate cancel while the fixture owns a pending request.
+        function cancelWifiConnection() { wifiConnectionFinished(false, "") }
     }
     QtObject {
         id: themeCatalog
@@ -149,7 +152,15 @@ Item {
         }
 
         // Submitting credentials must release the keyboard and deliver the next D-pad command.
-        function test_network_password_submission_restores_dpad() {
+        function test_network_password_submission_restores_dpad_data() {
+            return [{tag: "connected", connected: true, message: ""},
+                    {tag: "wrong-password", connected: false, message: "Check the Wi-Fi password."},
+                    {tag: "timeout", connected: false, message: "Wi-Fi took too long."},
+                    {tag: "cancel", connected: false, message: "", cancel: true}]
+        }
+
+        // Verify the request, dialog and recovered real key delivery for each network outcome.
+        function test_network_password_submission_restores_dpad(data) {
             networkSettings.wifiNetworks = [{ssid: "Test Wi-Fi", security: "WPA2"}]
             networkSettings.connectRequests = 0
             const network = createTemporaryObject(networkComponent, parent)
@@ -169,6 +180,21 @@ Item {
             verify(!network.passwordPrompt)
             verify(network.activeFocus)
             compare(keyboard.value, "")
+            compare(network.joinState, "pending")
+            if (data.cancel) {
+                keyClick(Qt.Key_Escape)
+            } else {
+                networkSettings.wifiConnectionFinished(data.connected, data.message)
+                compare(network.joinState, data.connected ? "connected" : "failed")
+                if (!data.connected) {
+                    network.handleCommand(inputManager.confirm)
+                    verify(network.keyboardOpen)
+                    compare(keyboard.value, "")
+                }
+                keyClick(Qt.Key_Escape)
+            }
+            verify(!network.joinDialogOpen)
+            verify(network.activeFocus)
             keyClick(Qt.Key_Up)
             compare(network.selectedIndex, network.actions.length - 1)
             networkSettings.wifiNetworks = []
