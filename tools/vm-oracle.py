@@ -371,6 +371,7 @@ CASES = {"sources": ("home-components-acceptance.py", ["--studio", "--sources-on
          "audio-display": ("tv-library-acceptance.py", ["--audio-display", "--inspect"]),
          "vpn": ("vpn-acceptance.py", []),
          "shell": ("shell-acceptance.py", []),
+         "setup": ("setup-acceptance.py", []),
          "playlists": ("tv-library-acceptance.py", ["--playlists", "--inspect"]),
          "android": ("android-acceptance.py", []),
          "androidapps": ("android-apps-acceptance.py", []),
@@ -450,6 +451,8 @@ def dismiss_guest_disk_banner():
 
 
 def visual_result_passed(case, result):
+    if case == "setup":
+        return result.get("passed") is True and result.get("routes") == ["wired", "wifi", "offline", "blocked", "repeat"]
     if case=='music-transport':
         return (result.get('passed') is True and result.get('diagnosticOnly') is True
                 and result.get('stopped') is True
@@ -2906,6 +2909,9 @@ def collect_evidence(run, case, directories):
             if not re.fullmatch(r"/tmp/isolde-(?:components-acceptance|reference-config|tv-acceptance)-[A-Za-z0-9_-]+", str(directory)):
                 raise RuntimeError("Unexpected evidence root")
             paths = [directory / name for name in ("result.json", "shell.log", "android.log", "window-discovery.json", "attempt-config.json", "provider-requests.json", "authorization.json", "authorization-enabled.json", "authorization-cleanup.json", "store-update-evidence.json")]
+            if case == "setup":
+                paths += [directory / f"{route}.log" for route in ("wired", "wifi", "offline", "blocked", "repeat")]
+                paths += sorted(directory.glob("*.png"))[:20]
             if case in {"guide","guide-surfaces","guide-lifecycle","guide-features"}:
                 paths += [directory / name for name in ("pvr-source.json","guide-surfaces-cache.json","guide-soak-ready.json")]
             if case=="guide-lifecycle":paths += [directory/name for name in ('guide-lifecycle.json','guide-soak-ready.json')]

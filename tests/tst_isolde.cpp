@@ -769,6 +769,7 @@ class IsoldeTests final : public QObject
     ambientSettingsPersistAndClamp();
 };
 
+// Check first-run completion, repeat setup, and session-only recovery against real files.
 void
 IsoldeTests::setupProgressPersistsAndHandlesFailure()
 {
@@ -777,19 +778,23 @@ IsoldeTests::setupProgressPersistsAndHandlesFailure()
     SetupState state(path);
     QVERIFY(!state.complete());
     QCOMPARE(state.step(), 0);
-    QVERIFY(state.advance());
+    QVERIFY(state.guideOpen());
+    QVERIFY(state.finish());
     SetupState resumed(path);
-    QCOMPARE(resumed.step(), 1);
-    for (int i = 1; i < 7; ++i)
-        QVERIFY(resumed.advance());
-    QVERIFY(!resumed.complete());
-    QVERIFY(resumed.advance());
-    QVERIFY(SetupState(path).complete());
-    QVERIFY(resumed.restart());
-    QCOMPARE(resumed.step(), 0);
-    QVERIFY(!resumed.complete());
-    QVERIFY(resumed.back());
-    QCOMPARE(resumed.step(), 0);
+    QVERIFY(resumed.complete());
+    QVERIFY(!resumed.guideOpen());
+    QFile receipt(path);
+    QVERIFY(receipt.open(QIODevice::ReadOnly));
+    const auto completed = receipt.readAll();
+    receipt.close();
+    resumed.openGuide();
+    QVERIFY(resumed.guideOpen());
+    QVERIFY(resumed.complete());
+    QVERIFY(resumed.finish());
+    QVERIFY(!resumed.guideOpen());
+    QVERIFY(receipt.open(QIODevice::ReadOnly));
+    QCOMPARE(receipt.readAll(), completed);
+    receipt.close();
     QFile malformed(path);
     QVERIFY(malformed.open(QIODevice::WriteOnly | QIODevice::Truncate));
     malformed.write("{\"version\":1,\"step\":99,\"complete\":true}");
@@ -807,10 +812,16 @@ IsoldeTests::setupProgressPersistsAndHandlesFailure()
     QVERIFY(malformed.open(QIODevice::ReadOnly));
     QCOMPARE(malformed.readAll(), legacy); // Compatibility load must not rewrite.
     malformed.close();
-    SetupState blocked(path + "/not-a-directory.json");
-    QVERIFY(!blocked.advance());
+    const QString blockedPath = path + "/not-a-directory.json";
+    SetupState blocked(blockedPath);
+    QVERIFY(!blocked.finish());
     QCOMPARE(blocked.step(), 0);
     QVERIFY(!blocked.error().isEmpty());
+    QVERIFY(blocked.guideOpen());
+    blocked.continueForSession();
+    QVERIFY(blocked.complete());
+    QVERIFY(!blocked.guideOpen());
+    QVERIFY(SetupState(blockedPath).guideOpen());
 }
 
 static const QByteArray config = R"([

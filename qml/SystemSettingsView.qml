@@ -9,7 +9,7 @@ Item {
     property int activePage: -1
     property int captureReturnPage: -1
     readonly property var rows: [
-        { page: 5, name: "Setup guide", detail: "Repeat network, display, sound, remote and profile setup", status: "Open guide" },
+        { page: 5, name: "Setup guide", detail: "Reopen setup and check your network", status: "Open guide" },
         { page: 7, name: "Diagnostics", detail: "Installed media components and capture readiness", status: "Inspect" },
         { page: 4, name: "About Isolde", detail: "Version and acknowledgements", status: "Isolde " + isoldeVersion },
         { page: 3, name: "Power", detail: "Suspend, restart or shut down with confirmation", status: "Review actions" },
@@ -86,8 +86,8 @@ Item {
         else if ((command === inputManager.confirm || command === inputManager.navigateRight) && rows[selectedIndex]) {
             const page = rows[selectedIndex].page
             if (page === 5) {
-                if (command === inputManager.confirm && setupState.restart())
-                    sessionManager.goHome()
+                if (command === inputManager.confirm)
+                    setupState.openGuide()
             }
             else activePage = page
         }

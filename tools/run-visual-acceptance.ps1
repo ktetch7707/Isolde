@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('movieart','audio-display','episode-return','music-transport','kodi-import','playlist-playback','playlist-shelf','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','pastel','lounge','studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','repairs','apps','clients','vpn','shell','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')][string]$Case = 'pages',
+    [ValidateSet('movieart','audio-display','episode-return','music-transport','kodi-import','playlist-playback','playlist-shelf','pages','guide','guide-surfaces','guide-lifecycle','guide-features','guide-soak','guide-reopen','pastel','lounge','studio','studio-designs','studio-search','themes','theme-hierarchy','themecustom','themefaults','themecontrols','sources','desktop','collections','catalog','local-search','history','repairs','apps','clients','vpn','shell','setup','playlists','android','androidapps','store','store-web','store-offline','store-updates','store-discovery','games','emulators')][string]$Case = 'pages',
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [Parameter(Mandatory=$true)][string]$SourceRoot,
     [string]$Executable = '/home/isolde-dev/.local/share/isolde-appliance/current/bin/isolde',
@@ -88,6 +88,9 @@ $phases = [Collections.Generic.HashSet[string]]::new()
 $captureMeta = @{ executable=$Executable }
 $captureLine = {
     param($line)
+    if ($Case -eq 'setup' -and $line -match '^EVIDENCE (/tmp/isolde-components-acceptance-setup-[A-Za-z0-9_-]+)$') {
+        $captureMeta.setupEvidence = $Matches[1]
+    }
     if ($line -eq 'GUEST_DISK_IGNORE_FOCUSED') {
         if ($VmName -ne 'Isolde-Test') { throw 'Desktop notification preparation is restricted to Isolde-Test.' }
         $null = Invoke-OracleProcess -File 'C:/Program Files/Oracle/VirtualBox/VBoxManage.exe' -Arguments @('controlvm',$VmName,'keyboardputscancode','39') -TimeoutSeconds 20 -Log (Join-Path $outputPath 'guest-keys.log')
@@ -250,6 +253,21 @@ try {
     $null = Invoke-OracleProcess -File ssh.exe -Arguments ($sshArgs + "python3 $GuestRunner cancel --run-id $RunId") `
         -TimeoutSeconds 30 -Log (Join-Path $outputPath 'cleanup.log') -AllowFailure
     throw
+}
+if ($Case -eq 'setup' -and $captureMeta.setupEvidence) {
+    $scpArgs = Get-OracleScpArguments $IdentityFile
+    $setupPhases = @('wired-welcome','wired-home','wifi-network','wifi-home','offline-network','offline-home',
+                     'blocked-retry','blocked-home','repeat-guide','repeat-home')
+    foreach ($phase in $setupPhases) {
+        $capture = Join-Path $outputPath "setup-$phase.png"
+        $remote = "isolde-dev@127.0.0.1:$($captureMeta.setupEvidence)/$phase.png"
+        $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($remote,$capture)) `
+            -TimeoutSeconds 20 -Log (Join-Path $outputPath 'window-capture.log')
+        if (!(Test-Path -LiteralPath $capture -PathType Leaf) -or !(Get-Item -LiteralPath $capture).Length) {
+            throw "Setup window capture missing: $phase"
+        }
+        $null = $phases.Add($phase)
+    }
 }
 if (!$phases.Count) { throw 'No real framebuffer captures were produced; this is not visual acceptance.' }
 @{ case=$Case; captured=@($phases | Sort-Object); visualReview='pending'; source=$SourceRoot; executable=$captureMeta.executable } |

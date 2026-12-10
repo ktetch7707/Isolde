@@ -62,6 +62,30 @@ Item {
         onContinueRequested: continues++
         Keys.onPressed: event => {const command=inputManager.commandForKey(event.key);if(command!==inputManager.none){handleCommand(command);event.accepted=true}}
     }}
+    QtObject {
+        id: setupState
+        property bool complete: false
+        property bool failSave: false
+        property int saveAttempts: 0
+        // Control the persistence result without writing the VM user's receipt.
+        function finish() {
+            if (complete) return true
+            saveAttempts++
+            if (failSave) return false
+            complete = true
+            return true
+        }
+        // Reflect session-only access after a failed save.
+        function continueForSession() { complete = true }
+    }
+    Component {id:setupWizardComponent;App.SetupWizard {
+        width:900;height:500
+        property int homeEntries: 0
+        property int returns: 0
+        onInitialSetupFinished: homeEntries++
+        onReviewClosed: returns++
+        Keys.onPressed: event => {const command=inputManager.commandForKey(event.key);if(command!==inputManager.none){handleCommand(command);event.accepted=true}}
+    }}
     QtObject {id:galleryRegistry;property var apps:[{id:"one",name:"One",type:"web",symbol:"1"},{id:"two",name:"Two",type:"web",symbol:"2"},{id:"three",name:"Three",type:"web",symbol:"3"}]}
     Component {id:galleryComponent;App.PageAppCarousel {width:1000;height:250;registry:galleryRegistry;style:({layout:{visibleColumns:2}})}}
     Component {id:preferencesComponent;App.StoreSettingsView {width:800;height:600;catalog:themeCatalog}}
@@ -141,6 +165,62 @@ Item {
             compare(ambientSettings.timeoutMinutes,5);verify(ambientSettings.enabled)
             if(studioFixture.artifacts)grabImage(ambient).save(studioFixture.artifacts+"/studio-test-shell-ambient-"+data.tag+".png")
         }
+        // The default first-run route reaches Home in one confirm and keeps Network optional.
+        function test_setup_start_and_optional_network() {
+            setupState.complete = false
+            setupState.failSave = false
+            setupState.saveAttempts = 0
+            const wizard = createTemporaryObject(setupWizardComponent, parent)
+            verify(wizard !== null)
+            const primary = findChild(wizard, "setupStart")
+            const alternate = findChild(wizard, "setupNetworkOption")
+            verify(primary.activeFocus)
+            compare(primary.text, "Start Isolde")
+            keyClick(Qt.Key_Down)
+            verify(alternate.activeFocus)
+            wizard.handleCommand(inputManager.confirm)
+            verify(wizard.networkOpen)
+            keyClick(Qt.Key_Escape)
+            verify(!wizard.networkOpen)
+            verify(alternate.activeFocus)
+            keyClick(Qt.Key_Up)
+            wizard.handleCommand(inputManager.confirm)
+            compare(wizard.homeEntries, 1)
+            compare(setupState.saveAttempts, 1)
+        }
+
+        // A failed save keeps the retry focused and permits session-only access.
+        function test_setup_failed_save_keeps_an_actionable_exit() {
+            setupState.complete = false
+            setupState.failSave = true
+            setupState.saveAttempts = 0
+            const wizard = createTemporaryObject(setupWizardComponent, parent)
+            verify(wizard !== null)
+            wizard.handleCommand(inputManager.confirm)
+            const primary = findChild(wizard, "setupStart")
+            compare(primary.text, "Retry")
+            verify(primary.activeFocus)
+            verify(!setupState.complete)
+            keyClick(Qt.Key_Down)
+            wizard.handleCommand(inputManager.confirm)
+            compare(wizard.homeEntries, 1)
+            compare(setupState.saveAttempts, 1)
+            setupState.failSave = false
+        }
+
+        // Back from a repeat guide returns to Settings without asking to save completion again.
+        function test_setup_repeat_returns_to_settings() {
+            setupState.complete = true
+            setupState.saveAttempts = 0
+            const wizard = createTemporaryObject(setupWizardComponent, parent)
+            verify(wizard !== null)
+            compare(findChild(wizard, "setupStart").text, "Done")
+            keyClick(Qt.Key_Escape)
+            compare(wizard.returns, 1)
+            compare(wizard.homeEntries, 0)
+            compare(setupState.saveAttempts, 0)
+        }
+
         // Cover the same setup component used by the wizard with wired, Wi-Fi, and offline fixtures.
         function test_setup_network_defaults_data() {
             return [

@@ -115,7 +115,7 @@ Window {
     }
 
     function launchAppFromShell(appId, originId) {
-        if (!setupState.complete) return
+        if (setupState.guideOpen) return
         commandCenter.open = false
         actionDispatcher.dispatch({ type: "launch-app", appId: appId }, originId || "")
     }
@@ -224,7 +224,7 @@ Window {
         if(homeLayout.homePageId)pageSurface.showPage(homeLayout.homePageId,"",true)
         else if(pageSurface.open)pageSurface.closeAll()
     }
-    Component.onCompleted:Qt.callLater(()=>{if(setupState.complete && homeLayout.homePageId)window.showDesignatedHome()})
+    Component.onCompleted:Qt.callLater(()=>{if(!setupState.guideOpen && homeLayout.homePageId)window.showDesignatedHome()})
 
     function ambientIdleAllowed() {
         const internalSession=!sessionManager.active || ["settings","store","customize"].indexOf(sessionManager.currentAppType)>=0
@@ -233,7 +233,7 @@ Window {
     }
 
     function resetIdleTimer() {
-        if (setupState.complete && ambientSettings.enabled && !ambientActive) idleTimer.restart()
+        if (!setupState.guideOpen && ambientSettings.enabled && !ambientActive) idleTimer.restart()
     }
 
     Connections {
@@ -242,6 +242,11 @@ Window {
     }
 
     function handleCommand(command) {
+        if (setupState.guideOpen && command !== inputManager.volumeUp
+                && command !== inputManager.volumeDown && command !== inputManager.mute) {
+            setupWizard.handleCommand(command)
+            return
+        }
         if (sessionManager.active && sessionManager.currentAppType === "settings" && settings.remoteEditing) {
             settings.handleCommand(command); return
         }
@@ -297,10 +302,6 @@ Window {
             return
         }
         if (captureSession.open) { captureSession.handleCommand(command); return }
-        if (!setupState.complete) {
-            setupWizard.handleCommand(command)
-            return
-        }
         if (command === inputManager.power) {
             remoteSettings.recordTestInput("Power")
             if (!remoteSettings.sendTvPowerCommand() && !sessionManager.active && !commandCenter.open)
@@ -350,7 +351,7 @@ Window {
     }
 
     Shortcut { sequence: "Escape"; onActivated: window.handleCommand(inputManager.back) }
-    Shortcut { sequence: "Ctrl+M"; onActivated: if (setupState.complete && !sessionManager.active) {
+    Shortcut { sequence: "Ctrl+M"; onActivated: if (!setupState.guideOpen && !sessionManager.active) {
         window.launchAppFromShell("movies", "")
     } }
     Shortcut { sequence: "Home"; onActivated: window.handleCommand(inputManager.home) }
@@ -358,25 +359,25 @@ Window {
     Shortcut { sequence: "Volume Up"; onActivated: window.handleCommand(inputManager.volumeUp) }
     Shortcut { sequence: "Volume Down"; onActivated: window.handleCommand(inputManager.volumeDown) }
     Shortcut { sequence: "Volume Mute"; onActivated: window.handleCommand(inputManager.mute) }
-    Shortcut { sequence: "/"; onActivated: if (setupState.complete && !sessionManager.active) window.openSearchFromPage() }
-    Shortcut { sequence: "S"; onActivated: if (setupState.complete && !sessionManager.active) window.openSearchFromPage() }
-    Shortcut { sequence: "A"; onActivated: if (setupState.complete) ambientActive = true }
+    Shortcut { sequence: "/"; onActivated: if (!setupState.guideOpen && !sessionManager.active) window.openSearchFromPage() }
+    Shortcut { sequence: "S"; onActivated: if (!setupState.guideOpen && !sessionManager.active) window.openSearchFromPage() }
+    Shortcut { sequence: "A"; onActivated: if (!setupState.guideOpen) ambientActive = true }
     Shortcut {
         sequence: "P"
-        onActivated: if (setupState.complete && !sessionManager.active && !window.ambientActive) {
+        onActivated: if (!setupState.guideOpen && !sessionManager.active && !window.ambientActive) {
             sessionManager.launch("settings")
             settings.openSection(5)
         }
     }
-    Shortcut { sequence: "K"; onActivated: if (setupState.complete && !sessionManager.active) home.keepFocusedSource() }
-    Shortcut { sequence: "Delete"; onActivated: if (setupState.complete && !sessionManager.active) home.hideFocusedSource() }
+    Shortcut { sequence: "K"; onActivated: if (!setupState.guideOpen && !sessionManager.active) home.keepFocusedSource() }
+    Shortcut { sequence: "Delete"; onActivated: if (!setupState.guideOpen && !sessionManager.active) home.hideFocusedSource() }
 
     Timer {
         id: idleTimer
-        running: setupState.complete && ambientSettings.enabled && !window.ambientActive
+        running: !setupState.guideOpen && ambientSettings.enabled && !window.ambientActive
         repeat: true
         interval: ambientSettings.timeoutMinutes * 60000
-        onTriggered: if (setupState.complete && ambientSettings.enabled && window.ambientIdleAllowed()) window.ambientActive = true
+        onTriggered: if (!setupState.guideOpen && ambientSettings.enabled && window.ambientIdleAllowed()) window.ambientActive = true
     }
 
     Item {
@@ -438,8 +439,8 @@ Window {
                 internetAvailable: networkSettings.internetAvailable
                 localNetworkAvailable: networkSettings.localNetworkAvailable
                 hasContextualSources: sourceManager.items.length > 0
-                sourceWorkflow:({playback:sessionManager.active,setup:!setupState.complete,editing:home.editMode})
-                onActionActivated: (action, originId) => { if (setupState.complete && !home.routePanelAction(action)) actionDispatcher.dispatch(action, originId) }
+                sourceWorkflow:({playback:sessionManager.active,setup:setupState.guideOpen,editing:home.editMode})
+                onActionActivated: (action, originId) => { if (!setupState.guideOpen && !home.routePanelAction(action)) actionDispatcher.dispatch(action, originId) }
                 onSettingsRequested: section => actionDispatcher.dispatch({ type: "settings", section: section }, "")
                 onSearchRequested: window.openSearchFromPage()
                 onAllAppsRequested: origin => window.openAllAppsFromOrigin(origin)
@@ -514,7 +515,7 @@ Window {
                 id:pageSurface;anchors.fill:parent;visible:open && (!sessionManager.active || (sessionManager.currentAppType === "desktop" || sessionManager.currentAppType === "android"))
                 artworkMotionAllowed:window.homeArtworkMotionActive
                 layoutModel:homeLayout;provider:pageData;availableApps:appRegistry.apps;artwork:artPacks.artwork;themes:artPacks.themes
-                sourceWorkflow:({playback:sessionManager.active,setup:!setupState.complete,editing:pageSurface.editing})
+                sourceWorkflow:({playback:sessionManager.active,setup:setupState.guideOpen,editing:pageSurface.editing})
                 internetAvailable:networkSettings.internetAvailable;localNetworkAvailable:networkSettings.localNetworkAvailable
                 onClosed:origin=>{if(!homeLayout.rootPageVisible)Qt.callLater(()=>window.showDesignatedHome());else home.restoreFocus(origin)}
                 onSearchRequested:window.openSearchFromPage()
@@ -674,7 +675,8 @@ Window {
         anchors.fill: parent
         z: 1000
         color: "#080C18"
-        visible: !setupState.complete
+        visible: setupState.guideOpen
+        MouseArea { anchors.fill: parent }
         Item {
             anchors.fill: parent
             anchors.margins: window.safeAreaPixels
@@ -684,6 +686,26 @@ Window {
                 width: parent.width / window.uiScaleFactor
                 height: parent.height / window.uiScaleFactor
                 scale: window.uiScaleFactor
+                Keys.onPressed: event => {
+                    const command = inputManager.commandForKey(event.key)
+                    if (command === inputManager.none)
+                        return
+                    event.accepted = true
+                    if (!event.isAutoRepeat || command !== inputManager.confirm)
+                        window.handleCommand(command)
+                }
+                onInitialSetupFinished: {
+                    shellSurface.forceActiveFocus()
+                    window.showDesignatedHome()
+                }
+                onReviewClosed: {
+                    if (sessionManager.currentAppType === "settings") {
+                        settings.forceActiveFocus()
+                    } else {
+                        shellSurface.forceActiveFocus()
+                        window.showDesignatedHome()
+                    }
+                }
             }
         }
     }

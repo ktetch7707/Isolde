@@ -58,20 +58,36 @@ SetupState::store(int step, bool complete)
     emit changed();
     return true;
 }
-bool
-SetupState::advance()
+// Reopen the guide for this session without changing the saved setup receipt.
+void SetupState::openGuide()
 {
-    return store(qMin(7, m_step + 1), m_step == 7);
+    if (!m_complete || m_reviewing)
+        return;
+    m_reviewing = true;
+    emit changed();
 }
-bool
-SetupState::back()
+
+// Completing first run writes one receipt; closing a repeat visit leaves it intact.
+bool SetupState::finish()
 {
-    return store(qMax(0, m_step - 1), false);
+    if (!m_complete)
+        return store(7, true);
+    if (m_reviewing)
+    {
+        m_reviewing = false;
+        emit changed();
+    }
+    return true;
 }
-bool
-SetupState::restart()
+
+// Let the user reach Home after a failed save without claiming completion on disk.
+void SetupState::continueForSession()
 {
-    return store(0, false);
+    if (m_complete || m_error.isEmpty())
+        return;
+    m_complete = true;
+    m_error.clear();
+    emit changed();
 }
 
 #ifdef Q_OS_LINUX

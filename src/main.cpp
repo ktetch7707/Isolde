@@ -245,7 +245,7 @@ void
 setupLaunchFlags(bool initialLaunch)
 {
     if (initialLaunch && QCoreApplication::arguments().contains("--setup"))
-        setup.restart();
+        setup.openGuide();
 }
 
 void
