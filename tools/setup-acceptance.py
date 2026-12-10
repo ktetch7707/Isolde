@@ -151,7 +151,7 @@ def main():
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)
         # Use only remote keys to choose a secured network, enter a fixture digit, and select Done.
         begin = [("password", ["Down", "Return", "Right", "Return", "Return"]),
-                 ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 3 + ["Return"])]
+                 ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 6 + ["Return"])]
         for name in routes[5:]:
             if name == "join-success":
                 end = [("result", []), ("home", ["Return", "Return"])]

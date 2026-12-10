@@ -21,7 +21,7 @@ Item {
     readonly property bool guidedEntry: entryTitle.length > 0
     readonly property bool acceptTextKeys: inputManager.acceptTextKeys
     readonly property var keys: keyList()
-    readonly property int columns: mode === "numbers" ? 4 : 10
+    readonly property int columns: mode === "numbers" && !guidedEntry ? 4 : 10
     signal accepted(string text)
     signal canceled()
 
@@ -89,15 +89,25 @@ Item {
     onSelectedIndexChanged: Qt.callLater(revealSelection)
     onKeysChanged: Qt.callLater(revealSelection)
     onHeightChanged: Qt.callLater(revealSelection)
+    // Keep unfamiliar symbols out of the editing controls on the TV credential screen.
     function keyLabel(key) {
+        if (guidedEntry) {
+            const words = {"Del": qsTr("Delete"), "Space": qsTr("Space"), "Clear": qsTr("Clear"),
+                "ABC": qsTr("ABC"), "123": qsTr("123"), "#+=": qsTr("#+=")}
+            if (words[key]) return words[key]
+        }
         if (key === "Accept keys") return acceptTextKeys ? "Keys: Text" : "Keys: Controls"
         const labels={"Del":"⌫","Space":"␣","Clear":"×","Done":"✓","Shift":"⇧","ABC":"Ab","123":"12","#+=":"#+"}
         return labels[key] || key
     }
 
+    // Put submission at the end of the guided controls so Right always leads toward it.
     function keyList() {
         const modes = ["ABC", "123", "#+="]
         const actions = ["Del", "Space", "Clear", "Done"].concat(modes, ["Accept keys"])
+        if (guidedEntry) {
+            actions.splice(0, actions.length, "Del", "Space", "Clear", ...modes, "Done")
+        }
         if (mode === "numbers")
             return ["1","2","3","4","5","6","7","8","9","0","."].concat(actions)
         if (mode === "symbols")
@@ -177,7 +187,7 @@ Item {
                 id: valueField
                 anchors { left: parent.left; right: parent.right; top: root.guidedEntry ? entryHeading.bottom : parent.top; margins: 18 }
                 height: 50
-                radius: shell.radius
+                radius: root.guidedEntry ? Math.min(12, shell.radius) : shell.radius
                 color: shell.input
                 border.width: 1
                 border.color: shell.outline
@@ -208,11 +218,14 @@ Item {
                 width: keyboardFlickable.width
                 spacing: 14 * shell.gapScale
 
-            Grid {
+            Flow {
+                id: keyGrid
                 width: parent.width
-                columns: root.columns
-                columnSpacing: 8 * shell.gapScale
-                rowSpacing: 8 * shell.gapScale
+                height: implicitHeight
+                spacing: 8 * shell.gapScale
+                readonly property real keyWidth: Math.floor((width - spacing * (root.columns - 1)) / root.columns)
+                // The final key positions must exist before scrolling to a restored selection.
+                onPositioningComplete: Qt.callLater(root.revealSelection)
                 Repeater {
                     id: keyRepeater
                     model: root.keys
@@ -220,13 +233,15 @@ Item {
                         required property int index
                         required property string modelData
                         objectName: "keyboardKey-" + index
-                        width: (parent.width - parent.columnSpacing * (root.columns - 1)) / root.columns
+                        width: submitKey ? keyGrid.keyWidth * 3 + keyGrid.spacing * 2 : keyGrid.keyWidth
                         height: root.guidedEntry ? 48 : 40
                         radius: root.guidedEntry ? Math.min(10, shell.radius) : shell.radius
                         readonly property bool submitKey: root.guidedEntry && modelData === "Done"
-                        color: root.selectedIndex === index || submitKey ? shell.selected : shell.surface
-                        border.width: root.selectedIndex === index ? 3 : root.guidedEntry && !submitKey ? 0 : 1
-                        border.color: root.selectedIndex === index ? shell.selectedFocus : shell.outline
+                        readonly property bool selected: root.selectedIndex === index
+                        color: selected ? shell.selected : submitKey ? shell.elevatedText
+                            : root.guidedEntry && modelData.length === 1 ? shell.input : shell.surface
+                        border.width: selected ? 3 : root.guidedEntry ? 0 : 1
+                        border.color: selected ? shell.selectedFocus : shell.outline
                         Accessible.name: modelData === "Done" && root.submitLabel ? root.submitLabel : modelData
                         Text { font.family: shell.fontFamily;
                             anchors.fill: parent
@@ -234,12 +249,19 @@ Item {
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                             text: modelData === "Done" && root.submitLabel ? root.submitLabel : root.keyLabel(modelData)
-                            color: root.selectedIndex === index || parent.submitKey ? shell.selectedText : shell.text
+                            color: parent.selected ? shell.selectedText : parent.submitKey ? shell.elevated : shell.text
                             font.pixelSize: (root.guidedEntry ? 21 : 18) * shell.textScale
                             fontSizeMode: Text.Fit
                             minimumPixelSize: 12 * shell.textScale
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
+                        }
+                        TapHandler {
+                            enabled: root.guidedEntry
+                            onTapped: {
+                                root.selectedIndex = index
+                                root.press(modelData)
+                            }
                         }
                     }
                 }
