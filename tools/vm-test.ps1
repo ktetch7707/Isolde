@@ -126,6 +126,12 @@ try {
             $studioDigest = ''
             $historyDigest = ''
             $storeDigest = ''
+            $setupDigest = ''
+            if ($case -eq 'setup' -and $Installed) {
+                $helper = Join-Path $PSScriptRoot 'setup-acceptance.py'
+                $setupDigest = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash.ToLowerInvariant()
+                $null = Invoke-OracleProcess -File scp.exe -Arguments ($scpArgs + @($helper,"isolde-dev@127.0.0.1:$guestHome/isolde-oracle/bin/setup-helper-$setupDigest.py")) -TimeoutSeconds 30 -Log $transport
+            }
             $referenceDigest = ''
             $referenceCollectionsDigest = ''
             if ($case -in @('store','store-web','store-offline','store-updates','store-discovery')) {
@@ -172,7 +178,7 @@ try {
             try {
               & "$PSScriptRoot/run-visual-acceptance.ps1" -Case $case -SourceRoot "$guestRun/source" `
                 -GuestRunner $guestDriver -RunId $RunId -Installed:$Installed -Diagnostic:$Diagnostic -IdentityFile $IdentityFile `
-                -Executable "$guestRun/payload/bin/isolde" -OutputDirectory $attemptPath -WaitSeconds $WaitSeconds -GuideReplayPlan $caseReplay -ReopenHelperDigest $reopenDigest -FeatureHelperDigest $featureDigest -StudioHelperDigest $studioDigest -HistoryHelperDigest $historyDigest -StoreHelperDigest $storeDigest -ReferenceHelperDigest $referenceDigest -ReferenceCollectionsDigest $referenceCollectionsDigest -TimeoutSeconds $(if($case -in @('themes','guide-lifecycle','guide-features')){1800}else{1000})
+                -Executable "$guestRun/payload/bin/isolde" -OutputDirectory $attemptPath -WaitSeconds $WaitSeconds -GuideReplayPlan $caseReplay -ReopenHelperDigest $reopenDigest -FeatureHelperDigest $featureDigest -StudioHelperDigest $studioDigest -HistoryHelperDigest $historyDigest -StoreHelperDigest $storeDigest -SetupHelperDigest $setupDigest -ReferenceHelperDigest $referenceDigest -ReferenceCollectionsDigest $referenceCollectionsDigest -TimeoutSeconds $(if($case -in @('themes','guide-lifecycle','guide-features')){1800}else{1000})
             } catch {
                 $caseLog = Join-Path $attemptPath "$case-output.log"
                 $restoredFailure = $_.Exception.Message -like 'ssh.exe exited 3.*' -and (Test-Path -LiteralPath $caseLog) -and ((Get-Content -LiteralPath $caseLog -Tail 6) -ccontains "VM_VISUAL_CASE_FAILED $case")

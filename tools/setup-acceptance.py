@@ -46,8 +46,9 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
     original = receipt.read_bytes() if repeat else None
     (config / "Kodi.conf").write_text("[profiles]\ndefault\\kodi\\autoStart=false\n")
     (config / "Isolde.conf").write_text("[sources]\nautomaticSourcesEnabled=false\n")
+    joins = profile / "joins"
     runtime = dict(env, XDG_CONFIG_HOME=str(config.parent), XDG_DATA_HOME=str(profile / "data"),
-                   XDG_CACHE_HOME=str(profile / "cache"), ISOLDE_TEST_NETWORK=name)
+                   XDG_CACHE_HOME=str(profile / "cache"), ISOLDE_TEST_NETWORK=name, ISOLDE_TEST_JOINS=str(joins))
     command = [str(executable), "--windowed"] + (["--setup"] if repeat else [])
     with (evidence / f"{name}.log").open("w") as log:
         process = subprocess.Popen(command, env=runtime, stdout=log, stderr=log)
@@ -58,7 +59,7 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
             for phase, phase_keys in keys:
                 for key in phase_keys:
                     send(runtime, window, key)
-                time.sleep(1)
+                time.sleep(2 if phase == "result" else 1)
                 if process.poll() is not None:
                     raise RuntimeError(f"Isolde exited during {name}/{phase}")
                 capture(window, evidence / f"{name}-{phase}.png")
@@ -68,6 +69,9 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
                 raise RuntimeError("Session recovery changed the failed destination")
             if not (repeat or blocked) and json.loads(receipt.read_text()).get("complete") is not True:
                 raise RuntimeError("The first-run route did not complete")
+            expected = "join\n" if name.startswith("join-") else ""
+            if (joins.read_text() if joins.is_file() else "") != expected:
+                raise RuntimeError(f"Unexpected Wi-Fi request count in {name}")
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -84,17 +88,32 @@ def network_fixture(evidence):
     shim.write_text('''#!/bin/sh
 case "$*" in
     '-t -f STATE,CONNECTIVITY general')
-        case "$ISOLDE_TEST_NETWORK" in offline) echo 'disconnected:none';; *) echo 'connected:full';; esac ;;
+        case "$ISOLDE_TEST_NETWORK" in offline|join-*) echo 'disconnected:none';; *) echo 'connected:full';; esac ;;
     '-t -f WIFI radio')
-        case "$ISOLDE_TEST_NETWORK" in wifi) echo enabled;; *) echo disabled;; esac ;;
+        case "$ISOLDE_TEST_NETWORK" in wifi|join-*) echo enabled;; *) echo disabled;; esac ;;
     '-t -f DEVICE,TYPE,STATE,CONNECTION device')
         case "$ISOLDE_TEST_NETWORK" in
             wifi) echo 'wlan0:wifi:connected:Fixture Wi-Fi' ;;
             offline) echo 'wlan0:wifi:disconnected:--' ;;
+            join-success) if [ -f "$ISOLDE_TEST_JOINS.connected" ]; then echo 'wlan0:wifi:connected:Fixture Wi-Fi'; else echo 'wlan0:wifi:disconnected:--'; fi ;;
+            join-*) echo 'wlan0:wifi:disconnected:--' ;;
             *) echo 'eth0:ethernet:connected:Wired' ;;
         esac ;;
-    *'wifi list'*) echo '*:Fixture Wi-Fi:80:WPA2' ;;
-    *'wifi connect'*) printf '%s\n' 'Unexpected network change' >&2; exit 4 ;;
+    *'wifi list'*)
+        if [ "$ISOLDE_TEST_NETWORK" = wifi ] || [ -f "$ISOLDE_TEST_JOINS.connected" ]; then
+            echo '*:Fixture Wi-Fi:80:WPA2'
+        else
+            echo ':Fixture Wi-Fi:80:WPA2'
+        fi ;;
+    *'wifi connect'*)
+        echo join >> "$ISOLDE_TEST_JOINS"
+        case "$ISOLDE_TEST_NETWORK" in
+            join-success) sleep 2; touch "$ISOLDE_TEST_JOINS.connected"; exit 0 ;;
+            join-rejected) sleep 2; exit 4 ;;
+            join-timeout) sleep 2; exit 3 ;;
+            join-cancel) exec sleep 20 ;;
+            *) exit 4 ;;
+        esac ;;
 esac
 ''', encoding="utf-8")
     shim.chmod(0o700)
@@ -124,12 +143,24 @@ def main():
 
         network_fixture(evidence)
         env["PATH"] = str(evidence) + os.pathsep + env["PATH"]
-        routes = ("wired", "wifi", "offline", "blocked", "repeat")
+        routes = ("wired", "wifi", "offline", "blocked", "repeat", "join-success", "join-rejected", "join-timeout", "join-cancel")
         walk(executable, evidence, env, "wired", [("welcome", []), ("home", ["Return"])], capture)
         for name in ("wifi", "offline"):
             walk(executable, evidence, env, name, [("network", ["Down", "Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "blocked", [("retry", ["Return"]), ("home", ["Down", "Return"])], capture, blocked=True)
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)
+        # Use only remote keys to choose a secured network, enter a fixture digit, and select Done.
+        begin = [("password", ["Down", "Return", "Right", "Return", "Return"]),
+                 ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 3 + ["Return"])]
+        for name in routes[5:]:
+            if name == "join-success":
+                end = [("result", []), ("home", ["Return", "Return"])]
+            elif name == "join-cancel":
+                end = [("returned", ["Escape"]), ("home", ["Escape", "Left", "Return"])]
+            else:
+                end = [("result", []), ("retry", ["Return"]),
+                       ("home", ["Escape", "Escape", "Left", "Return"])]
+            walk(executable, evidence, env, name, begin + end, capture)
         (evidence / "result.json").write_text(json.dumps({"passed": True, "routes": routes}))
 
 

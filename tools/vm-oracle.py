@@ -452,7 +452,7 @@ def dismiss_guest_disk_banner():
 
 def visual_result_passed(case, result):
     if case == "setup":
-        return result.get("passed") is True and result.get("routes") == ["wired", "wifi", "offline", "blocked", "repeat"]
+        return result.get("passed") is True and result.get("routes") == ["wired", "wifi", "offline", "blocked", "repeat", "join-success", "join-rejected", "join-timeout", "join-cancel"]
     if case=='music-transport':
         return (result.get('passed') is True and result.get('diagnosticOnly') is True
                 and result.get('stopped') is True
@@ -752,7 +752,7 @@ def feature_helper_command(source, helper, executable, flags, tv_helper=None):
 
 
 def verified_studio_helper(root, expected, kind='studio'):
-    if kind not in {'studio','history','reference','reference-collections','store'}:raise RuntimeError('Unsupported bounded helper kind')
+    if kind not in {'studio','history','reference','reference-collections','store','setup'}:raise RuntimeError('Unsupported bounded helper kind')
     if not isinstance(expected,str) or not re.fullmatch(r'[0-9a-f]{64}',expected):raise RuntimeError('Studio requires an exact helper digest')
     path=root/'bin'/(kind+'-helper-'+expected+'.py')
     if path.is_symlink() or path.resolve()!=path or not path.is_file() or digest(path)!=expected:raise RuntimeError('Studio helper identity mismatch')
@@ -796,9 +796,9 @@ def history_helper_command(source, helper, executable, pages=False, playlists=Fa
     return ['python3','-c',bootstrap,str(source/'tools'),str(helper),*dependencies,str(source/'tools'/frozen),str(executable)]+flags
 
 
-def store_helper_command(source, helper, executable, flags):
+def store_helper_command(source, helper, executable, flags, script='store-acceptance.py'):
     bootstrap="import sys;from pathlib import Path;sys.path.insert(0,sys.argv.pop(1));helper=sys.argv.pop(1);frozen=sys.argv.pop(1);sys.argv=[frozen]+sys.argv[1:];exec(compile(Path(helper).read_bytes(),frozen,'exec'),{'__name__':'__main__','__file__':frozen})"
-    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools/store-acceptance.py'),str(executable)]+flags
+    return ['python3','-c',bootstrap,str(source/'tools'),str(helper),str(source/'tools'/script),str(executable)]+flags
 
 
 def reference_helper_command(source, helper, executable, flags, collections_helper=None):
@@ -2545,9 +2545,10 @@ class Oracle:
             if self.links()!=links or self.layout_hashes()!=layouts:
                 raise RuntimeError("Native diagnostic changed a release or saved layout")
 
-    def visual(self, case, installed=False, reopen_helper_digest=None, feature_helper_digest=None, studio_helper_digest=None, history_helper_digest=None, reference_helper_digest=None, reference_collections_digest=None, diagnostic=False, store_helper_digest=None):
+    def visual(self, case, installed=False, reopen_helper_digest=None, feature_helper_digest=None, studio_helper_digest=None, history_helper_digest=None, reference_helper_digest=None, reference_collections_digest=None, diagnostic=False, store_helper_digest=None, setup_helper_digest=None):
         self.prepare_visual_desktop()
         if diagnostic and installed:raise RuntimeError('Diagnostic payloads cannot be deployed or tested as installed')
+        if setup_helper_digest and (case != 'setup' or not installed):raise RuntimeError('Setup helper requires the installed setup case')
         if store_helper_digest and case not in ('store','store-web','store-offline','store-updates','store-discovery'):raise RuntimeError('Store helper is Store-only')
         if reference_collections_digest and (not reference_helper_digest or case not in ('lounge','pastel')):raise RuntimeError('Reference collections helper is Lounge/Pastel-only')
         if reference_helper_digest and case not in ('lounge','pastel'):raise RuntimeError('Reference helper is Lounge/Pastel-only')
@@ -2577,6 +2578,10 @@ class Oracle:
         source = self.run / "source"
         script, flags = CASES[case]
         command = ["python3", str(source / "tools" / script), str(executable)] + flags
+        if setup_helper_digest:
+            helper = verified_studio_helper(self.root, setup_helper_digest, 'setup')
+            command = store_helper_command(source, helper, executable, flags, script)
+            self.update(acceptanceHelperSha256=setup_helper_digest)
         if store_helper_digest:
             helper=verified_studio_helper(self.root,store_helper_digest,'store')
             command=store_helper_command(source,helper,executable,flags)
@@ -2910,8 +2915,8 @@ def collect_evidence(run, case, directories):
                 raise RuntimeError("Unexpected evidence root")
             paths = [directory / name for name in ("result.json", "shell.log", "android.log", "window-discovery.json", "attempt-config.json", "provider-requests.json", "authorization.json", "authorization-enabled.json", "authorization-cleanup.json", "store-update-evidence.json")]
             if case == "setup":
-                paths += [directory / f"{route}.log" for route in ("wired", "wifi", "offline", "blocked", "repeat")]
-                paths += sorted(directory.glob("*.png"))[:20]
+                paths += sorted(directory.glob("*.log"))[:12]
+                paths += sorted(directory.glob("*.png"))[:32]
             if case in {"guide","guide-surfaces","guide-lifecycle","guide-features"}:
                 paths += [directory / name for name in ("pvr-source.json","guide-surfaces-cache.json","guide-soak-ready.json")]
             if case=="guide-lifecycle":paths += [directory/name for name in ('guide-lifecycle.json','guide-soak-ready.json')]
@@ -3584,6 +3589,7 @@ def main():
     parser.add_argument('--studio-helper-digest')
     parser.add_argument('--history-helper-digest')
     parser.add_argument('--store-helper-digest')
+    parser.add_argument('--setup-helper-digest')
     parser.add_argument('--reference-helper-digest')
     parser.add_argument('--reference-collections-digest')
     parser.add_argument("--orphan-visual-pid", type=int, default=0)
@@ -3716,7 +3722,7 @@ def main():
                 try:oracle.test(args.suite,args.reuse_full_run,args.resume_run_id)
                 finally:oracle.restore_test_indexer()
             elif args.action == "visual":
-                oracle.visual(args.case, args.installed,args.reopen_helper_digest,args.feature_helper_digest,args.studio_helper_digest,args.history_helper_digest,args.reference_helper_digest,args.reference_collections_digest,args.diagnostic,args.store_helper_digest)
+                oracle.visual(args.case, args.installed,args.reopen_helper_digest,args.feature_helper_digest,args.studio_helper_digest,args.history_helper_digest,args.reference_helper_digest,args.reference_collections_digest,args.diagnostic,args.store_helper_digest,args.setup_helper_digest)
             elif args.action == "deploy":
                 oracle.deploy(args.manual_test)
             elif args.action == "provision":

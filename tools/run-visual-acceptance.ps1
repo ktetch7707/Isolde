@@ -13,6 +13,7 @@ param(
     [string]$StudioHelperDigest,
     [string]$HistoryHelperDigest,
     [string]$StoreHelperDigest,
+    [string]$SetupHelperDigest,
     [string]$ReferenceHelperDigest,
     [string]$ReferenceCollectionsDigest,
     [ValidateRange(30,1800)][int]$TimeoutSeconds = 1000,
@@ -41,6 +42,10 @@ $sshArgs = Get-OracleSshArguments $IdentityFile
 if ($GuestRunner) {
     if ($GuestRunner -notmatch '^/[A-Za-z0-9/_.-]+$' -or $RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$') { throw 'Invalid oracle runner/run ID.' }
     $command = "python3 $GuestRunner visual --run-id $RunId --case $Case" + $(if ($Installed) { ' --installed' } else { '' })
+    if ($SetupHelperDigest) {
+        if ($Case -ne 'setup' -or !$Installed -or $SetupHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid installed setup helper identity.' }
+        $command += " --setup-helper-digest $SetupHelperDigest"
+    }
     if ($Diagnostic) { $command += ' --diagnostic' }
     if ($ReopenHelperDigest) {
         if ($Case -ne 'guide-reopen' -or $ReopenHelperDigest -notmatch '^[0-9a-f]{64}$') { throw 'Invalid cold-reopen helper identity.' }
@@ -258,6 +263,11 @@ if ($Case -eq 'setup' -and $captureMeta.setupEvidence) {
     $scpArgs = Get-OracleScpArguments $IdentityFile
     $setupPhases = @('wired-welcome','wired-home','wifi-network','wifi-home','offline-network','offline-home',
                      'blocked-retry','blocked-home','repeat-guide','repeat-home')
+    foreach ($route in @('join-success','join-rejected','join-timeout','join-cancel')) {
+        $setupPhases += @("$route-password", "$route-pending", "$route-home")
+        if ($route -eq 'join-cancel') { $setupPhases += "$route-returned" } else { $setupPhases += "$route-result" }
+        if ($route -in @('join-rejected','join-timeout')) { $setupPhases += "$route-retry" }
+    }
     foreach ($phase in $setupPhases) {
         $capture = Join-Path $outputPath "setup-$phase.png"
         $remote = "isolde-dev@127.0.0.1:$($captureMeta.setupEvidence)/$phase.png"
