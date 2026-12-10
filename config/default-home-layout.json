@@ -336,28 +336,6 @@
     },
     {
       "kind": "app",
-      "id": "steam-machine",
-      "appId": "steam",
-      "size": "standard",
-      "categoryId": "apps",
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "launch-app",
-          "appId": "steam"
-        }
-      ],
-      "source": {
-        "schemaVersion": 1,
-        "provider": "apps",
-        "kind": "app",
-        "id": "steam"
-      }
-    },
-    {
-      "kind": "app",
       "id": "app-store",
       "appId": "app-store",
       "size": "standard",

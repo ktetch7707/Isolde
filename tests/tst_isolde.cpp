@@ -132,6 +132,25 @@ class IsoldeTests final : public QObject
     Q_OBJECT
 
   private slots:
+    // Fresh Home can only pin apps already present in the packaged registry.
+    void defaultHomeAppTilesResolveOnFreshInstall()
+    {
+        AppRegistry registry;
+        QVERIFY(registry.load(QFINDTESTDATA("../config/apps.json")));
+        QFile layout(QFINDTESTDATA("../config/default-home-layout.json"));
+        QVERIFY(layout.open(QIODevice::ReadOnly));
+        const auto components = QJsonDocument::fromJson(layout.readAll()).object().value("components").toArray();
+        QVERIFY(!components.isEmpty());
+        for (const auto& value : components)
+        {
+            const auto component = value.toObject();
+            if (component.value("kind").toString() != "app")
+                continue;
+            const auto id = component.value("appId").toString();
+            QVERIFY2(registry.find(id), qPrintable(id));
+        }
+    }
+
     void
     allAppsProjectionContainsOnlyRegisteredLaunchables()
     {
