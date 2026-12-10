@@ -297,6 +297,8 @@ Item {
             settle()
             const keyboard = findChild(network, "networkTvKeyboard")
             verify(network.keyboardOpen)
+            if (data.tag === "connected" && studioFixture.artifacts)
+                grabImage(network).save(studioFixture.artifacts + "/studio-test-wifi-keyboard.png")
             keyboard.value = "fixture password"
             keyboard.physicalTyping = true
             // QuickTest creates the input fixture before the app event filter is available.

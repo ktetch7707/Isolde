@@ -277,6 +277,9 @@ Item {
                 }
                 Button {
                     highlighted: true
+                    implicitHeight: 54 * shell.gapScale
+                    implicitWidth: Math.min(parent.width, 240 * shell.gapScale)
+                    font.pixelSize: 20 * shell.textScale
                     text: root.joinState === "pending" ? "Stop waiting" : root.joinState === "failed" ? "Try again" : "Done"
                     onClicked: root.handleCommand(inputManager.confirm)
                 }
@@ -325,7 +328,7 @@ Item {
     }
 
     Rectangle {
-        visible: root.passwordPrompt || root.hiddenNetworkPrompt
+        visible: !root.keyboardOpen && (root.passwordPrompt || root.hiddenNetworkPrompt)
         anchors.fill: parent
         color: shell.scrim
         z: 10
@@ -374,15 +377,27 @@ Item {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        visible: root.keyboardOpen
+        z: 19
+        color: shell.scrim
+        MouseArea { anchors.fill: parent }
+    }
+
     OnScreenKeyboard { appearance: root.appearance;
         id: tvKeyboard; objectName: "networkTvKeyboard"
         visible: root.keyboardOpen
         z: 20
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 30
-        height: Math.min(400, parent.height - 60)
+        readonly property bool wifiEntry: root.keyboardTarget === "ssid" || root.keyboardTarget === "password"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(0, Math.min(wifiEntry ? 960 : 1100, parent.width - 32))
+        height: Math.max(0, Math.min(wifiEntry ? 560 : 400, parent.height - 24))
+        entryTitle: !wifiEntry ? "" : root.keyboardTarget === "ssid" ? qsTr("Enter network name")
+            : qsTr("Connect to %1").arg(root.hiddenNetworkPrompt ? wifiSsid.text : root.selectedSsid)
+        entryPlaceholder: !wifiEntry ? "" : root.keyboardTarget === "ssid" ? qsTr("Network name") : qsTr("Wi-Fi password")
+        submitLabel: !wifiEntry ? "" : root.keyboardTarget === "ssid" ? qsTr("Next") : qsTr("Connect")
         onAccepted: text => {
             if (root.keyboardTarget === "cast-tv" || root.keyboardTarget === "cast-remote") {
                 root.cast.setPassword(root.keyboardTarget === "cast-remote", text)

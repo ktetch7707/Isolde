@@ -15,6 +15,10 @@ Item {
     property int maximumLength: 4096
     property bool physicalTyping: false
     property string inputMessage: ""
+    property string entryTitle: ""
+    property string entryPlaceholder: ""
+    property string submitLabel: ""
+    readonly property bool guidedEntry: entryTitle.length > 0
     readonly property bool acceptTextKeys: inputManager.acceptTextKeys
     readonly property var keys: keyList()
     readonly property int columns: mode === "numbers" ? 4 : 10
@@ -150,14 +154,28 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: shell.radius
-        color: shell.surface
-        border.width: 2
+        radius: root.guidedEntry ? Math.min(22, shell.radius) : shell.radius
+        color: root.guidedEntry ? shell.elevated : shell.surface
+        border.width: root.guidedEntry ? 0 : 2
         border.color: shell.focus
+
+            Text {
+                id: entryHeading
+                visible: root.guidedEntry
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
+                text: root.entryTitle
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: shell.elevatedText
+                font.family: shell.fontFamily
+                font.pixelSize: 28 * shell.textScale
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
 
             Rectangle {
                 id: valueField
-                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 18 }
+                anchors { left: parent.left; right: parent.right; top: root.guidedEntry ? entryHeading.bottom : parent.top; margins: 18 }
                 height: 50
                 radius: shell.radius
                 color: shell.input
@@ -169,8 +187,10 @@ Item {
                     anchors.right: parent.right
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    text: root.passwordMode && root.value.length > 0 ? "•".repeat(root.value.length) : root.value
-                    color: shell.inputText
+                    text: root.value.length === 0 ? root.entryPlaceholder
+                        : root.passwordMode ? "•".repeat(root.value.length) : root.value
+                    textFormat: Text.PlainText
+                    color: root.value.length === 0 ? shell.inputMuted : shell.inputText
                     font.pixelSize: 20 * shell.textScale
                     elide: Text.ElideRight
                 }
@@ -201,20 +221,21 @@ Item {
                         required property string modelData
                         objectName: "keyboardKey-" + index
                         width: (parent.width - parent.columnSpacing * (root.columns - 1)) / root.columns
-                        height: 40
-                        radius: shell.radius
-                        color: root.selectedIndex === index ? shell.selected : shell.surface
-                        border.width: root.selectedIndex === index ? 3 : 1
+                        height: root.guidedEntry ? 48 : 40
+                        radius: root.guidedEntry ? Math.min(10, shell.radius) : shell.radius
+                        readonly property bool submitKey: root.guidedEntry && modelData === "Done"
+                        color: root.selectedIndex === index || submitKey ? shell.selected : shell.surface
+                        border.width: root.selectedIndex === index ? 3 : root.guidedEntry && !submitKey ? 0 : 1
                         border.color: root.selectedIndex === index ? shell.selectedFocus : shell.outline
-                        Accessible.name: modelData
+                        Accessible.name: modelData === "Done" && root.submitLabel ? root.submitLabel : modelData
                         Text { font.family: shell.fontFamily;
                             anchors.fill: parent
                             anchors.margins: 3
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
-                            text: root.keyLabel(modelData)
-                            color: root.selectedIndex === index ? shell.selectedText : shell.text
-                            font.pixelSize: 18 * shell.textScale
+                            text: modelData === "Done" && root.submitLabel ? root.submitLabel : root.keyLabel(modelData)
+                            color: root.selectedIndex === index || parent.submitKey ? shell.selectedText : shell.text
+                            font.pixelSize: (root.guidedEntry ? 21 : 18) * shell.textScale
                             fontSizeMode: Text.Fit
                             minimumPixelSize: 12 * shell.textScale
                             font.weight: Font.DemiBold
@@ -224,6 +245,7 @@ Item {
                 }
             }
             Row {
+                visible: !root.guidedEntry
                 width: parent.width
                 height: 48
                 spacing: 12 * shell.gapScale
@@ -256,8 +278,9 @@ Item {
             Text { id: keyboardHint; font.family: shell.fontFamily;
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 18 }
                 wrapMode:Text.Wrap
-                text: root.inputMessage || ((root.keys[root.selectedIndex] || "") + " · " + root.hint
-                    + (root.acceptTextKeys ? " · Keyboard text ON: type directly; Enter finishes after typing. Arrows select onscreen keys." : " · Keyboard text OFF: remote bindings control this screen."))
+                text: root.inputMessage || (root.guidedEntry ? qsTr("Choose a key with the arrows. Back cancels.")
+                    : ((root.keys[root.selectedIndex] || "") + " · " + root.hint
+                    + (root.acceptTextKeys ? " · Keyboard text ON: type directly; Enter finishes after typing. Arrows select onscreen keys." : " · Keyboard text OFF: remote bindings control this screen.")))
                 color: shell.muted
                 font.pixelSize: 15 * shell.textScale
             }
