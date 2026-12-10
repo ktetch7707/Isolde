@@ -223,6 +223,7 @@ qt_add_qml_module(isolde
         qml/KodiImportView.qml
         qml/MediaFoldersView.qml
         qml/SetupWizard.qml
+        qml/SetupNetworkPage.qml
         qml/HomeScreen.qml
         qml/AppTile.qml
         qml/AppGallery.qml

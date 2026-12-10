@@ -56,6 +56,12 @@ Item {
         width:1280;height:720
         Keys.onPressed: event => {const command=inputManager.commandForKey(event.key);if(command!==inputManager.none){handleCommand(command);event.accepted=true}}
     }}
+    Component {id:setupNetworkComponent;App.SetupNetworkPage {
+        width:1280;height:720
+        property int continues: 0
+        onContinueRequested: continues++
+        Keys.onPressed: event => {const command=inputManager.commandForKey(event.key);if(command!==inputManager.none){handleCommand(command);event.accepted=true}}
+    }}
     QtObject {id:galleryRegistry;property var apps:[{id:"one",name:"One",type:"web",symbol:"1"},{id:"two",name:"Two",type:"web",symbol:"2"},{id:"three",name:"Three",type:"web",symbol:"3"}]}
     Component {id:galleryComponent;App.PageAppCarousel {width:1000;height:250;registry:galleryRegistry;style:({layout:{visibleColumns:2}})}}
     Component {id:preferencesComponent;App.StoreSettingsView {width:800;height:600;catalog:themeCatalog}}
@@ -135,6 +141,47 @@ Item {
             compare(ambientSettings.timeoutMinutes,5);verify(ambientSettings.enabled)
             if(studioFixture.artifacts)grabImage(ambient).save(studioFixture.artifacts+"/studio-test-shell-ambient-"+data.tag+".png")
         }
+        // Cover the same setup component used by the wizard with wired, Wi-Fi, and offline fixtures.
+        function test_setup_network_defaults_data() {
+            return [
+                {tag: "wired", devices: [{type: "ethernet", state: "connected"}], networks: [], name: "Wired connection", primary: "Use this connection"},
+                {tag: "wifi", devices: [{type: "wifi", state: "connected", connection: "Saved profile"}], networks: [{ssid: "Home Wi-Fi", active: true, security: "WPA2"}], name: "Home Wi-Fi", primary: "Use this connection"},
+                {tag: "offline", devices: [{type: "wifi", state: "disconnected"}], networks: [], name: "", primary: "Continue offline"}
+            ]
+        }
+
+        // Keeping the connection advances without a reconnect, and Back restores Change focus.
+        function test_setup_network_defaults(data) {
+            networkSettings.devices = data.devices
+            networkSettings.wifiNetworks = data.networks
+            networkSettings.connectRequests = 0
+            const page = createTemporaryObject(setupNetworkComponent, parent)
+            verify(page !== null)
+            const primary = findChild(page, "setupNetworkContinue")
+            const change = findChild(page, "setupNetworkChange")
+            const picker = findChild(page, "setupNetworkPicker")
+            page.focusChoice(false)
+            compare(page.connectionName, data.name)
+            compare(primary.text, data.primary)
+            verify(primary.activeFocus)
+            verify(!picker.visible)
+            page.handleCommand(inputManager.confirm)
+            compare(page.continues, 1)
+            compare(networkSettings.connectRequests, 0)
+            keyClick(Qt.Key_Right)
+            verify(change.activeFocus)
+            page.handleCommand(inputManager.confirm)
+            verify(picker.visible)
+            compare(picker.listedDevices.length, 0)
+            compare(picker.listedConnections.length, 0)
+            compare(picker.castActions.length, 0)
+            keyClick(Qt.Key_Escape)
+            verify(!picker.visible)
+            verify(change.activeFocus)
+            networkSettings.devices = []
+            networkSettings.wifiNetworks = []
+        }
+
         // The horizontal action strip is one row regardless of the selected button.
         function test_network_down_leaves_action_strip() {
             networkSettings.devices = [{name: "eth0", type: "ethernet", state: "connected", connection: "Wired"}]

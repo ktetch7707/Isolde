@@ -3,9 +3,11 @@ import QtQuick.Controls
 
 Item {
     id: root
+    signal setupConnectionAccepted()
     SurfacePalette { id: shell; appearance: root.appearance }
     Rectangle {anchors.fill:parent;z:-1;color:shell.surface}
     property var appearance: ({})
+    property bool setupMode: false
     property int selectedIndex: 0
     property bool passwordPrompt: false
     property bool hiddenNetworkPrompt: false
@@ -23,8 +25,11 @@ Item {
     property bool joinNeedsPassword: false
     property bool joinHidden: false
     readonly property bool joinDialogOpen: joinState.length > 0
-    readonly property var actions: ["Refresh", networkSettings.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on", "Join hidden Wi-Fi"]
-    readonly property var cast: typeof localCast === "undefined" ? null : localCast
+    readonly property bool dialogOpen: keyboardOpen || passwordPrompt || hiddenNetworkPrompt || connectionPrompt || joinDialogOpen
+    readonly property var actions: setupMode
+        ? (networkSettings.wifiEnabled ? ["Refresh", "Join hidden Wi-Fi"] : ["Turn Wi-Fi on"])
+        : ["Refresh", networkSettings.wifiEnabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on", "Join hidden Wi-Fi"]
+    readonly property var cast: setupMode || typeof localCast === "undefined" ? null : localCast
     readonly property bool tvCastActive: cast !== null && cast.enabled && cast.tvSelected
     readonly property bool remoteCastActive: cast !== null && cast.enabled && cast.remoteSelected
     readonly property var castActions: !cast ? [] : [
@@ -35,9 +40,11 @@ Item {
         ...(!remoteCastActive ? [{ id: "cast-remote", label: "Set remote password" }] : [])
     ]
     readonly property int firstDeviceIndex: actions.length + castActions.length
-    readonly property int firstNetworkIndex: firstDeviceIndex + networkSettings.devices.length
+    readonly property var listedDevices: setupMode ? [] : networkSettings.devices
+    readonly property var listedConnections: setupMode ? [] : networkSettings.savedConnections
+    readonly property int firstNetworkIndex: firstDeviceIndex + listedDevices.length
     readonly property int firstSavedIndex: firstNetworkIndex + networkSettings.wifiNetworks.length
-    readonly property int totalRows: firstSavedIndex + networkSettings.savedConnections.length
+    readonly property int totalRows: firstSavedIndex + listedConnections.length
     // Prevent the TV view from capturing the pairing credentials.
     onVisibleChanged: if (cast) cast.setPairingVisible(visible)
     readonly property var connectionActions: ["Connect", "Forget", "Cancel"]
@@ -51,9 +58,9 @@ Item {
 
     function selectedSavedConnection() {
         const index = selectedIndex - firstSavedIndex
-        if (index < 0 || index >= networkSettings.savedConnections.length)
+        if (index < 0 || index >= listedConnections.length)
             return null
-        return networkSettings.savedConnections[index]
+        return listedConnections[index]
     }
 
     // Route remote input to the visible dialog or to the network list after it closes.
@@ -64,6 +71,7 @@ Item {
                     networkSettings.cancelWifiConnection()
             } else if (command === inputManager.back || command === inputManager.confirm) {
                 const retry = command === inputManager.confirm && joinState === "failed"
+                const returnToSetup = setupMode && joinState === "connected"
                 joinState = ""
                 if (retry && joinNeedsPassword) {
                     selectedSsid = joinSsid
@@ -74,6 +82,8 @@ Item {
                     wifiPassword.forceActiveFocus()
                 } else if (retry) {
                     startWifiJoin(joinSsid, "", false, false)
+                } else if (returnToSetup) {
+                    setupConnectionAccepted()
                 } else {
                     root.forceActiveFocus()
                 }
@@ -126,9 +136,11 @@ Item {
                 selectedIndex = nextRow
         }
         else if (command === inputManager.confirm) {
-            if (selectedIndex === 0) networkSettings.refresh()
-            else if (selectedIndex === 1) networkSettings.setWifiEnabled(!networkSettings.wifiEnabled)
-            else if (selectedIndex === 2) {
+            const action = actions[selectedIndex]
+            if (action === "Refresh") networkSettings.refresh()
+            else if (action === "Turn Wi-Fi on" || action === "Turn Wi-Fi off")
+                networkSettings.setWifiEnabled(!networkSettings.wifiEnabled)
+            else if (action === "Join hidden Wi-Fi") {
                 selectedSsid = ""
                 hiddenNetworkPrompt = true
                 passwordPrompt = true
@@ -142,7 +154,10 @@ Item {
                 if (network) {
                     selectedSsid = network.ssid
                     selectedNetworkSecured = network.security.length > 0
-                    if (selectedNetworkSecured) {
+                    if (setupMode && network.active) {
+                        joinSsid = network.ssid
+                        joinState = "connected"
+                    } else if (selectedNetworkSecured) {
                         passwordPrompt = true
                         wifiPassword.forceActiveFocus()
                     } else {
@@ -397,8 +412,8 @@ Item {
             width: parent.width
             spacing: 20 * shell.gapScale
 
-            Text { font.family: shell.fontFamily; text: "NETWORK"; color: shell.text; font.pixelSize: 30 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
-            Text { font.family: shell.fontFamily; text: networkSettings.summary + "  |  " + networkSettings.connectivity; color: shell.muted; font.pixelSize: 18 * shell.textScale }
+            Text { font.family: shell.fontFamily; text: root.setupMode ? qsTr("Choose Wi-Fi") : "NETWORK"; color: shell.text; font.pixelSize: 30 * shell.textScale; font.weight: Font.DemiBold }
+            Text { visible: !root.setupMode; font.family: shell.fontFamily; text: networkSettings.summary + "  |  " + networkSettings.connectivity; color: shell.muted; font.pixelSize: 18 * shell.textScale }
 
         Row {
             spacing: 12 * shell.gapScale
@@ -475,9 +490,9 @@ Item {
             }
         }
 
-        Text { font.family: shell.fontFamily; text: "DEVICES"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
+        Text { visible: !root.setupMode; font.family: shell.fontFamily; text: "DEVICES"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
         Repeater {
-            model: networkSettings.devices
+            model: root.listedDevices
             delegate: Rectangle {
                 required property int index
                 required property var modelData
@@ -489,9 +504,9 @@ Item {
             }
         }
 
-        Text { font.family: shell.fontFamily; visible: networkSettings.connectionDetails.length > 0; text: "CONNECTION DETAILS"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
+        Text { font.family: shell.fontFamily; visible: !root.setupMode && networkSettings.connectionDetails.length > 0; text: "CONNECTION DETAILS"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
         Repeater {
-            model: networkSettings.connectionDetails
+            model: root.setupMode ? [] : networkSettings.connectionDetails
             delegate: Row {
                 required property var modelData
                 width: parent.width
@@ -512,13 +527,13 @@ Item {
                 color: root.selectedIndex === index + root.firstNetworkIndex ? shell.selected : shell.surface
                 border.color: shell.outline
                 Text { font.family: shell.fontFamily; anchors.left: parent.left; anchors.leftMargin: 18; anchors.verticalCenter: parent.verticalCenter; text: (modelData.active ? "* " : "") + modelData.ssid; color: (root.selectedIndex === index + root.firstNetworkIndex) ? shell.selectedText : shell.text; font.pixelSize: 17 * shell.textScale; font.weight: Font.DemiBold }
-                Text { font.family: shell.fontFamily; anchors.right: parent.right; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter; text: modelData.signal + "%  " + (modelData.security ? modelData.security : "open"); color: (root.selectedIndex === index + root.firstNetworkIndex) ? shell.selectedText : shell.muted; font.pixelSize: 15 * shell.textScale }
+                Text { visible: !root.setupMode || modelData.active; font.family: shell.fontFamily; anchors.right: parent.right; anchors.rightMargin: 18; anchors.verticalCenter: parent.verticalCenter; text: root.setupMode ? qsTr("Connected") : modelData.signal + "%  " + (modelData.security ? modelData.security : "open"); color: (root.selectedIndex === index + root.firstNetworkIndex) ? shell.selectedText : shell.muted; font.pixelSize: 15 * shell.textScale }
             }
         }
 
-        Text { font.family: shell.fontFamily; text: "SAVED NETWORKS"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
+        Text { visible: !root.setupMode; font.family: shell.fontFamily; text: "SAVED NETWORKS"; color: shell.muted; font.pixelSize: 14 * shell.textScale; font.weight: Font.DemiBold; font.letterSpacing: 3 }
         Repeater {
-            model: networkSettings.savedConnections
+            model: root.listedConnections
             delegate: Rectangle {
                 required property int index
                 required property var modelData

@@ -16,17 +16,22 @@ Rectangle {
         "Point Kodi at your existing media folders so movies and shows appear in Isolde. Files stay where they are; nothing is moved or renamed.",
         "Select Start Isolde to finish. You can change these choices later in Settings. No streaming account is required to finish setup."
     ]
-    function page() { return setupState.step === 1 ? network : setupState.step === 2 ? display : setupState.step === 3 ? audio : setupState.step === 4 ? remote : setupState.step === 5 ? profiles : librarySetup }
+    // Route optional adjustments to the current setup panel.
+    function page() { return setupState.step === 2 ? display : setupState.step === 3 ? audio : setupState.step === 4 ? remote : profiles }
+    // Keep wizard navigation separate from the controls inside each step.
     function activate(index) {
         if (index === 0) setupState.back()
         else if (index === 1 && setupState.step > 0 && setupState.step < 6) adjusting = true
         else if (index === 2) setupState.advance()
     }
+    // Network owns its two choices and handles Back within the Wi-Fi picker first.
     function handleCommand(command) {
+        if (setupState.step === 1) {
+            network.handleCommand(command)
+            return
+        }
         if (adjusting) {
-            const nested = setupState.step === 1 && (network.passwordPrompt || network.hiddenNetworkPrompt
-                         || network.connectionPrompt || network.joinDialogOpen)
-                         || setupState.step === 5 && profiles.editing
+            const nested = setupState.step === 5 && profiles.editing
             if (command === inputManager.back && !nested) { adjusting = false; return }
             page().handleCommand(command)
             return
@@ -42,7 +47,7 @@ Rectangle {
     MouseArea { anchors.fill: parent }
     Column {
         id: heading
-        visible: !root.adjusting
+        visible: setupState.step !== 1 && !root.adjusting
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 40 }
         spacing: 10
         Text { text: "SETUP  ·  " + (setupState.step + 1) + " / 7"; color: "#D5B083"; font.pixelSize: 18 }
@@ -52,10 +57,9 @@ Rectangle {
     Item {
         anchors { top: root.adjusting ? parent.top : heading.bottom; bottom: footer.top; left: parent.left; right: parent.right; margins: 32 }
         clip: true
-        visible: setupState.step > 0 && setupState.step < 6
+        visible: setupState.step > 1 && setupState.step < 6
         enabled: root.adjusting
         opacity: root.adjusting ? 1 : 0.55
-        NetworkSettingsView { id: network; anchors.fill: parent; visible: setupState.step === 1 }
         DisplaySettingsView { id: display; anchors.fill: parent; visible: setupState.step === 2 }
         AudioSettingsView { id: audio; anchors.fill: parent; visible: setupState.step === 3 }
         RemoteSettingsView { id: remote; anchors.fill: parent; visible: setupState.step === 4 }
@@ -70,12 +74,22 @@ Rectangle {
             }
         }
     }
+    SetupNetworkPage {
+        id: network
+        anchors { fill: parent; bottomMargin: 95; topMargin: 40; leftMargin: 40; rightMargin: 40 }
+        visible: setupState.step === 1
+        onContinueRequested: {
+            root.selectedButton = 2
+            setupState.advance()
+        }
+        onBackRequested: setupState.back()
+    }
     Column {
         id: footer
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 40 }
         spacing: 10
         Text { text: setupState.error; color: "#FFB4A9"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 17; visible: text.length > 0 }
-        Text { text: root.adjusting ? "Adjust with your remote. Esc / Back returns to setup navigation." : "← → choose    Enter select    Esc / Back previous step"; color: "#91A0BC"; font.pixelSize: 16 }
+        Text { text: root.adjusting ? "Adjust with your remote. Esc / Back returns to setup navigation." : "← → choose    Enter select    Esc / Back previous step"; visible: setupState.step !== 1; color: "#91A0BC"; font.pixelSize: 16 }
         Row {
             visible: setupState.step === 7
             spacing: 16
@@ -89,6 +103,7 @@ Rectangle {
             }
         }
         Row {
+            visible: setupState.step !== 1
             spacing: 16
             Repeater {
                 model: ["Back", "Adjust settings", setupState.step === 7 ? "Start Isolde" : "Continue"]
