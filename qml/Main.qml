@@ -682,6 +682,7 @@ Window {
             anchors.margins: window.safeAreaPixels
             SetupWizard {
                 id: setupWizard
+                layoutModel: homeLayout
                 anchors.centerIn: parent
                 width: parent.width / window.uiScaleFactor
                 height: parent.height / window.uiScaleFactor

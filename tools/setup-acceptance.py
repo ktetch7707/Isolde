@@ -24,13 +24,17 @@ def run(*args):
 def owned_window(process):
     """Identify the disposable application's X11 window before sending keys."""
     deadline = time.monotonic() + 25
+    last_error = ""
     while time.monotonic() < deadline and process.poll() is None:
-        for line in run("wmctrl", "-lp").splitlines():
+        # Between profiles, the window manager may briefly have no client list.
+        clients = subprocess.run(("wmctrl", "-lp"), capture_output=True, text=True, timeout=4)
+        last_error = clients.stderr.strip()
+        for line in clients.stdout.splitlines():
             fields = line.split(None, 4)
-            if len(fields) >= 3 and fields[2] == str(process.pid) and re.fullmatch(r"0x[0-9a-fA-F]+", fields[0]):
+            if not clients.returncode and len(fields) >= 3 and fields[2] == str(process.pid) and re.fullmatch(r"0x[0-9a-fA-F]+", fields[0]):
                 return fields[0]
         time.sleep(.2)
-    raise RuntimeError("The installed Isolde process did not open a window")
+    raise RuntimeError(f"The installed Isolde process did not open a window: {last_error or 'no matching client'}")
 
 
 def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repeat=False):
@@ -69,6 +73,12 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
                 raise RuntimeError("Session recovery changed the failed destination")
             if not (repeat or blocked) and json.loads(receipt.read_text()).get("complete") is not True:
                 raise RuntimeError("The first-run route did not complete")
+            if name in {"wired", "wifi"}:
+                layout = json.loads((config / "home-layout.json").read_text())
+                if name == "wired" and layout.get("activeSkinId") != "builtin-lounge":
+                    raise RuntimeError("The selected preset is not active")
+                if name == "wifi" and layout.get("theme", {}).get("surfaceColor") != "#f8eaf0":
+                    raise RuntimeError("The selected quick-build palette was not saved")
             expected = "join\n" if name.startswith("join-") else ""
             if (joins.read_text() if joins.is_file() else "") != expected:
                 raise RuntimeError(f"Unexpected Wi-Fi request count in {name}")
@@ -144,23 +154,31 @@ def main():
         network_fixture(evidence)
         env["PATH"] = str(evidence) + os.pathsep + env["PATH"]
         routes = ("wired", "wifi", "offline", "blocked", "repeat", "join-success", "join-rejected", "join-timeout", "join-cancel")
-        walk(executable, evidence, env, "wired", [("welcome", []), ("home", ["Return"])], capture)
-        for name in ("wifi", "offline"):
-            walk(executable, evidence, env, name, [("network", ["Down", "Return"]), ("home", ["Return"])], capture)
-        walk(executable, evidence, env, "blocked", [("retry", ["Return"]), ("home", ["Down", "Return"])], capture, blocked=True)
+        accept_default = ["Return"] * 3
+        walk(executable, evidence, env, "wired", [
+            ("welcome", []), ("network", ["Return"]), ("skins", ["Return"]),
+            ("preset-preview", ["Return", "Down", "Return"]), ("home", ["Return"])], capture)
+        walk(executable, evidence, env, "wifi", [
+            ("network", ["Return"]), ("layout", ["Return", "Down", "Return"]),
+            ("colors", ["Return"]), ("quick-preview", ["Down", "Return"]),
+            ("quick-back", ["Escape"]), ("home", ["Return", "Return"])], capture)
+        walk(executable, evidence, env, "offline", [
+            ("network", ["Return"]), ("home", ["Return"] + accept_default)], capture)
+        walk(executable, evidence, env, "blocked", [
+            ("retry", ["Return"] * 5), ("home", ["Down", "Return"])], capture, blocked=True)
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)
         # Use only remote keys to choose a secured network, enter a fixture digit, and select Done.
-        begin = [("password", ["Down", "Return", "Right", "Return", "Return"]),
+        begin = [("password", ["Return", "Right", "Return", "Return"]),
                  ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 6 + ["Return"])]
         for name in routes[5:]:
             if name == "join-success":
-                end = [("result", []), ("home", ["Return", "Return"])]
+                end = [("result", []), ("skin-preview", ["Return"] * 4)]
             elif name == "join-cancel":
-                end = [("returned", ["Escape"]), ("home", ["Escape", "Left", "Return"])]
+                end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left"] + ["Return"] * 3)]
             else:
                 end = [("result", []), ("retry", ["Return"]),
-                       ("home", ["Escape", "Escape", "Left", "Return"])]
-            walk(executable, evidence, env, name, begin + end, capture)
+                       ("skin-preview", ["Escape", "Escape", "Left"] + ["Return"] * 3)]
+            walk(executable, evidence, env, name, begin + end + [("home", ["Return"])], capture)
         (evidence / "result.json").write_text(json.dumps({"passed": True, "routes": routes}))
 
 

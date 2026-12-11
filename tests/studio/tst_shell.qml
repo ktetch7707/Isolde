@@ -79,7 +79,7 @@ Item {
         function continueForSession() { complete = true }
     }
     Component {id:setupWizardComponent;App.SetupWizard {
-        width:900;height:500
+        width:900;height:500;layoutModel:homeLayout
         property int homeEntries: 0
         property int returns: 0
         onInitialSetupFinished: homeEntries++
@@ -165,28 +165,60 @@ Item {
             compare(ambientSettings.timeoutMinutes,5);verify(ambientSettings.enabled)
             if(studioFixture.artifacts)grabImage(ambient).save(studioFixture.artifacts+"/studio-test-shell-ambient-"+data.tag+".png")
         }
-        // The default first-run route reaches Home in one confirm and keeps Network optional.
-        function test_setup_start_and_optional_network() {
+        // Keep the selected skin private until the user confirms it after preview.
+        function test_setup_preset_preview_and_back() {
             setupState.complete = false
             setupState.failSave = false
             setupState.saveAttempts = 0
             const wizard = createTemporaryObject(setupWizardComponent, parent)
             verify(wizard !== null)
-            const primary = findChild(wizard, "setupStart")
-            const alternate = findChild(wizard, "setupNetworkOption")
-            verify(primary.activeFocus)
-            compare(primary.text, "Start Isolde")
-            keyClick(Qt.Key_Down)
-            verify(alternate.activeFocus)
-            wizard.handleCommand(inputManager.confirm)
+            const initialSkin = homeLayout.activeSkinId
+            compare(findChild(wizard, "setupStart").text, "Continue")
+            keyClick(Qt.Key_Return)
             verify(wizard.networkOpen)
             keyClick(Qt.Key_Escape)
-            verify(!wizard.networkOpen)
-            verify(alternate.activeFocus)
-            keyClick(Qt.Key_Up)
-            wizard.handleCommand(inputManager.confirm)
+            verify(findChild(wizard, "setupStart").activeFocus)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "options")
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            verify(wizard.preview !== null)
+            keyClick(Qt.Key_Escape)
+            compare(wizard.step, "presets")
+            compare(homeLayout.activeSkinId, initialSkin)
+            compare(setupState.saveAttempts, 0)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
             compare(wizard.homeEntries, 1)
             compare(setupState.saveAttempts, 1)
+        }
+
+        // Back from a quick-build preview keeps the layout and colour choices in the draft.
+        function test_setup_quick_build_draft() {
+            setupState.complete = false
+            setupState.failSave = false
+            const original = studioFixture.disk()
+            const wizard = createTemporaryObject(setupWizardComponent, parent)
+            verify(wizard !== null)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "layout")
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "colors")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            verify(wizard.preview !== null)
+            keyClick(Qt.Key_Escape)
+            compare(wizard.step, "colors")
+            compare(wizard.selected, 1)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Escape)
+            compare(wizard.step, "options")
+            compare(wizard.selected, 1)
+            compare(studioFixture.disk(), original)
         }
 
         // A failed save keeps the retry focused and permits session-only access.
@@ -196,7 +228,7 @@ Item {
             setupState.saveAttempts = 0
             const wizard = createTemporaryObject(setupWizardComponent, parent)
             verify(wizard !== null)
-            wizard.handleCommand(inputManager.confirm)
+            for (let i = 0; i < 5; ++i) keyClick(Qt.Key_Return)
             const primary = findChild(wizard, "setupStart")
             compare(primary.text, "Retry")
             verify(primary.activeFocus)

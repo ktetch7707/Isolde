@@ -261,10 +261,11 @@ try {
 }
 if ($Case -eq 'setup' -and $captureMeta.setupEvidence) {
     $scpArgs = Get-OracleScpArguments $IdentityFile
-    $setupPhases = @('wired-welcome','wired-home','wifi-network','wifi-home','offline-network','offline-home',
+    $setupPhases = @('wired-welcome','wired-network','wired-skins','wired-preset-preview','wired-home',
+                     'wifi-network','wifi-layout','wifi-colors','wifi-quick-preview','wifi-quick-back','wifi-home','offline-network','offline-home',
                      'blocked-retry','blocked-home','repeat-guide','repeat-home')
     foreach ($route in @('join-success','join-rejected','join-timeout','join-cancel')) {
-        $setupPhases += @("$route-password", "$route-pending", "$route-home")
+        $setupPhases += @("$route-password", "$route-pending", "$route-skin-preview", "$route-home")
         if ($route -eq 'join-cancel') { $setupPhases += "$route-returned" } else { $setupPhases += "$route-result" }
         if ($route -in @('join-rejected','join-timeout')) { $setupPhases += "$route-retry" }
     }
