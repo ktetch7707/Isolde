@@ -2,11 +2,12 @@
 
 ## Install on an existing Ubuntu desktop
 
-Use these steps on Ubuntu 26.04 Desktop when an Isolde desktop package is available from the official download page.
+Use these steps on Ubuntu 26.04 Desktop. You'll need an internet connection to download Isolde and let Ubuntu install the software it needs.
 
-1. On the Isolde download page, choose **Download for Ubuntu**. The downloaded filename ends in `.deb`.
-2. Open **Downloads** in Files and double-click the package. In Ubuntu’s package installer, select **Install** and enter your computer password if prompted.
-3. Open your applications menu and select **Isolde (Desktop)**. Follow the on-screen setup guide.
+1. Open the [latest Isolde release](https://github.com/ktetch7707/Isolde/releases/latest). Under **Assets**, download the file named `isolde_…_amd64.deb` for an Intel or AMD computer.
+2. In **Files → Downloads**, open the `.deb`. It opens in **App Center**. If another app opens, right-click the file and choose **Open With → App Center**.
+3. Select **Install**. App Center shows a third-party package warning. Confirm that you downloaded Isolde from the release link above, then select **Install** again. At Ubuntu’s authorization prompt, enter the password you use to sign in to this computer. Wait for App Center to finish installing Isolde.
+4. Open the applications menu, search for **Isolde**, and select **Isolde (Desktop)**. Isolde opens to its Welcome screen on first launch.
 
 The desktop package installs Isolde alongside your existing Ubuntu apps. The USB instructions below describe a separate appliance installation.
 

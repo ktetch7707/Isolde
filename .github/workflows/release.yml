@@ -141,6 +141,14 @@ jobs:
           name: Isolde ${{ steps.appliance.outputs.version }}
           draft: false
           prerelease: false
+          body: |
+            ### First installation on Ubuntu 26.04 Desktop
+
+            1. [Download Isolde for Ubuntu](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/isolde_${{ steps.appliance.outputs.version }}_${{ env.ARCH }}.deb).
+            2. In **Files → Downloads**, open the package in **App Center**. Select **Install**, confirm the third-party package prompt for this download, and approve Ubuntu's authorization prompt.
+            3. Open **Isolde (Desktop)** from the applications menu to reach Welcome.
+
+            Ubuntu downloads any dependencies it needs during installation.
           files: |
             isolde-*-linux-*.tar.gz
             isolde-*-linux-*.tar.gz.sig

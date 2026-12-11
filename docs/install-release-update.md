@@ -9,25 +9,9 @@ image). The appliance image path is described in `docs/user-setup.md`.
 
 ### For non-technical users (recommended)
 
-Download the signed `.deb` from the GitHub release page
-(https://github.com/ktetch7707/Isolde/releases), then install it:
-
-```sh
-sudo apt install ./isolde_0.0.1.3_amd64.deb
-```
-
-You can also double-click the `.deb` file in the file manager to open it in
-Ubuntu Software Center and click Install.
-
-After installation:
-
-1. **Launch Isolde** from the applications menu ("Isolde") or run
-   `/opt/isolde/bin/isolde --windowed`
-2. **Setup wizard opens automatically** — seven steps using remote or keyboard:
-   - Welcome → Network → Display → Audio → Remote → Profiles → First library → Start Isolde
-3. **Optionally enable autostart** on the final setup step ("Start Isolde
-   automatically at login"). Isolde will then start at every graphical login.
-4. **Done** — Isolde is ready to use.
+Follow the [graphical desktop installation guide](user-setup.md#install-on-an-existing-ubuntu-desktop)
+to download the published `.deb`, install it through Ubuntu App Center, and
+open **Isolde (Desktop)** to reach Welcome.
 
 Profiles, layouts, and settings are stored in your home directory and survive
 updates.

@@ -21,10 +21,10 @@ An appliance image remains a separate future option.
 
 See [Install on an existing Ubuntu desktop](user-setup.md#install-on-an-existing-ubuntu-desktop) for the graphical install steps.
 
-**This experience is not ready to ship.** There is no published, verified
-desktop package yet, and the package builder below has not been validated on a
-clean Ubuntu 26.04 desktop. The existing commands are for developers/pilots,
-not instructions for a nontechnical user.
+The published v0.0.1.9 amd64 package reached Welcome on a clean Ubuntu 26.04.1
+desktop VM through Firefox, Files, App Center, and the applications menu.
+See the [Sprint 5 installation card](agents-backlog-5.md#h5-0601--complete-installation-through-isolde-dialogs)
+for the remaining release and accessibility checks.
 
 ## Existing appliance installer foundation
 
