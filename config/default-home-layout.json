@@ -49,39 +49,44 @@
   },
   "categories": [
     {
-      "id": "widgets",
-      "name": "Widgets"
+      "id": "get-started",
+      "name": "Your media"
     },
     {
       "id": "apps",
-      "name": "Apps"
+      "name": "Browse"
     },
     {
-      "id": "music",
-      "name": "Music"
-    },
-    {
-      "id": "inputs",
-      "name": "Inputs"
-    },
-    {
-      "id": "system",
-      "name": "System"
+      "id": "widgets",
+      "name": "At a glance"
     }
   ],
   "components": [
     {
-      "kind": "widget",
-      "id": "clock",
-      "widgetType": "clock",
-      "size": "standard",
-      "categoryId": "widgets",
       "schemaVersion": 1,
-      "componentType": "clock",
+      "id": "add-media",
+      "name": "Add media",
+      "kind": "widget",
+      "widgetType": "button",
+      "componentType": "button",
+      "size": "wide",
+      "categoryId": "get-started",
+      "actions": [
+        {
+          "schemaVersion": 1,
+          "type": "settings",
+          "section": 9
+        }
+      ],
       "source": {
         "schemaVersion": 1,
         "provider": "shell",
-        "kind": "clock"
+        "kind": "button"
+      },
+      "presentation": {
+        "variant": "summary",
+        "icon": "folder",
+        "subtitle": "Connect a folder or a media source"
       }
     },
     {
@@ -151,253 +156,17 @@
       }
     },
     {
-      "kind": "action",
-      "id": "hdmi-1",
-      "name": "HDMI 1",
-      "symbol": "1",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 1
-        }
-      ],
+      "kind": "widget",
+      "id": "clock",
+      "widgetType": "clock",
+      "size": "compact",
+      "categoryId": "widgets",
       "schemaVersion": 1,
-      "componentType": "launcher",
+      "componentType": "clock",
       "source": {
         "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "1"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-2",
-      "name": "HDMI 2",
-      "symbol": "2",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 2
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "2"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-3",
-      "name": "HDMI 3",
-      "symbol": "3",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 3
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "3"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-4",
-      "name": "HDMI 4",
-      "symbol": "4",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 4
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "4"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-5",
-      "name": "HDMI 5",
-      "symbol": "5",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 5
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "5"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-6",
-      "name": "HDMI 6",
-      "symbol": "6",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 6
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "6"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-7",
-      "name": "HDMI 7",
-      "symbol": "7",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 7
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "7"
-      }
-    },
-    {
-      "kind": "action",
-      "id": "hdmi-8",
-      "name": "HDMI 8",
-      "symbol": "8",
-      "size": "standard",
-      "categoryId": "inputs",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "switch-input",
-          "input": 8
-        }
-      ],
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "source": {
-        "schemaVersion": 1,
-        "provider": "isolde",
-        "kind": "capture-input",
-        "id": "8"
-      }
-    },
-    {
-      "kind": "app",
-      "id": "app-store",
-      "appId": "app-store",
-      "size": "standard",
-      "categoryId": "system",
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "launch-app",
-          "appId": "app-store"
-        }
-      ],
-      "source": {
-        "schemaVersion": 1,
-        "provider": "apps",
-        "kind": "app",
-        "id": "app-store"
-      }
-    },
-    {
-      "kind": "app",
-      "id": "desktop-mode",
-      "appId": "desktop-mode",
-      "size": "standard",
-      "categoryId": "system",
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "launch-app",
-          "appId": "desktop-mode"
-        }
-      ],
-      "source": {
-        "schemaVersion": 1,
-        "provider": "apps",
-        "kind": "app",
-        "id": "desktop-mode"
-      }
-    },
-    {
-      "kind": "app",
-      "id": "settings",
-      "appId": "settings",
-      "size": "standard",
-      "categoryId": "system",
-      "schemaVersion": 1,
-      "componentType": "launcher",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "launch-app",
-          "appId": "settings"
-        }
-      ],
-      "source": {
-        "schemaVersion": 1,
-        "provider": "apps",
-        "kind": "app",
-        "id": "settings"
+        "provider": "shell",
+        "kind": "clock"
       }
     }
   ]

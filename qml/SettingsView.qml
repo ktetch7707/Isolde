@@ -125,9 +125,11 @@ Item {
         const legacy = [ ["network", "network"], ["home", "studio"],
             ["inputs", "sources"], ["remotes", "remotes"], ["system", "system"],
             ["profiles", "profiles"], ["network", "vpn"],
-            ["apps", "store-preferences"], ["media", "media"] ]
+            ["apps", "store-preferences"], ["media", "media"], ["media", "media"] ]
         if (!Number.isInteger(index) || index < 0 || index >= legacy.length) return
         openCategory(legacy[index][0], legacy[index][1])
+        if (index === 9 && route === "media")
+            mediaPage.openMediaFolders()
     }
 
     function openCaptureSettings() { openCategory("inputs", "capture") }

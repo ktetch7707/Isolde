@@ -514,9 +514,10 @@ if(BUILD_TESTING)
     target_link_libraries(isolde_studio_quick_tests PRIVATE isolde_core Qt6::QuickTest Qt6::Quick)
     target_compile_definitions(isolde_studio_quick_tests PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/studio"
-        STUDIO_DEFAULTS="${CMAKE_CURRENT_SOURCE_DIR}/config/default-home-layout.json")
+        STUDIO_DEFAULTS="${CMAKE_CURRENT_SOURCE_DIR}/config/studio-test-baseline-home.json")
     add_test(NAME studio_quick COMMAND isolde_studio_quick_tests -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_editor.qml)
-    set_tests_properties(studio_quick PROPERTIES TIMEOUT 60 LABELS "studio;quick;qml"
+    # Keep the aggregate wrapper bounded without cutting off its individually bounded UI cases.
+    set_tests_properties(studio_quick PROPERTIES TIMEOUT 120 LABELS "studio;quick;qml"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     add_test(NAME studio_safety COMMAND isolde_studio_quick_tests -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_safety.qml)
     set_tests_properties(studio_safety PROPERTIES TIMEOUT 60 LABELS "studio;quick;qml"

@@ -92,7 +92,7 @@ StudioSessionTests::studioSessionDraftUndoBoundsAndNoWrite()
     AppRegistry registry;
     QVERIFY(registry.loadFromData(apps));
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     QVERIFY(home.load(defaults, user));
     QFile committedFile(user);
     QVERIFY(committedFile.open(QIODevice::ReadOnly));
@@ -190,7 +190,7 @@ StudioSessionTests::studioSessionCanonicalIdsAndRevisionConflict()
     AppRegistry registry;
     QVERIFY(registry.loadFromData(apps));
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     QVERIFY(home.load(defaults, user));
     const QByteArray committed = readFile(user);
 
@@ -251,7 +251,7 @@ StudioSessionTests::studioApplyAtomicFailureAndFocusPreserved()
     AppRegistry registry;
     QVERIFY(registry.loadFromData(apps));
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     QVERIFY(home.load(defaults, user));
     const QByteArray committed = home.committedDocument();
     const QByteArray originalFile = readFile(user);
@@ -303,7 +303,7 @@ StudioSessionTests::studioCommandsAreAtomicAndProfileScoped()
     QTemporaryDir dir;
     AppRegistry registry;
     QVERIFY(registry.loadFromData(apps));
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     const auto user = dir.filePath("one.json");
     writeFile(user, personalLayout);
     HomeLayout home(&registry);
@@ -374,7 +374,7 @@ StudioSessionTests::studioCollisionProposalsAndParity()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
     QVERIFY(session->execute("convertGrid", {{"value", QVariantMap{{"columns", 8}, {"rows", 5}}}}));
@@ -433,7 +433,7 @@ StudioSessionTests::studioSectionGridsAreIndependentAndAtomic()
     AppRegistry registry;
     HomeLayout home(&registry);
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
     const QVariantMap grid{{"columns", 8}, {"rows", 5}, {"mode", "sections"}};
@@ -462,7 +462,7 @@ StudioSessionTests::studioSectionGridsAreIndependentAndAtomic()
     QCOMPARE(session->draft(), before);
     QVERIFY2(session->apply(), qPrintable(session->errorString()));
     HomeLayout restored(&registry);
-    QVERIFY(restored.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(restored.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     QCOMPARE(restored.committedDocument(), home.committedDocument());
     auto composition = document["composition"].toObject().toVariantMap();
     auto modified = categories;
@@ -479,7 +479,7 @@ StudioSessionTests::studioHomeDesignationIsAtomicAndProtected()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto user = dir.filePath("home.json"), defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto user = dir.filePath("home.json"), defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     QVERIFY(home.load(defaults, user));
     QCOMPARE(home.homePageId(), QString());
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
@@ -545,7 +545,7 @@ StudioSessionTests::studioPageLifecycleRepairsLinksAndPreservesRoot()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
@@ -636,7 +636,7 @@ StudioSessionTests::studioChromeRemainsReadableAndProfileLocal()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
@@ -730,7 +730,7 @@ StudioSessionTests::studioHiddenAndLockedStatesAreRecoverable()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
@@ -770,7 +770,7 @@ StudioSessionTests::studioScrollingPagesAreBoundedAndAtomic()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto document = QJsonDocument::fromJson(home.committedDocument()).object();
     document["categories"] = QJsonArray{};
@@ -851,7 +851,7 @@ StudioSessionTests::studioShiftCascadesAreBoundedAndAtomic()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto document = QJsonDocument::fromJson(home.committedDocument()).object();
     document["categories"] = QJsonArray{};
@@ -946,7 +946,7 @@ StudioSessionTests::studioSectionTransfersDuplicationAndOrdering()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(session);
@@ -1013,7 +1013,7 @@ void StudioSessionTests::studioNestedGroupsValidateAndReparentAtomically() {
         AppRegistry registry;
         HomeLayout home(&registry);
         const auto user = dir.filePath("home.json");
-        QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+        QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
         auto* session = qobject_cast<StudioSession*>(home.beginStudio());
         QVERIFY(session);
         auto doc = QJsonDocument::fromJson(session->draft()).object();
@@ -1170,7 +1170,7 @@ void StudioSessionTests::studioFiveColorThemeLinksOverridesAndInvalidRollback() 
             QVERIFY(registry.loadFromData(apps));
             HomeLayout live(&registry);
             const auto path = dir.filePath("layout.json");
-            QVERIFY(live.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+            QVERIFY(live.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
             QVERIFY(ThemeColors::valid(live.appearance().value("colorTheme")));
             QCOMPARE(live.backgroundStart(), live.backgroundEnd());
             QCOMPARE(live.appearance().value("textColor"), live.appearance().value("mutedColor"));
@@ -1247,7 +1247,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
             QVERIFY(registry.loadFromData(apps));
             HomeLayout home(&registry);
             const auto user = dir.filePath("profile/home.json");
-            QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+            QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
             const auto options = home.studioOptions();
             QVERIFY(options["catalog"].toList().size() >= 12);
             QVERIFY(!options["inspector"].toMap()["fields"].toList().isEmpty());
@@ -1463,7 +1463,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     QTemporaryDir dir;
                     AppRegistry registry;
                     HomeLayout home(&registry);
-                    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"),
+                    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"),
                                user = dir.filePath("ordered.json");
                     QVERIFY(home.load(defaults, user));
                     auto* setup = qobject_cast<StudioSession*>(home.beginStudio());
@@ -1579,7 +1579,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     AppRegistry registry;
                     HomeLayout home(&registry);
                     const auto user = dir.filePath("layers.json");
-                    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+                    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
                     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
                     QVERIFY(session);
                     QVERIFY(session->execute("convertGrid", {{"value", QVariantMap{{"columns", 8}, {"rows", 5}}}}));
@@ -1657,7 +1657,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     AppRegistry registry;
                     QVERIFY(registry.loadFromData(apps));
                     HomeLayout home(&registry);
-                    const auto defaultPath = QFINDTESTDATA("../config/default-home-layout.json");
+                    const auto defaultPath = QFINDTESTDATA("../config/studio-test-baseline-home.json");
                     const auto legacyPath = dir.filePath("legacy-home.json"), path = dir.filePath("home.json");
                     const auto legacyBytes = readFile(defaultPath);
                     QVERIFY(!legacyBytes.isEmpty());
@@ -1713,7 +1713,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     QCOMPARE(readFile(otherPath), otherBytes);
                     QCOMPARE(other.composition().value("header"), otherHeader);
                     HomeLayout reopened(&registry);
-                    QVERIFY(reopened.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+                    QVERIFY(reopened.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
                     QCOMPARE(reopened.composition().value("header").toMap(), style);
                     QCOMPARE(reopened.composition().value("appGallery").toMap(), gallery);
                     const auto skin = reopened.saveSkin("Bottom header");
@@ -1733,7 +1733,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     QVERIFY(registry.loadFromData(apps));
                     HomeLayout home(&registry);
                     const auto path = dir.filePath("home.json");
-                    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+                    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
                     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
                     QVERIFY(session);
                     QVERIFY(session->execute("newPage", {{"name", "Reading room"}}));
@@ -1797,7 +1797,7 @@ void StudioSessionTests::studioCatalogLinksInspectorAndStagedArtwork() {
                     QVERIFY(registry.loadFromData(apps));
                     HomeLayout home(&registry);
                     const auto path = dir.filePath("home.json");
-                    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+                    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
                     auto* session = qobject_cast<StudioSession*>(home.beginStudio());
                     QVERIFY(session);
                     auto document = QJsonDocument::fromJson(session->draft()).object();
@@ -1850,7 +1850,7 @@ void StudioSessionTests::studioButtonCollectionsAreBoundedAndAtomic() {
             QVERIFY(registry.loadFromData(apps));
             HomeLayout home(&registry);
             const auto path = dir.filePath("home.json");
-            QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+            QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
             auto* session = qobject_cast<StudioSession*>(home.beginStudio());
             QVERIFY(session);
             QVariantList buttons;
@@ -1928,7 +1928,7 @@ void StudioSessionTests::studioCollectionInstallDoesNotAuthorPlacements() {
                     QFINDTESTDATA("../config/catalog.json"), dir.filePath("installed.json"), dir.filePath("packages")));
                 HomeLayout home(&registry);
                 const auto path = dir.filePath("home.json");
-                QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+                QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
                 auto* session = qobject_cast<StudioSession*>(home.beginStudio());
                 QVERIFY(session);
                 auto root = session->componentPrototype("app-bar")["root"].toMap();
@@ -1969,7 +1969,7 @@ void StudioSessionTests::studioIconCleanupRetainsOriginalAndCancelsPrivately() {
             QVERIFY(registry.loadFromData(apps));
             HomeLayout home(&registry);
             const auto saved = dir.filePath("profile/home.json");
-            QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), saved));
+            QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), saved));
             auto* session = qobject_cast<StudioSession*>(home.beginStudio());
             QVERIFY(session);
             QImage sourceImage(64, 64, QImage::Format_ARGB32);
@@ -2050,7 +2050,7 @@ void StudioSessionTests::studioGifArtworkIsBoundedStagedAndProfileScoped() {
             QVERIFY(registry.loadFromData(apps));
             HomeLayout home(&registry);
             const auto path = dir.filePath("profile/home.json");
-            QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+            QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
             auto* session = qobject_cast<StudioSession*>(home.beginStudio());
             QVERIFY(session);
             const auto baseline = session->draft();
@@ -2080,7 +2080,7 @@ void StudioSessionTests::studioGifArtworkIsBoundedStagedAndProfileScoped() {
             QVERIFY(!ComponentSchema::validPresentation({{"animateArtwork", "true"}}));
             HomeLayout live(&registry);
             const auto saved = dir.filePath("saved/home.json");
-            QVERIFY(live.load(QFINDTESTDATA("../config/default-home-layout.json"), saved));
+            QVERIFY(live.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), saved));
             auto* editing = qobject_cast<StudioSession*>(live.beginStudio());
             QVERIFY(editing);
             auto blank = QJsonDocument::fromJson(editing->draft()).object();
@@ -2121,7 +2121,7 @@ void StudioSessionTests::studioGifArtworkIsBoundedStagedAndProfileScoped() {
             QVERIFY2(!skin.isEmpty(), qPrintable(live.errorString()));
             editing->invalidate();
             HomeLayout reloaded(&registry);
-            QVERIFY(reloaded.load(QFINDTESTDATA("../config/default-home-layout.json"), saved));
+            QVERIFY(reloaded.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), saved));
             QVERIFY(reloaded.resolveArtwork(imported).startsWith("data:image/png;base64,"));
             QVERIFY(reloaded.resetToDefaults());
             QVERIFY(QFile::remove(dir.filePath("saved/" + imported)));
@@ -2209,7 +2209,7 @@ void StudioSessionTests::studioStartingStylesAreValidatedDraftData() {
             QVERIFY(registry.loadFromData(apps));
             HomeLayout home(&registry);
             const auto path = dir.filePath("home.json");
-            QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), path));
+            QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), path));
             auto* session = qobject_cast<StudioSession*>(home.beginStudio());
             QVERIFY(session);
             const auto before = session->draft();
@@ -2238,7 +2238,7 @@ void StudioSessionTests::studioStartingStylesAreValidatedDraftData() {
             QVERIFY(session->componentPrototype("app-bar", {{"variant", "round"}}).isEmpty());
             QCOMPARE(session->draft(), before);
             QVERIFY(!QFile::exists(path));
-            const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+            const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
             const auto localDefaults = dir.filePath("default-home-layout.json");
             QVERIFY(QFile::copy(defaults, localDefaults));
             auto options = QJsonDocument::fromJson(readFile(QFINDTESTDATA("../config/studio-defaults.json"))).object();

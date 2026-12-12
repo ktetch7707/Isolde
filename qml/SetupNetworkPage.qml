@@ -74,14 +74,16 @@ FocusScope {
 
     Column {
         visible: !root.choosing
-        anchors { left: parent.left; top: parent.top; right: parent.right }
+        anchors.centerIn: parent
+        width: Math.min(620, parent.width)
         spacing: 18 * shell.gapScale
 
         Text {
-            text: qsTr("Network")
+            text: qsTr("Network settings")
             color: shell.text
             font.family: shell.fontFamily
             font.pixelSize: 34 * shell.textScale
+            Accessible.role: Accessible.Heading
         }
         Text {
             width: parent.width
@@ -92,21 +94,25 @@ FocusScope {
             font.pixelSize: 24 * shell.textScale
             Accessible.role: Accessible.StaticText
         }
-        Row {
+        Column {
+            width: parent.width
             spacing: 12 * shell.gapScale
             Button {
                 id: continueButton
                 objectName: "setupNetworkContinue"
+                width: parent.width
                 implicitHeight: 54 * shell.gapScale
                 font.pixelSize: 20 * shell.textScale
                 text: root.connectionName ? qsTr("Use this connection") : qsTr("Continue offline")
                 highlighted: !root.changeSelected
+                Accessible.description: root.connectionName || qsTr("No network connected")
                 onActiveFocusChanged: if (activeFocus) root.changeSelected = false
                 onClicked: root.continueRequested()
             }
             Button {
                 id: changeButton
                 objectName: "setupNetworkChange"
+                width: parent.width
                 implicitHeight: 54 * shell.gapScale
                 font.pixelSize: 20 * shell.textScale
                 text: root.connectionName ? qsTr("Change") : qsTr("Choose Wi-Fi")

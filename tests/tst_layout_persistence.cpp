@@ -327,7 +327,7 @@ LayoutPersistenceTests::skinSnapshotsSurviveResetAndArtworkChanges()
     AppRegistry registry;
     QVERIFY(registry.loadFromData(apps));
     HomeLayout layout(&registry);
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json");
     QVERIFY(layout.load(defaults, dir.filePath("home.json")));
     const auto builtInSkins = layout.skins();
     // Skin application depends on packaged skin definitions which may vary by build

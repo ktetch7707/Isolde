@@ -296,7 +296,7 @@ constexpr int DefaultGridMargin = 20;
 constexpr int MinMediaId = 1;          // media ids are 1-based
 constexpr int MaxMediaId = 2147483647; // INT_MAX, bounded for safe JSON double decoding
 constexpr int MinSettingsSection = -1; // "no section" sentinel
-constexpr int MaxSettingsSection = 6;
+constexpr int MaxSettingsSection = 9; // Includes the packaged Apps, Media and Add media routes.
 
 // HDMI input bounds are declared in ComponentSchema.h (shared with the shell).
 

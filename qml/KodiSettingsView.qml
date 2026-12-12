@@ -16,6 +16,11 @@ Item {
     property bool showingContentRestrictions:false
     property int restrictionIndex:0
     readonly property string webStatus:typeof discoveryProvider!=="undefined"?discoveryProvider.status:"No web provider configured; local results only"
+    // Open the existing folder chooser directly from the first Home action.
+    function openMediaFolders() {
+        folderPage.resetSelection()
+        editingFolders = true
+    }
     function back() {
         if(showingCapabilities){showingCapabilities=false;return true}
         if(showingContentRestrictions){showingContentRestrictions=false;return true}

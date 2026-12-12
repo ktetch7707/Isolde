@@ -169,7 +169,8 @@ def main():
             ("quick-preview", ["Down", "Return"]), ("quick-back", ["Escape"]),
             ("build", ["Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "offline", [
-            ("network", ["Return"]), ("home", ["Return"] + accept_default)], capture)
+            ("network", ["Return"]), ("home", ["Return"] + accept_default),
+            ("media", ["Return"])], capture)
         walk(executable, evidence, env, "blocked", [
             ("retry", ["Return"] * 5), ("home", ["Down", "Return"])], capture, blocked=True)
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)

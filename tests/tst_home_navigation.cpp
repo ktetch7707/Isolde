@@ -400,7 +400,7 @@ HomeNavigationTests::customizeOpensStudioAndPreservesDirtyExit()
     HomeLayout home(&registry);
     InputManager input;
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("inputManager", &input);
     engine.rootContext()->setContextProperty("homeLayout", &home);
@@ -568,7 +568,7 @@ HomeNavigationTests::pageComposerAndIndependentKodiWidgets()
         });
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     KodiMedia player("page-ui", nullptr, dir.path());
     PageData data("page-ui", &player, nullptr, dir.path());
     InputManager input;
@@ -895,7 +895,7 @@ HomeNavigationTests::skinsAndDesignAreReachableFromSettings()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     InputManager input;
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("inputManager", &input);
@@ -931,7 +931,7 @@ HomeNavigationTests::skinsAndDesignAreReachableFromSettings()
     QVERIFY(command(InputManager::Confirm));
     QVERIFY(skins->property("confirming").toBool());
     HomeLayout packaged(&registry);
-    QVERIFY(packaged.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("packaged.json")));
+    QVERIFY(packaged.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("packaged.json")));
     QCOMPARE(home.composition(), packaged.composition()); // Confirmation does not mutate Home.
     QVERIFY(command(InputManager::Confirm));
     QCOMPARE(home.composition()["headerMode"].toString(), QString("identity"));
@@ -1270,7 +1270,7 @@ void HomeNavigationTests::skinPickerPreviewsWithoutApplying()
     AppRegistry registry;
     HomeLayout home(&registry);
     const auto userLayout = directory.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), userLayout));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), userLayout));
     const auto original = home.committedDocument();
     const bool hadUserFile = QFile::exists(userLayout);
     InputManager input;
@@ -1530,7 +1530,7 @@ HomeNavigationTests::appSuppliedIconsUseManagedArtwork()
     QVERIFY(wrappedRegistry.addApp(wrapped));
     QCOMPARE(wrappedRegistry.apps().first().toMap()["logoSource"].toString(), supplied);
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("layout.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("layout.json")));
     home.addAppTile(app.id);
     bool bound = false;
     for (const auto& entry : home.items())
@@ -3262,7 +3262,7 @@ HomeNavigationTests::studioPageMenuCreatesAndDesignatesHome()
     HomeLayout home(&registry);
     InputManager input;
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("inputManager", &input);
     engine.rootContext()->setContextProperty("homeLayout", &home);
@@ -3357,7 +3357,7 @@ HomeNavigationTests::studioNamedPageViewportMatchesRuntime()
     AppRegistry registry;
     HomeLayout home(&registry);
     InputManager input;
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     const auto id = home.createPage("Library", "blank");
     QVERIFY(!id.isEmpty());
     auto* page = qobject_cast<PageModel*>(home.pageModel(id));
@@ -3483,7 +3483,7 @@ HomeNavigationTests::studioRemoteGesturesCollisionsAndAnchors()
     AppRegistry registry;
     HomeLayout home(&registry);
     InputManager input;
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto document = QJsonDocument::fromJson(home.committedDocument()).object();
     document["categories"] = QJsonArray{};
@@ -3792,7 +3792,7 @@ HomeNavigationTests::studioRemoteSectionTransferAndCancel()
     HomeLayout home(&registry);
     InputManager input;
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     auto* setup = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(setup);
     QVERIFY(setup->execute(
@@ -3899,7 +3899,7 @@ HomeNavigationTests::studioScrollingAddMoveAndCancel()
     AppRegistry registry;
     HomeLayout home(&registry);
     InputManager input;
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     auto doc = QJsonDocument::fromJson(home.committedDocument()).object();
     doc["categories"] = QJsonArray{};
@@ -4179,7 +4179,7 @@ HomeNavigationTests::studioLegacyRemoteOrdering()
     HomeLayout home(&registry);
     InputManager input;
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("inputManager", &input);
     engine.rootContext()->setContextProperty("homeLayout", &home);
@@ -4252,7 +4252,7 @@ HomeNavigationTests::studioSectionGeometryMatchesRuntime()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     auto* setup = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(setup);
     QVERIFY2(setup->execute(
@@ -4320,7 +4320,7 @@ HomeNavigationTests::studioRemoteDraftApplyAndCancel()
     AppRegistry registry;
     HomeLayout home(&registry);
     const auto user = dir.filePath("home.json");
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     InputManager input;
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("inputManager", &input);
@@ -4472,7 +4472,7 @@ HomeNavigationTests::studioRemoteDraftApplyAndCancel()
     QVERIFY2(!session->isDirty(), qPrintable(session->errorString()));
     QVERIFY(QFile::exists(user));
     HomeLayout restored(&registry);
-    QVERIFY(restored.load(QFINDTESTDATA("../config/default-home-layout.json"), user));
+    QVERIFY(restored.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), user));
     QCOMPARE(restored.committedDocument(), home.committedDocument());
     command(InputManager::Back);
     command(InputManager::Back); // First Back restores the page menu; second exits.
@@ -4492,7 +4492,7 @@ HomeNavigationTests::studioRemotePointerAndInspectorParity()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     auto* setup = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(setup);
     QVERIFY(setup->execute("convertGrid", {{"value", QVariantMap{{"columns", 8}, {"rows", 5}}}}));
@@ -4634,7 +4634,7 @@ HomeNavigationTests::studioPreservesLegacyGridMetadataWithoutConversion()
     AppRegistry registry;
     HomeLayout home(&registry);
     InputManager input;
-    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json"), user = dir.filePath("home.json");
+    const auto defaults = QFINDTESTDATA("../config/studio-test-baseline-home.json"), user = dir.filePath("home.json");
     QVERIFY(home.load(defaults, user));
     const auto baseline = QJsonDocument::fromJson(home.committedDocument()).object();
     QQmlEngine engine;
@@ -4767,7 +4767,7 @@ HomeNavigationTests::studioNestedGroupCanvasAndRemoteScope()
     QTemporaryDir dir;
     AppRegistry registry;
     HomeLayout home(&registry);
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     auto* setup = qobject_cast<StudioSession*>(home.beginStudio());
     QVERIFY(setup);
     auto doc = QJsonDocument::fromJson(setup->draft()).object();
@@ -4907,7 +4907,7 @@ HomeNavigationTests::studioCatalogAndContextualInspector()
     AppRegistry registry;
     HomeLayout home(&registry);
     InputManager input;
-    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    QVERIFY(home.load(QFINDTESTDATA("../config/studio-test-baseline-home.json"), dir.filePath("home.json")));
     const auto pageId = home.createPage("Canvas", "blank");
     QVERIFY(!pageId.isEmpty());
     auto* createdPage = qobject_cast<PageModel*>(home.pageModel(pageId));

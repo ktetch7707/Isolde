@@ -141,9 +141,13 @@ class IsoldeTests final : public QObject
         QVERIFY(layout.open(QIODevice::ReadOnly));
         const auto components = QJsonDocument::fromJson(layout.readAll()).object().value("components").toArray();
         QVERIFY(!components.isEmpty());
+        const auto first = components.first().toObject();
+        QCOMPARE(first.value("id").toString(), QString("add-media"));
+        QCOMPARE(first.value("actions").toArray().first().toObject().value("section").toInt(), 9);
         for (const auto& value : components)
         {
             const auto component = value.toObject();
+            QVERIFY(component.value("categoryId") != "inputs");
             if (component.value("kind").toString() != "app")
                 continue;
             const auto id = component.value("appId").toString();

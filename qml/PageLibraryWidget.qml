@@ -32,6 +32,9 @@ Item {
     readonly property var liveItems:frozen?frozenItems:client?client.items:[]
     readonly property bool usingSamples:readOnly && samplePreview
     readonly property var displayedItems:usingSamples?sampleItems:liveItems.slice(0,style.libraryLimit || 50)
+    // Point a new profile to media setup before there is a library to browse.
+    readonly property bool needsMediaSetup: !usingSamples && (!client ||
+        String(client.status || "").includes("Kodi's local bridge is not set up for this profile"))
     // Expose the current poster to the page's shared presentation without moving playback ownership.
     readonly property var featuredItem:style.libraryHero && displayedItems.length
         ? displayedItems[Math.max(0, Math.min(displayedItems.length-1, frozen?frozenIndex:client?client.selectedIndex:0))] : null
@@ -596,9 +599,9 @@ Item {
                         onClicked:{root.engage();root.returnMediaKey="";root.client.selectIndex(index);root.rememberSelection();root.provider.activate(root.client,index,true,root.originId)}}
                 }
             }
-            Text {textFormat:Text.PlainText; anchors.centerIn:parent;width:parent.width-20;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter;visible:!grid.count;text:root.client?root.client.status:"Choose a valid Kodi source in Design Home. Back returns to the page.";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:17 }
+            Text {textFormat:Text.PlainText; anchors.centerIn:parent;width:parent.width-20;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter;visible:!grid.count;text:root.needsMediaSetup?qsTr("Add your media in Settings → Media to see it here."):root.client?root.client.status:"";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:17 }
         }
-        Text {visible:root.usingSamples || root.chrome && (!root.style.panelColor || root.client && !!root.client.playlistStatus);textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
+        Text {visible:root.usingSamples || !root.needsMediaSetup && root.chrome && (!root.style.panelColor || root.client && !!root.client.playlistStatus);textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
     }
     Rectangle {
         anchors.fill:parent;visible:!root.games && !root.unifiedGuide && !!root.details;color:root.appearance.surfaceColor || "#202126";radius:12

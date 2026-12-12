@@ -263,7 +263,7 @@ if ($Case -eq 'setup' -and $captureMeta.setupEvidence) {
     $scpArgs = Get-OracleScpArguments $IdentityFile
     $setupPhases = @('wired-welcome','wired-network','wired-skins','wired-preset-preview','wired-home',
                      'wifi-network','wifi-layout','wifi-showcase','wifi-launcher','wifi-dashboard','wifi-carousel',
-                     'wifi-colors','wifi-quick-preview','wifi-quick-back','wifi-build','wifi-home','offline-network','offline-home',
+                     'wifi-colors','wifi-quick-preview','wifi-quick-back','wifi-build','wifi-home','offline-network','offline-home','offline-media',
                      'blocked-retry','blocked-home','repeat-guide','repeat-home')
     foreach ($route in @('join-success','join-rejected','join-timeout','join-cancel')) {
         $setupPhases += @("$route-password", "$route-pending", "$route-skin-preview", "$route-home")
