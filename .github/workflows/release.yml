@@ -63,7 +63,7 @@ jobs:
             qml6-module-qtquick-layouts qml6-module-qtquick-templates \
             qml6-module-qtqml-workerscript qml6-module-qtwebengine qml6-module-qtwebchannel \
             qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
-            bubblewrap dbus-daemon libglib2.0-bin python3 python3-gi gir1.2-nm-1.0 gir1.2-gtk-4.0 pkexec xvfb xauth libxtst6 \
+            bubblewrap dbus-daemon libglib2.0-bin python3 python3-gi gir1.2-nm-1.0 pkexec xvfb libxtst6 \
             network-manager pulseaudio-utils wireplumber pipewire-pulse wmctrl ffmpeg openssl \
             kodi gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gl \
@@ -104,7 +104,6 @@ jobs:
         id: deb
         run: |
           python3 tools/build-desktop-deb.py --build-dir build --output-dir dist
-          python3 tools/build-desktop-installer.py --version "$(cat VERSION)" --arch "$ARCH" --output-dir dist
           ls -la dist/
 
       - name: Sign appliance payload and package update manifests
@@ -162,16 +161,15 @@ jobs:
           body: |
             ### First installation on Ubuntu 26.04 Desktop
 
-            1. [Download Install Isolde](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/install-isolde_${{ steps.appliance.outputs.version }}_${{ env.ARCH }}.deb).
-            2. In **Files → Downloads**, open the launcher package in **App Center** and install it.
-            3. Open **Install Isolde** from the applications menu. Select **Install**, approve Ubuntu's authorization prompt, then select **Open Isolde** to reach Welcome.
+            1. [Download Isolde](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/isolde_${{ steps.appliance.outputs.version }}_${{ env.ARCH }}.deb).
+            2. In **Files → Downloads**, open the package in **App Center**. Select **Install** and approve Ubuntu's authorization prompt.
+            3. When App Center shows **Installed**, open **Isolde** from the applications menu to reach Welcome.
 
             Ubuntu downloads any dependencies it needs during installation.
           files: |
             isolde-*-linux-*.tar.gz
             isolde-*-linux-*.tar.gz.sig
             dist/isolde_*.deb
-            dist/install-isolde_*.deb
             update-manifest.json
             update-manifest.sig
             update-desktop-*.json

@@ -101,7 +101,7 @@ def build_package(build_dir, output_dir):
         for directory in (stage / "usr", stage / "usr/share", desktop.parent):
             directory.chmod(0o755)
         desktop.write_text(
-            "[Desktop Entry]\nType=Application\nName=Isolde (Desktop)\n"
+            "[Desktop Entry]\nType=Application\nName=Isolde\n"
             "Comment=Media and home interface\n"
             "Exec=/opt/isolde/bin/isolde --windowed\n"
             "TryExec=/opt/isolde/bin/isolde\n"
@@ -128,8 +128,9 @@ def build_package(build_dir, output_dir):
             f"Package: isolde\nVersion: {version}\nArchitecture: {architecture}\n"
             "Maintainer: Isolde contributors\nSection: misc\nPriority: optional\n"
             f"Depends: {dependencies}\n"
+            "Conflicts: isolde-installer\n"
             "Description: Isolde media and home interface\n"
-            " A windowed desktop entry for the Isolde media interface.\n"
+            " Installs Isolde directly. After installation, open Isolde from the applications menu.\n"
         )
         (control / "control").chmod(0o644)
         temporary_package = work / "isolde.deb"

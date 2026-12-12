@@ -378,6 +378,8 @@ def main():
         http_get(f"{args.release_url}/{manifest_sig_path.name}", manifest_sig_path)
 
         # 2. Verify manifest signature against the shipped public key.
+        if args.type == "desktop":
+            print("ISOLDE_STAGE manifest", flush=True)
         verify_signature(public_key, manifest_path, manifest_sig_path)
 
         # 3. Parse manifest and validate fields.
@@ -434,6 +436,7 @@ def main():
                 raise RuntimeError("Desktop manifest filename does not match the requested package")
 
             # 4. Download the .deb and verify size + hash.
+            print("ISOLDE_STAGE download", flush=True)
             http_get(f"{args.release_url}/{deb}", work / deb)
             deb_path = work / deb
             print("ISOLDE_STAGE verify", flush=True)
@@ -446,8 +449,8 @@ def main():
 
             # APT owns package locking and resolves new dependencies for the signed update.
             print("ISOLDE_STAGE install", flush=True)
-            run("/usr/bin/apt-get", "install", "--yes", str(deb_path),
-                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"}, check=True)
+            run("/usr/bin/apt-get", "-o", "APT::Status-Fd=1", "install", "--yes", str(deb_path),
+                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive", "LC_ALL": "C"}, check=True)
             print(f"Installed desktop update {version} from {deb}.")
 
 

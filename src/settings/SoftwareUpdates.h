@@ -103,6 +103,9 @@ class SoftwareUpdates final : public QObject
     QProcess* m_installProcess = nullptr;
     QString m_installVersion;
     QString m_installArch;
+    QByteArray m_installOutput;
+    QString m_desktopInstallStage;
+    int m_desktopInstallPercent = -1;
     bool m_webEnabled = false;
     bool m_installing = false;
     bool m_restartReady = false;

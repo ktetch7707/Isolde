@@ -366,6 +366,9 @@ void SoftwareUpdates::install()
     m_installing = true;
     m_installVersion = m_latest;
     m_installArch = arch;
+    m_installOutput.clear();
+    m_desktopInstallStage.clear();
+    m_desktopInstallPercent = -1;
     m_status = QStringLiteral("Downloading and verifying update %1…").arg(m_latest);
     emit changed();
 
@@ -490,6 +493,13 @@ void SoftwareUpdates::installProcessFinished(int exitCode, QProcess::ExitStatus 
             m_status = tr("Update canceled. You can install it later.");
         else if (desktop && exitCode == 127 && exitStatus == QProcess::NormalExit)
             m_status = tr("Ubuntu couldn't authorize the update. Sign in to your desktop and try again.");
+        else if (desktop && m_desktopInstallStage == QStringLiteral("download"))
+            m_status = tr("The update couldn't be downloaded. Check your internet connection and try again.");
+        else if (desktop && (m_desktopInstallStage == QStringLiteral("manifest")
+                            || m_desktopInstallStage == QStringLiteral("verify")))
+            m_status = tr("The update couldn't be verified. Check for updates again later.");
+        else if (desktop && m_desktopInstallStage == QStringLiteral("install"))
+            m_status = tr("Ubuntu couldn't finish installing the update. Close App Center or wait for other updates to finish, then try again.");
         else
             m_status = tr("The update couldn't be installed. Check for updates and try again.");
         emit installFinished(false, m_status);
@@ -498,20 +508,47 @@ void SoftwareUpdates::installProcessFinished(int exitCode, QProcess::ExitStatus 
     emit changed();
 }
 
+// Translate the desktop helper protocol without showing raw package manager output.
 void SoftwareUpdates::installProcessReadyRead()
 {
     auto* process = qobject_cast<QProcess*>(sender());
     if (!process || !m_installProcess)
         return;
-    const auto output = QString::fromLocal8Bit(process->readAllStandardOutput());
+    const auto bytes = process->readAllStandardOutput();
     const auto error = QString::fromLocal8Bit(process->readAllStandardError());
-    if (output.contains(QStringLiteral("ISOLDE_STAGE install")))
-        m_status = tr("Installing Isolde and its dependencies…");
-    else if (output.contains(QStringLiteral("ISOLDE_STAGE verify")))
-        m_status = tr("Checking the downloaded package…");
-    else if (output.contains(QStringLiteral("ISOLDE_STAGE download")))
-        m_status = tr("Downloading Isolde…");
-    else if (!output.isEmpty())
+    if (m_platform.startsWith(QStringLiteral("desktop-"))) {
+        m_installOutput += bytes;
+        qsizetype newline;
+        while ((newline = m_installOutput.indexOf('\n')) >= 0) {
+            const auto line = m_installOutput.first(newline).trimmed();
+            m_installOutput.remove(0, newline + 1);
+            if (line.startsWith("ISOLDE_STAGE ")) {
+                m_desktopInstallStage = QString::fromLatin1(line.mid(13));
+                if (m_desktopInstallStage == QStringLiteral("download"))
+                    m_status = tr("Downloading Isolde…");
+                else if (m_desktopInstallStage == QStringLiteral("verify")
+                         || m_desktopInstallStage == QStringLiteral("manifest"))
+                    m_status = tr("Verifying the update…");
+                else if (m_desktopInstallStage == QStringLiteral("install"))
+                    m_status = tr("Ubuntu is preparing Isolde and its dependencies…");
+            } else if (m_desktopInstallStage == QStringLiteral("install") && line.startsWith("pmstatus:")) {
+                static const QRegularExpression progress(
+                    QStringLiteral("^pmstatus:[^:]+(?::[a-z][a-z0-9-]*)?:([0-9.]+):"));
+                bool ok = false;
+                const auto percent = progress.match(QString::fromLatin1(line)).captured(1).toDouble(&ok);
+                if (ok && percent >= 0 && percent <= 100 && percent >= m_desktopInstallPercent) {
+                    m_desktopInstallPercent = static_cast<int>(percent);
+                    m_status = tr("Installing Isolde and its dependencies · %1%").arg(m_desktopInstallPercent);
+                }
+            }
+        }
+        if (m_installOutput.size() > 4096)
+            m_installOutput.clear();
+        emit changed();
+        return;
+    }
+    const auto output = QString::fromLocal8Bit(bytes);
+    if (!output.isEmpty())
         m_status = QStringLiteral("Installing: %1").arg(output.trimmed().left(200));
     else if (!error.isEmpty())
         m_status = QStringLiteral("Installer: %1").arg(error.trimmed().left(200));

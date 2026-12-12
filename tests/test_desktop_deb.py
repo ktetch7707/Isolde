@@ -66,17 +66,19 @@ class DesktopPackageTests(unittest.TestCase):
         """A desktop package must be discoverable and declare runtime needs."""
         package = self.package()
         fields = subprocess.check_output(
-            ["dpkg-deb", "-f", str(package), "Package", "Architecture", "Depends"], text=True
+            ["dpkg-deb", "-f", str(package), "Package", "Architecture", "Depends", "Conflicts"], text=True
         )
         self.assertIn("Package: isolde", fields)
         self.assertIn("Architecture: amd64", fields)
         self.assertIn("libc6", fields)
         self.assertIn("qml6-module-qtwebengine", fields)
+        self.assertIn("Conflicts: isolde-installer", fields)
         extracted = self.root / "extracted"
         subprocess.run(["dpkg-deb", "-x", str(package), str(extracted)], check=True)
         launcher = (extracted / "usr/share/applications/org.isolde.Isolde.Desktop.desktop").read_text()
         self.assertIn("Exec=/opt/isolde/bin/isolde --windowed", launcher)
-        self.assertIn("Name=Isolde (Desktop)", launcher)
+        self.assertIn("Name=Isolde\n", launcher)
+        self.assertEqual(len(list((extracted / "usr/share/applications").glob("*.desktop"))), 1)
         self.assertTrue((extracted / "opt/isolde/bin/config/native-session-bus.conf").is_file())
         self.assertFalse((extracted / "etc").exists())
 

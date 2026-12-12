@@ -223,6 +223,7 @@ class UpdateApplianceTests(unittest.TestCase):
             def capture_install(*args, **kwargs):
                 """Capture only the package manager call while running the real signature verifier."""
                 if args[0] == "/usr/bin/apt-get":
+                    self.assertEqual(args[1:3], ("-o", "APT::Status-Fd=1"))
                     installs.append(Path(args[-1]).read_bytes())
                 else:
                     return actual_run(*args, **kwargs)
@@ -239,30 +240,6 @@ class UpdateApplianceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "SHA-256"):
                     mod.main()
                 self.assertEqual(len(installs), 1)
-
-    def test_bootstrap_packages_a_terminal_free_launcher_and_trusted_helper(self):
-        """Verify the release bootstrap contains its fixed package helper and public key."""
-        if not shutil.which("dpkg-deb"):
-            self.skipTest("dpkg-deb is required to inspect the Ubuntu package")
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            subprocess.run([sys.executable, str(TOOLS_DIR / "build-desktop-installer.py"),
-                            "--version", "0.0.1.3", "--arch", "amd64", "--output-dir", str(root)],
-                           check=True, capture_output=True, timeout=30)
-            package = root / "install-isolde_0.0.1.3_amd64.deb"
-            extracted = root / "contents"
-            subprocess.run(["dpkg-deb", "-x", str(package), str(extracted)],
-                           check=True, capture_output=True, timeout=30)
-            files = extracted / "usr/lib/isolde-installer"
-            launcher = extracted / "usr/share/applications/org.isolde.Installer.desktop"
-            self.assertIn("Terminal=false", launcher.read_text())
-            self.assertIn("Exec=/usr/bin/python3 -I /usr/lib/isolde-installer/desktop-installer.py",
-                          launcher.read_text())
-            self.assertEqual((files / "release").read_text(), "0.0.1.3 amd64\n")
-            self.assertEqual((files / "isolde-signing-key.pub").read_bytes(),
-                             (TOOLS_DIR / "isolde-signing-key.pub").read_bytes())
-            self.assertEqual((files / "update-appliance.py").read_bytes(),
-                             (TOOLS_DIR / "update-appliance.py").read_bytes())
 
     def test_payload_digest_is_deterministic(self):
         """The same payload tree always hashes to the same digest."""

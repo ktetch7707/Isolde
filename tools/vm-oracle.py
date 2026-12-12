@@ -338,7 +338,7 @@ def suite_selection(suite):
     if suite == "kodi_media_client":
         pattern = "^(kodi_media_client|kodi_import_contracts|kodi_local_bridge)$"
     if suite == "software_updates":
-        pattern = "^(software_updates|software_updates_qml|signing_keys|update_appliance|desktop_installer_ui)$"
+        pattern = "^(software_updates|software_updates_qml|signing_keys|update_appliance|desktop_deb_packaging)$"
     return targets, pattern
 CASES = {"sources": ("home-components-acceptance.py", ["--studio", "--sources-only", "--inspect"]), "themecontrols": ("home-components-acceptance.py", ["--studio", "--themes-controls-only", "--inspect"]), "themecustom": ("home-components-acceptance.py", ["--studio", "--themes-custom-only", "--inspect"]), "themefaults": ("home-components-acceptance.py", ["--studio", "--themes-faults-only", "--inspect"]), "themes": ("home-components-acceptance.py", ["--studio", "--themes-only", "--inspect"]),
          "catalog": ("home-components-acceptance.py", ["--studio", "--catalog", "--inspect"]),
@@ -1783,7 +1783,7 @@ class Oracle:
                 expected = {"home_component_navigation", "studio_navigation"}
             if suite == "software_updates":
                 expected = {"software_updates", "software_updates_qml", "signing_keys",
-                            "update_appliance", "desktop_installer_ui"}
+                            "update_appliance", "desktop_deb_packaging"}
             if suite == "vpn":
                 expected = {"vpn_setup", "vpn_launch"}
             if suite == "sources":
