@@ -63,6 +63,8 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
             for phase, phase_keys in keys:
                 for key in phase_keys:
                     send(runtime, window, key)
+                    # Let navigation settle before sending another remote press to a newly shown screen.
+                    time.sleep(.30 if key in {"Return", "Escape"} else .12)
                 time.sleep(2 if phase == "result" else 1)
                 if process.poll() is not None:
                     raise RuntimeError(f"Isolde exited during {name}/{phase}")
