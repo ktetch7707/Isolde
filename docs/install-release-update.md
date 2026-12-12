@@ -10,8 +10,8 @@ image). The appliance image path is described in `docs/user-setup.md`.
 ### For non-technical users (recommended)
 
 Follow the [graphical desktop installation guide](user-setup.md#install-on-an-existing-ubuntu-desktop)
-to download the published `.deb`, install it through Ubuntu App Center, and
-open **Isolde (Desktop)** to reach Welcome.
+to open the **Install Isolde** launcher through Ubuntu App Center and follow
+Isolde’s installation dialogs to Welcome.
 
 Profiles, layouts, and settings are stored in your home directory and survive
 updates.

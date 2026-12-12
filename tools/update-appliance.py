@@ -371,6 +371,8 @@ def main():
         manifest_path = work / f"{manifest_name}.json"
         manifest_sig_path = work / f"{manifest_name}.sig"
 
+        if args.type == "desktop":
+            print("ISOLDE_STAGE download", flush=True)
         # 1. Download manifest and signature first (small files).
         http_get(f"{args.release_url}/{manifest_path.name}", manifest_path)
         http_get(f"{args.release_url}/{manifest_sig_path.name}", manifest_sig_path)
@@ -434,6 +436,7 @@ def main():
             # 4. Download the .deb and verify size + hash.
             http_get(f"{args.release_url}/{deb}", work / deb)
             deb_path = work / deb
+            print("ISOLDE_STAGE verify", flush=True)
             actual_size = deb_path.stat().st_size
             if actual_size != expected_size:
                 raise RuntimeError(f".deb size {actual_size} does not match manifest {expected_size}")
@@ -442,6 +445,7 @@ def main():
                 raise RuntimeError(".deb SHA-256 does not match manifest")
 
             # APT owns package locking and resolves new dependencies for the signed update.
+            print("ISOLDE_STAGE install", flush=True)
             run("/usr/bin/apt-get", "install", "--yes", str(deb_path),
                 env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"}, check=True)
             print(f"Installed desktop update {version} from {deb}.")

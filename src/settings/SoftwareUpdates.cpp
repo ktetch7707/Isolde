@@ -505,7 +505,13 @@ void SoftwareUpdates::installProcessReadyRead()
         return;
     const auto output = QString::fromLocal8Bit(process->readAllStandardOutput());
     const auto error = QString::fromLocal8Bit(process->readAllStandardError());
-    if (!output.isEmpty())
+    if (output.contains(QStringLiteral("ISOLDE_STAGE install")))
+        m_status = tr("Installing Isolde and its dependencies…");
+    else if (output.contains(QStringLiteral("ISOLDE_STAGE verify")))
+        m_status = tr("Checking the downloaded package…");
+    else if (output.contains(QStringLiteral("ISOLDE_STAGE download")))
+        m_status = tr("Downloading Isolde…");
+    else if (!output.isEmpty())
         m_status = QStringLiteral("Installing: %1").arg(output.trimmed().left(200));
     else if (!error.isEmpty())
         m_status = QStringLiteral("Installer: %1").arg(error.trimmed().left(200));

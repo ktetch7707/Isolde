@@ -36,6 +36,10 @@ jobs:
           ISOLDE_SIGNING_KEY: ${{ secrets.ISOLDE_SIGNING_KEY }}
         shell: bash
         run: |
+          if [[ "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]]; then
+            echo "::error::The release tag must match VERSION so the installer can find the signed package."
+            exit 1
+          fi
           if [[ -z "$ISOLDE_SIGNING_KEY" ]]; then
             echo "::error::The ISOLDE_SIGNING_KEY secret is required."
             exit 1
@@ -100,6 +104,7 @@ jobs:
         id: deb
         run: |
           python3 tools/build-desktop-deb.py --build-dir build --output-dir dist
+          python3 tools/build-desktop-installer.py --version "$(cat VERSION)" --arch "$ARCH" --output-dir dist
           ls -la dist/
 
       - name: Sign appliance payload and package update manifests
@@ -157,15 +162,16 @@ jobs:
           body: |
             ### First installation on Ubuntu 26.04 Desktop
 
-            1. [Download Isolde for Ubuntu](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/isolde_${{ steps.appliance.outputs.version }}_${{ env.ARCH }}.deb).
-            2. In **Files → Downloads**, open the package in **App Center**. Select **Install**, confirm the third-party package prompt for this download, and approve Ubuntu's authorization prompt.
-            3. Open **Isolde (Desktop)** from the applications menu to reach Welcome.
+            1. [Download Install Isolde](${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}/install-isolde_${{ steps.appliance.outputs.version }}_${{ env.ARCH }}.deb).
+            2. In **Files → Downloads**, open the launcher package in **App Center** and install it.
+            3. Open **Install Isolde** from the applications menu. Select **Install**, approve Ubuntu's authorization prompt, then select **Open Isolde** to reach Welcome.
 
             Ubuntu downloads any dependencies it needs during installation.
           files: |
             isolde-*-linux-*.tar.gz
             isolde-*-linux-*.tar.gz.sig
             dist/isolde_*.deb
+            dist/install-isolde_*.deb
             update-manifest.json
             update-manifest.sig
             update-desktop-*.json
