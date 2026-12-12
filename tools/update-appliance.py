@@ -290,7 +290,6 @@ def main():
     if args.action == "rollback":
         if args.type != "appliance":
             raise RuntimeError("Rollback is only supported for appliance installs.")
-        import fcntl
         prefix.mkdir(parents=True, exist_ok=True)
         lock = (prefix / ".install.lock").open("a")
         try:
@@ -304,7 +303,6 @@ def main():
     if args.action in ("save", "drop", "restore") and not args.version:
         parser.error(f"{args.action} requires --version")
     if args.action == "list":
-        import fcntl
         prefix.mkdir(parents=True, exist_ok=True)
         lock = (prefix / ".install.lock").open("a")
         try:
@@ -323,7 +321,6 @@ def main():
             print(f"{entry['version'] or '<unknown>'}{mark}  {entry['dir']}")
         return
     if args.action == "save":
-        import fcntl
         prefix.mkdir(parents=True, exist_ok=True)
         lock = (prefix / ".install.lock").open("a")
         try:
@@ -334,7 +331,6 @@ def main():
         print(f"Saved version {args.version}. Saved versions: {', '.join(pinned) or 'none'}.")
         return
     if args.action == "drop":
-        import fcntl
         prefix.mkdir(parents=True, exist_ok=True)
         lock = (prefix / ".install.lock").open("a")
         try:
@@ -345,7 +341,6 @@ def main():
         print(f"Dropped version {args.version}. Saved versions: {', '.join(pinned) or 'none'}.")
         return
     if args.action == "restore":
-        import fcntl
         prefix.mkdir(parents=True, exist_ok=True)
         lock = (prefix / ".install.lock").open("a")
         try:
@@ -357,25 +352,28 @@ def main():
         return
 
     public_key = args.public_key or find_public_key(prefix)
-    import fcntl
-    prefix.mkdir(parents=True, exist_ok=True)
-    lock = (prefix / ".install.lock").open("a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        raise RuntimeError("Another installation is already using this destination.")
+    if args.type == "appliance":
+        prefix.mkdir(parents=True, exist_ok=True)
+        lock = (prefix / ".install.lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Another installation is already using this destination.")
+    elif os.geteuid() != 0:
+        raise RuntimeError("Ubuntu administrator authorization is required to install the desktop update.")
 
     version = args.version
     arch = args.arch
 
     with tempfile.TemporaryDirectory(prefix="isolde-update-") as directory:
         work = Path(directory)
-        manifest_path = work / "update-manifest.json"
-        manifest_sig_path = work / "update-manifest.sig"
+        manifest_name = f"update-desktop-{arch}" if args.type == "desktop" else "update-manifest"
+        manifest_path = work / f"{manifest_name}.json"
+        manifest_sig_path = work / f"{manifest_name}.sig"
 
         # 1. Download manifest and signature first (small files).
-        http_get(f"{args.release_url}/update-manifest.json", manifest_path)
-        http_get(f"{args.release_url}/update-manifest.sig", manifest_sig_path)
+        http_get(f"{args.release_url}/{manifest_path.name}", manifest_path)
+        http_get(f"{args.release_url}/{manifest_sig_path.name}", manifest_sig_path)
 
         # 2. Verify manifest signature against the shipped public key.
         verify_signature(public_key, manifest_path, manifest_sig_path)
@@ -430,8 +428,8 @@ def main():
 
         elif args.type == "desktop":
             deb = expected_filename
-            if not deb.endswith(".deb"):
-                raise RuntimeError(f"Desktop manifest filename {deb} is not a .deb package")
+            if deb != f"isolde_{version}_{arch}.deb" or Path(deb).name != deb:
+                raise RuntimeError("Desktop manifest filename does not match the requested package")
 
             # 4. Download the .deb and verify size + hash.
             http_get(f"{args.release_url}/{deb}", work / deb)
@@ -443,10 +441,9 @@ def main():
             if actual_sha256 != expected_sha256:
                 raise RuntimeError(".deb SHA-256 does not match manifest")
 
-            # 5. Install the .deb using the package manager. Requires administrator.
-            if os.geteuid() != 0:
-                raise RuntimeError("Desktop package installation requires administrator privileges (sudo).")
-            run("dpkg", "--install", str(deb_path), check=True)
+            # APT owns package locking and resolves new dependencies for the signed update.
+            run("/usr/bin/apt-get", "install", "--yes", str(deb_path),
+                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"}, check=True)
             print(f"Installed desktop update {version} from {deb}.")
 
 

@@ -113,17 +113,16 @@ latest stable release. If a newer, signature-verified `.deb` exists for this
 device's architecture, **Settings → System & Support → Software Updates**
 shows "A verified update is ready to install."
 
-Select **Install update**. Isolde:
+Select **Install update**, then approve Ubuntu's graphical authorization prompt. Isolde:
 
-1. Downloads `update-manifest.json` and `update-manifest.sig`
+1. Downloads the architecture-specific desktop update manifest and signature
 2. Verifies the manifest signature against the shipped public key
    (`share/isolde/isolde-signing-key.pub`)
 3. Downloads the `.deb` and verifies its size and SHA-256 against the manifest
-4. Installs the `.deb` with `dpkg --install` (requires administrator
-   authorization via `pkexec`)
+4. Uses APT to install the verified `.deb` and resolve any new dependencies
 
-The running Isolde is not interrupted. Restart Isolde to use the new version.
-Profiles, layouts, media library, and settings are preserved.
+Select **Restart Isolde** when the update is ready. Profiles, layouts, media
+library, and settings are preserved.
 
 ### Appliance (per-user) update
 

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
@@ -201,21 +202,43 @@ class UpdateApplianceTests(unittest.TestCase):
             self.assertEqual((prefix / "current").resolve(), release1)
             self.assertEqual((prefix / "previous").resolve(), release2)
 
-    def test_manifest_validation_rejects_wrong_type(self):
-        """A manifest whose type does not match the requested type is rejected."""
-        manifest = {
-            "schema": 1, "version": "0.0.1.3", "os": "ubuntu", "os_version": "26.04",
-            "architecture": "amd64", "channel": "stable", "type": "desktop",
-            "filename": "isolde_0.0.1.3_amd64.deb", "size": 12345,
-            "sha256": "c" * 64,
-        }
+    def test_desktop_update_verifies_before_invoking_apt(self):
+        """Exercise the published desktop manifest and reject tampered bytes before APT."""
         with tempfile.TemporaryDirectory() as td:
-            manifest_path = Path(td) / "update-manifest.json"
-            manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")))
+            root = Path(td)
+            private, public = make_keypair(root)
+            package = root / "isolde_0.0.1.3_amd64.deb"
+            package.write_bytes(b"verified desktop payload")
+            manifest = root / "update-desktop-amd64.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "version": "0.0.1.3", "architecture": "amd64", "type": "desktop",
+                "filename": package.name, "size": package.stat().st_size,
+                "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
+            }))
+            sign_digest(private, manifest)
+            mod = load_update_appliance()
+            actual_run = mod.run
+            installs = []
 
-            data = json.loads(manifest_path.read_text())
-            self.assertEqual(data["type"], "desktop")
-            self.assertEqual(data["version"], "0.0.1.3")
+            def capture_install(*args, **kwargs):
+                """Capture only the package manager call while running the real signature verifier."""
+                if args[0] == "/usr/bin/apt-get":
+                    installs.append(Path(args[-1]).read_bytes())
+                else:
+                    return actual_run(*args, **kwargs)
+
+            argv = ["update-appliance.py", "install", "--type", "desktop",
+                    "--prefix", str(root / "unused-appliance"), "--release-url", root.as_uri(),
+                    "--version", "0.0.1.3", "--arch", "amd64", "--public-key", str(public)]
+            with patch.object(sys, "argv", argv), patch.object(mod.os, "geteuid", return_value=0), \
+                 patch.object(mod, "run", side_effect=capture_install):
+                mod.main()
+                self.assertEqual(installs, [b"verified desktop payload"])
+                self.assertFalse((root / "unused-appliance").exists())
+                package.write_bytes(b"tampered desktop payload")
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    mod.main()
+                self.assertEqual(len(installs), 1)
 
     def test_payload_digest_is_deterministic(self):
         """The same payload tree always hashes to the same digest."""

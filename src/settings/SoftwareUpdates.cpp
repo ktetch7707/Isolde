@@ -133,6 +133,23 @@ QString SoftwareUpdates::releaseDownloadUrl() const { return m_downloadBase; }
 bool SoftwareUpdates::installing() const { return m_installing; }
 QString SoftwareUpdates::publicKeyPath() const { return m_publicKeyPath; }
 
+// Only a completed desktop package update offers relaunch from this process.
+bool SoftwareUpdates::restartReady() const { return m_restartReady; }
+
+// Keep the current desktop session usable if launching the new executable fails.
+void SoftwareUpdates::restart()
+{
+    if (!m_restartReady || m_installing)
+        return;
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                                 QCoreApplication::arguments().mid(1)))
+    {
+        fail(tr("Isolde couldn't restart. Open it again from your applications menu."));
+        return;
+    }
+    QCoreApplication::quit();
+}
+
 // Web OFF cancels any in-flight request and prevents automatic or manual checks.
 void SoftwareUpdates::webChanged()
 {
@@ -353,7 +370,8 @@ void SoftwareUpdates::install()
     emit changed();
 
     // Locate the update-appliance.py script next to this module's install dir.
-    QString scriptPath = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/isolde/update-appliance.py");
+    const bool desktop = m_platform.startsWith(QStringLiteral("desktop-"));
+    const QString scriptPath = QFileInfo(applianceScriptPath()).canonicalFilePath();
     if (!QFileInfo(scriptPath).isFile())
     {
         m_installing = false;
@@ -371,14 +389,23 @@ void SoftwareUpdates::install()
     args << scriptPath
          << QStringLiteral("install")
          << QStringLiteral("--prefix")
-         << QDir::homePath() + QStringLiteral("/.local/share/isolde-appliance")
+         << m_prefix
          << QStringLiteral("--type")
-         << (m_platform.startsWith(QStringLiteral("desktop-")) ? QStringLiteral("desktop") : QStringLiteral("appliance"))
+         << (desktop ? QStringLiteral("desktop") : QStringLiteral("appliance"))
          << QStringLiteral("--release-url") << m_downloadBase
          << QStringLiteral("--version") << m_installVersion
          << QStringLiteral("--arch") << m_installArch
          << QStringLiteral("--public-key") << m_publicKeyPath;
-    m_installProcess->start(QStringLiteral("python3"), args);
+    if (desktop)
+    {
+        // Run only the system package's helper with graphical authorization and isolated Python imports.
+        args.prepend(QStringLiteral("-I"));
+        args.prepend(QStringLiteral("/usr/bin/python3"));
+        args.prepend(QStringLiteral("--disable-internal-agent"));
+        m_installProcess->start(QStringLiteral("/usr/bin/pkexec"), args);
+    }
+    else
+        m_installProcess->start(QStringLiteral("python3"), args);
     if (!m_installProcess->waitForStarted(5000))
     {
         m_installing = false;
@@ -450,6 +477,7 @@ void SoftwareUpdates::installProcessFinished(int exitCode, QProcess::ExitStatus 
     m_installProcess = nullptr;
     if (exitCode == 0 && exitStatus == QProcess::NormalExit)
     {
+        m_restartReady = m_platform.startsWith(QStringLiteral("desktop-"));
         m_status = QStringLiteral("Update %1 installed. Restart Isolde to use it.").arg(m_installVersion);
         m_latest.clear();
         m_downloadBase.clear();
@@ -457,7 +485,13 @@ void SoftwareUpdates::installProcessFinished(int exitCode, QProcess::ExitStatus 
     }
     else
     {
-        m_status = QStringLiteral("Update installation failed (exit %1).").arg(exitCode);
+        const bool desktop = m_platform.startsWith(QStringLiteral("desktop-"));
+        if (desktop && exitCode == 126 && exitStatus == QProcess::NormalExit)
+            m_status = tr("Update canceled. You can install it later.");
+        else if (desktop && exitCode == 127 && exitStatus == QProcess::NormalExit)
+            m_status = tr("Ubuntu couldn't authorize the update. Sign in to your desktop and try again.");
+        else
+            m_status = tr("The update couldn't be installed. Check for updates and try again.");
         emit installFinished(false, m_status);
     }
     process->deleteLater();

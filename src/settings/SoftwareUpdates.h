@@ -24,6 +24,7 @@ class SoftwareUpdates final : public QObject
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString releaseDownloadUrl READ releaseDownloadUrl NOTIFY changed)
     Q_PROPERTY(bool installing READ installing NOTIFY changed)
+    Q_PROPERTY(bool restartReady READ restartReady NOTIFY changed)
     Q_PROPERTY(QString publicKeyPath READ publicKeyPath NOTIFY changed)
 
   public:
@@ -39,6 +40,7 @@ class SoftwareUpdates final : public QObject
     QString status() const;
     QString releaseDownloadUrl() const;
     bool installing() const;
+    bool restartReady() const;
     QString publicKeyPath() const;
 
     Q_INVOKABLE void check();
@@ -47,6 +49,7 @@ class SoftwareUpdates final : public QObject
     // available() == true and Web ON. Progress and completion are reported via
     // the changed() signal and status() text.
     Q_INVOKABLE void install();
+    Q_INVOKABLE void restart();
     // Roll back to the previous release (requires a previous release to exist).
     Q_INVOKABLE void rollback();
     // Saved restore points: up to 3 pinned versions the user can return to
@@ -102,4 +105,5 @@ class SoftwareUpdates final : public QObject
     QString m_installArch;
     bool m_webEnabled = false;
     bool m_installing = false;
+    bool m_restartReady = false;
 };

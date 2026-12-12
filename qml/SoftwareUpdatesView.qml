@@ -18,6 +18,8 @@ Item {
     }
     function computeActions() {
         const list = [];
+        if (updater && updater.restartReady === true)
+            list.push({ id: "restart", name: qsTr("Restart Isolde"), enabled: !updater.installing });
         if (updater && !updater.checking)
             list.push({ id: "check", name: qsTr("Check for updates"), enabled: !updater.installing });
         if (updater && updater.available) {
@@ -28,7 +30,7 @@ Item {
             list.push({ name: qsTr("Installing…"), enabled: false });
         const saved = root.savedVersions || [];
         const currentSaved = saved.some(function (s) { return s.current; });
-        if (saved.length < 3 && !currentSaved)
+        if (updater && updater.currentInstalledVersion() && saved.length < 3 && !currentSaved)
             list.push({ id: "save", name: qsTr("Save current version"), enabled: !updater.installing });
         for (const entry of saved) {
             list.push({ id: "restore-" + entry.version, name: qsTr("Restore to %1").arg(entry.version), enabled: !updater.installing && !entry.current });
@@ -51,7 +53,8 @@ Item {
     function activate(index) {
         const action = actions[index]
         if (!updater || !action || !action.enabled) return
-        if (action.id === "check") updater.check()
+        if (action.id === "restart") updater.restart()
+        else if (action.id === "check") updater.check()
         else if (action.id === "install") updater.install()
         else if (action.id === "dismiss") updater.dismiss()
         else if (action.id === "save") updater.saveVersion(updater.currentInstalledVersion())

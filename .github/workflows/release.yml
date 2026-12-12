@@ -102,7 +102,7 @@ jobs:
           python3 tools/build-desktop-deb.py --build-dir build --output-dir dist
           ls -la dist/
 
-      - name: Sign appliance payload and update manifest
+      - name: Sign appliance payload and package update manifests
         env:
           ISOLDE_SIGNING_KEY: ${{ secrets.ISOLDE_SIGNING_KEY }}
         shell: bash
@@ -134,6 +134,19 @@ jobs:
             --output-manifest update-manifest.json \
             --output-signature update-manifest.sig
 
+          DESKTOP="isolde_${VERSION}_${ARCH}.deb"
+          python3 tools/sign-release.py --build-manifest \
+            --version "$VERSION" \
+            --arch "$ARCH" \
+            --filename "$DESKTOP" \
+            --size "$(stat -c %s "dist/$DESKTOP")" \
+            --sha256 "$(sha256sum "dist/$DESKTOP" | cut -d' ' -f1)" \
+            --type desktop \
+            --private-key "$key_file" \
+            --public-key appliance-stage/share/isolde/isolde-signing-key.pub \
+            --output-manifest "update-desktop-${ARCH}.json" \
+            --output-signature "update-desktop-${ARCH}.sig"
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
@@ -155,5 +168,7 @@ jobs:
             dist/isolde_*.deb
             update-manifest.json
             update-manifest.sig
+            update-desktop-*.json
+            update-desktop-*.sig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
