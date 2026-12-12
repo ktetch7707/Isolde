@@ -15,6 +15,7 @@ FocusScope {
     property int presetIndex: 0
     property var preview: null
     property string problem: ""
+    readonly property bool comparingPresets: step === "presets"
     readonly property bool networkOpen: step === "network"
     readonly property bool reviewing: setupState.complete
     readonly property var presets: layoutModel.skins.filter(entry => entry.builtIn)
@@ -49,6 +50,8 @@ FocusScope {
         }
         if (step === "layout" && selected !== previous)
             previewLayout(selected)
+        else if (comparingPresets)
+            previewPreset(selected)
     }
 
     // Clear draft rendering before retiring its scratch model.
@@ -94,14 +97,26 @@ FocusScope {
             problem = layoutModel.errorString
     }
 
-    // Let the user inspect a complete skin before choosing it.
-    function showPreview() {
-        showStep("preview", 0)
-        preview = layoutModel.openSkinPreview(design.id)
-        if (!preview) {
+    // Keep the preview on the chooser while the user compares complete skins.
+    function previewPreset(index) {
+        if (!presets[index] || (preview && presetIndex === index))
+            return
+        releasePreview()
+        problem = ""
+        presetIndex = index
+        preview = layoutModel.openSkinPreview(presets[index].id)
+        if (!preview)
             problem = layoutModel.errorString
-            focusChoice(1)
+    }
+
+    // Confirm the already-previewed skin without reopening or applying it.
+    function showPresetConfirmation(index) {
+        previewPreset(index)
+        if (!preview) {
+            return
         }
+        step = "preview"
+        focusChoice(0)
     }
 
     // Finish after applying a skin. A receipt failure retries only the receipt.
@@ -144,7 +159,7 @@ FocusScope {
         case "options":
             showStep(index === 0 ? "presets" : "layout", index === 0 ? presetIndex : starterIndex)
             break
-        case "presets": presetIndex = index; showPreview(); break
+        case "presets": showPresetConfirmation(index); break
         case "layout": starterIndex = index; showStep("colors", paletteIndex); break
         case "colors":
             paletteIndex = index
@@ -207,14 +222,22 @@ FocusScope {
     SurfacePalette { id: shell; appearance: root.layoutModel.homeAppearance }
     Rectangle { anchors.fill: parent; color: shell.surface }
 
-    ColumnLayout {
+    GridLayout {
+        id: stepLayout
+        readonly property bool sideBySide: root.comparingPresets && root.width >= 960
+        columns: sideBySide ? 2 : 1
         anchors.centerIn: parent
-        width: Math.min(previewFrame.visible ? 840 : 620, Math.max(0, parent.width - 64))
+        width: Math.min(sideBySide ? 1120 : previewFrame.visible ? 840 : 620,
+                        Math.max(0, parent.width - 64))
         height: Math.min(implicitHeight, Math.max(0, parent.height - 48))
         visible: !root.networkOpen
-        spacing: 12
+        rowSpacing: 12
+        columnSpacing: 24
 
         Text {
+            Layout.row: 0
+            Layout.column: 0
+            Layout.columnSpan: stepLayout.columns
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: shell.text
@@ -233,6 +256,9 @@ FocusScope {
         }
         Text {
             id: guidance
+            Layout.row: 1
+            Layout.column: 0
+            Layout.columnSpan: stepLayout.columns
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: shell.text
@@ -241,7 +267,7 @@ FocusScope {
             textFormat: Text.PlainText
             text: ({
                 options: qsTr("Pick a complete skin or start with a layout and a theme."),
-                presets: qsTr("Select a design to see how Home will look."),
+                presets: qsTr("Browse skins to preview Home. Select one to continue."),
                 layout: root.starters[root.selected]?.description || qsTr("Choose how Home is arranged."),
                 colors: qsTr("Preview a theme, then continue."),
                 build: qsTr("%1 · %2").arg(root.starters[root.starterIndex]?.name || "")
@@ -254,10 +280,13 @@ FocusScope {
         Item {
             id: previewFrame
             objectName: "setupSkinPreview"
+            Layout.row: 2
+            Layout.column: stepLayout.sideBySide ? 1 : 0
             Layout.fillWidth: true
+            Layout.preferredWidth: stepLayout.sideBySide ? 800 : 0
             Layout.preferredHeight: Math.min(360, root.height * 0.42)
-            visible: (root.step === "preview" || root.step === "layout" || root.step === "colors"
-                || root.step === "build") && !!root.previewHome
+            visible: root.comparingPresets || ((root.step === "preview" || root.step === "layout" || root.step === "colors"
+                || root.step === "build") && !!root.previewHome)
             clip: true
 
             Item {
@@ -270,17 +299,20 @@ FocusScope {
 
                 Loader {
                     anchors.fill: parent
-                    active: previewFrame.visible
+                    active: previewFrame.visible && !!root.previewHome
                     sourceComponent: Screensaver {
                         pageModel: root.previewHome
                         artworkResolver: root.preview
                         reducedMotion: true
-                        samplePreview: root.step !== "preview"
+                        samplePreview: root.step !== "preview" && !root.comparingPresets
                     }
                 }
             }
         }
         Text {
+            Layout.row: 3
+            Layout.column: 0
+            Layout.columnSpan: stepLayout.columns
             Layout.fillWidth: true
             visible: text.length > 0
             text: root.problem
@@ -292,7 +324,11 @@ FocusScope {
         }
         Flickable {
             id: scroller
+            Layout.row: stepLayout.sideBySide ? 2 : 4
+            Layout.column: 0
             Layout.fillWidth: true
+            Layout.preferredWidth: stepLayout.sideBySide ? 272 : 0
+            Layout.alignment: Qt.AlignTop
             Layout.minimumHeight: Math.min(list.height, 54)
             Layout.preferredHeight: list.height
             contentWidth: width
@@ -320,6 +356,7 @@ FocusScope {
                             && !(root.step === "options" && (index === 0 ? !root.presets.length
                                                                         : !root.starters.length || !root.palettes.length))
                         highlighted: activeFocus
+                        hoverEnabled: root.comparingPresets
                         font.family: shell.fontFamily
                         font.pixelSize: 19 * shell.textScale
                         text: modelData
@@ -359,7 +396,13 @@ FocusScope {
                                     root.previewTheme(index)
                                 else if (root.step === "layout" && changed)
                                     root.previewLayout(index)
+                                else if (root.comparingPresets)
+                                    root.previewPreset(index)
                             }
+                        }
+                        onHoveredChanged: {
+                            if (hovered && root.comparingPresets)
+                                forceActiveFocus(Qt.MouseFocusReason)
                         }
                         onClicked: root.choose(index)
                     }

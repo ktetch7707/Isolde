@@ -43,6 +43,8 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
     config = profile / "config/Isolde"
     config.mkdir(parents=True)
     receipt = config / "device-setup.json"
+    preset_state = config / "home-layout.json"
+    before_preview = None
     if blocked:
         receipt.mkdir()
     if repeat:
@@ -68,6 +70,12 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
                 time.sleep(2 if phase == "result" else 1)
                 if process.poll() is not None:
                     raise RuntimeError(f"Isolde exited during {name}/{phase}")
+                if name == "wired" and phase in {"skins", "preset-first", "preset-preview", "preset-confirm"}:
+                    saved = preset_state.read_bytes() if preset_state.is_file() else None
+                    if phase == "skins":
+                        before_preview = saved
+                    elif saved != before_preview:
+                        raise RuntimeError("Previewing a preset changed the saved Home layout")
                 capture(window, evidence / f"{name}-{phase}.png")
             if repeat and receipt.read_bytes() != original:
                 raise RuntimeError("Repeat setup changed the completed receipt")
@@ -160,7 +168,8 @@ def main():
         accept_default = ["Return"] * 3
         walk(executable, evidence, env, "wired", [
             ("welcome", []), ("network", ["Return"]), ("skins", ["Return"]),
-            ("preset-preview", ["Return", "Down", "Return"]), ("home", ["Return"])], capture)
+            ("preset-first", ["Return"]), ("preset-preview", ["Down"]),
+            ("preset-confirm", ["Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "wifi", [
             ("network", ["Return"]), ("layout", ["Return", "Down", "Return"]),
             ("showcase", ["Down", "Return"]), ("launcher", ["Escape", "Down", "Return"]),
