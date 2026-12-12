@@ -520,7 +520,7 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
     }
     if (key == "pageMenuEntryStyle")
         return container && v.metaType().id() == QMetaType::QString &&
-               QStringList{"text", "summary", "orb", "tabs"}.contains(v.toString());
+               QStringList{"text", "summary", "orb", "tabs", "carousel"}.contains(v.toString());
     const QVariantMap presentationMap = (key == "states" || key == "layout" || key == "grid")
                                             ? v.toMap()
                                             : QVariantMap{{key, v}};

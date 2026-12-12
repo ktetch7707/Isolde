@@ -306,6 +306,7 @@ qt_add_resources(isolde "isolde_config"
         config/default-apps.json
         config/default-home-layout.json
         config/studio-defaults.json
+        config/quick-build-layouts.json
         config/interface-sounds.json
         config/skins/lounge.json
         config/skins/pastel.json
@@ -371,6 +372,7 @@ configure_file(config/default-apps.json "${CMAKE_CURRENT_BINARY_DIR}/config/defa
 configure_file(config/catalog.json "${CMAKE_CURRENT_BINARY_DIR}/config/catalog.json" COPYONLY)
 configure_file(config/default-home-layout.json "${CMAKE_CURRENT_BINARY_DIR}/config/default-home-layout.json" COPYONLY)
 configure_file(config/studio-defaults.json "${CMAKE_CURRENT_BINARY_DIR}/config/studio-defaults.json" COPYONLY)
+configure_file(config/quick-build-layouts.json "${CMAKE_CURRENT_BINARY_DIR}/config/quick-build-layouts.json" COPYONLY)
 file(COPY config/skins DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/config")
 set(ISOLDE_PACKAGE_MANIFESTS
     config/packages/dolphin/manifest.json
@@ -496,7 +498,7 @@ install(FILES config/art-packs.json DESTINATION bin/config)
 install(FILES config/default-apps.json DESTINATION bin/config)
 install(FILES config/catalog.json DESTINATION bin/config)
 install(FILES config/default-home-layout.json DESTINATION bin/config)
-install(FILES config/studio-defaults.json DESTINATION bin/config)
+install(FILES config/studio-defaults.json config/quick-build-layouts.json DESTINATION bin/config)
 install(DIRECTORY config/packages DESTINATION bin/config)
 install(DIRECTORY config/skins DESTINATION bin/config)
 install(DIRECTORY kodi/service.isolde.bridge DESTINATION share/isolde/kodi PATTERN "__pycache__" EXCLUDE)
@@ -650,7 +652,7 @@ if(BUILD_TESTING)
     set_tests_properties(surface_appearance_contracts PROPERTIES TIMEOUT 30 LABELS "shell;unit")
     qt_add_executable(isolde_studio_design_tests tests/tst_studio_designs.cpp)
     target_link_libraries(isolde_studio_design_tests PRIVATE isolde_core Qt6::Test)
-    qt_add_resources(isolde_studio_design_tests "studio_test_defaults" PREFIX "/" FILES config/studio-defaults.json)
+    qt_add_resources(isolde_studio_design_tests "studio_test_defaults" PREFIX "/" FILES config/studio-defaults.json config/quick-build-layouts.json)
     add_test(NAME studio_design_contracts COMMAND isolde_studio_design_tests)
     set_tests_properties(studio_design_contracts PROPERTIES TIMEOUT 60)
     add_test(NAME studio_unit COMMAND isolde_studio_session_tests

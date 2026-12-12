@@ -8,6 +8,7 @@ Item {
     property bool reducedMotion: false
     property bool ambientPlayback: false
     property var libraryProvider: null
+    property bool samplePreview: false
     property var artworkResolver: typeof homeLayout !== "undefined" ? homeLayout : null
     Loader {
         anchors.fill: parent
@@ -19,7 +20,11 @@ Item {
         previewOnly:true
         ambientPlayback:root.ambientPlayback
         artworkResolver:root.artworkResolver
+        menuPages:root.artworkResolver ? root.artworkResolver.studioPages : []
         libraryProvider:root.libraryProvider
+        samplePreview:root.samplePreview
+        sampleItems:root.samplePreview && root.artworkResolver
+            ? root.artworkResolver.studioOptions.designSamples || [] : []
         headerDefaults:root.artworkResolver ? root.artworkResolver.studioOptions.headerDefaults || {} : ({})
         items: root.pageModel ? root.pageModel.items : []
         sections: root.pageModel ? root.pageModel.sections : []

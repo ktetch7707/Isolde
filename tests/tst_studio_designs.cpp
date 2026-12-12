@@ -68,12 +68,39 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
     HomeLayout home(&registry);
     QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
     QCOMPARE(home.pageStarterChoices().size(), 8);
+    const auto skins = home.skins();
+    QCOMPARE(skins.size(), 4);
+    QCOMPARE(skins.first().toMap().value("name").toString(), QString("Isolde simplified"));
     const auto before = home.committedDocument();
     const QVariantMap colors{{"background", "#111111"},
                              {"cards", "#222222"},
                              {"text", "#f5f5f5"},
                              {"accent", "#cc77aa"},
                              {"highlight", "#88ccff"}};
+    const auto layouts = home.quickBuildLayouts();
+    QCOMPARE(layouts.size(), 5);
+    const auto themes = home.quickBuildThemes();
+    QCOMPARE(themes.size(), 6);
+    for (const auto& value : layouts)
+    {
+        const auto id = value.toMap().value("id").toString();
+        for (const auto& theme : themes)
+        {
+            const auto palette = theme.toMap().value("colors").toMap();
+            auto* candidate = qobject_cast<HomeLayout*>(home.openQuickSetupPreview(id, palette));
+            QVERIFY2(candidate && candidate != &home, qPrintable(id + ": " + home.errorString()));
+            QCOMPARE(candidate->appearance()["surfaceColor"].toString(), palette.value("cards").toString().toLower());
+            QVERIFY(candidate->pages().size() >= 10);
+            QCOMPARE(home.committedDocument(), before);
+        }
+    }
+    QVERIFY2(home.applyQuickSetup("layout-sidebar", colors), qPrintable(home.errorString()));
+    QVERIFY(home.activeSkinId().startsWith("user-"));
+    QCOMPARE(home.skins().size(), 5);
+    QCOMPARE(home.appearance()["surfaceColor"].toString(), QString("#222222"));
+    QVERIFY(home.undoQuickSetup());
+    QCOMPARE(home.activeSkinId(), QString("builtin-default"));
+    QCOMPARE(home.committedDocument(), before);
     auto* preview = qobject_cast<HomeLayout*>(home.openQuickSetupPreview("builtin-compact-launcher", colors));
     QVERIFY(preview);
     QCOMPARE(preview->appearance()["surfaceColor"].toString(), QString("#222222"));

@@ -215,7 +215,7 @@ Item {
             compare(homeLayout.activeSkinId,id)
             compare(picker.mode,"list")
         }
-        function test_quick_setup_previews_four_starters_and_applies_palette_atomically() {
+        function test_quick_setup_previews_layouts_and_applies_theme_atomically() {
             verify(studioFixture.reset(),homeLayout.errorString)
             const original=studioFixture.disk()
             const picker=createTemporaryObject(skinPickerComponent,tests.parent)
@@ -224,7 +224,8 @@ Item {
             while(picker.choice.id!=="__quick-setup")picker.handleCommand(inputManager.navigateDown)
             picker.handleCommand(inputManager.confirm)
             compare(picker.mode,"quick")
-            compare(picker.quickStarters.length,4)
+            compare(picker.quickStarters.length,5)
+            compare(picker.quickStarters[0].id,"layout-sidebar")
             verify(!!picker.previewHome)
             compare(studioFixture.disk(),original)
             picker.handleCommand(inputManager.navigateDown)
@@ -232,7 +233,7 @@ Item {
             compare(picker.quickStep,"palette")
             picker.handleCommand(inputManager.navigateDown)
             picker.handleCommand(inputManager.confirm)
-            compare(picker.quickStep,"preview")
+            compare(picker.quickStep,"build")
             picker.handleCommand(inputManager.confirm)
             compare(picker.mode,"quickApplied")
             picker.handleCommand(inputManager.confirm)
@@ -247,7 +248,7 @@ Item {
             picker.handleCommand(inputManager.navigateDown)
             picker.handleCommand(inputManager.confirm)
             verify(studioFixture.disk()!==original)
-            compare(homeLayout.appearance.surfaceColor,picker.quickColors.cards)
+            compare(homeLayout.appearance.surfaceColor,picker.quickColors.cards.toLowerCase())
         }
         // Exercise cancellation, explicit replacement and deletion in the same Settings pane.
         function test_skin_picker_deletes_skin() {
@@ -333,6 +334,7 @@ Item {
         }
         // Render the packaged Arctic skin through Home with an offline library fixture.
         function test_zz_arctic_builtin_renders_poster_shelf() {
+            console.info("Arctic checkpoint: loading")
             verify(studioFixture.reset(),homeLayout.errorString)
             verify(homeLayout.applySkin("builtin-arctic"),homeLayout.errorString)
             const movies=homeLayout.components.find(item=>item.id==="arctic-movies-shelf")
@@ -352,16 +354,24 @@ Item {
             const shelf=findChild(preview,"placed-arctic-movies-shelf")
             tryVerify(()=>!!findChild(preview,"placed-arctic-continue-shelf"))
             tryVerify(()=>!!findChild(shelf,"libraryCard-0"))
-            const card=findChild(shelf,"libraryCard-0")
+            const posterGrid=findChild(shelf,"pageLibraryGrid")
+            verify(!!posterGrid)
             for(let index=0;index<arcticLibrary.fixtureShelf.items.length;++index){
-                const rendered=findChild(shelf,"libraryCard-"+index)
-                tryCompare(findChild(rendered,"cardArtwork"),"status",Image.Ready)
+                posterGrid.positionViewAtIndex(index,GridView.Contain)
+                tryVerify(()=>{
+                    const rendered=findChild(shelf,"libraryCard-"+index)
+                    return rendered && findChild(rendered,"cardArtwork")?.status===Image.Ready
+                })
             }
-            verify(card.reflectionHeight>0)
-            compare(Math.round(card.width/card.unit),144)
-            compare(Math.round(findChild(card,"cardSurface").height/card.unit),152)
-            verify(findChild(card,"cardArtworkOutline").visible)
-            verify(Qt.colorEqual(findChild(card,"cardArtworkOutline").border.color,"#123456"))
+            posterGrid.positionViewAtIndex(0,GridView.Contain)
+            console.info("Arctic checkpoint: artwork ready")
+            tryVerify(()=>!!findChild(shelf,"libraryCard-0"))
+            const firstCard=findChild(shelf,"libraryCard-0")
+            verify(firstCard.reflectionHeight>0)
+            compare(Math.round(firstCard.width/firstCard.unit),144)
+            compare(Math.round(findChild(firstCard,"cardSurface").height/firstCard.unit),152)
+            verify(findChild(firstCard,"cardArtworkOutline").visible)
+            verify(Qt.colorEqual(findChild(firstCard,"cardArtworkOutline").border.color,"#123456"))
             settle()
             const title=findChild(preview,"focusedLibraryTitle")
             const synopsis=findChild(preview,"focusedLibrarySynopsis")
@@ -374,7 +384,7 @@ Item {
             compare(artwork.y,0)
             compare(artwork.width,artwork.parent.width)
             compare(artwork.height,artwork.parent.height)
-            verify(shelf.mapToItem(artwork,0,0).y+card.height<=artwork.height)
+            verify(shelf.mapToItem(artwork,0,0).y+firstCard.height<=artwork.height)
             compare(findChild(preview,"sectionHeading-arctic-movies").text,"Movie picks")
             const firstColor=String(artwork.backdropColor)
             const firstArt=String(artwork.source)
@@ -387,6 +397,7 @@ Item {
             tryCompare(artwork,"status",Image.Ready)
             tryVerify(()=>!!artwork.backdropColor && String(artwork.backdropColor)!==firstColor)
             if(studioFixture.artifacts)grabImage(preview).save(studioFixture.artifacts+"/studio-test-arctic-home.png")
+            console.info("Arctic checkpoint: first shelf captured")
             const nextArt=String(artwork.source)
             preview.handleCommand(inputManager.navigateDown)
             tryCompare(title,"text",arcticLibrary.continuedShelf.items[0].title)
@@ -404,13 +415,17 @@ Item {
                 const bottom=nextShelf.mapToItem(viewport,0,nextShelf.height).y
                 return bottom>0 && bottom<=viewport.height+1
             })
-            tryVerify(()=>Qt.colorEqual(grabImage(preview).pixel(1,1),"#26374b"))
-            if(studioFixture.artifacts)grabImage(preview).save(studioFixture.artifacts+"/studio-test-arctic-next-shelf.png")
+            settle()
+            const nextFrame=grabImage(preview)
+            verify(Qt.colorEqual(nextFrame.pixel(1,1),"#26374b"))
+            if(studioFixture.artifacts)nextFrame.save(studioFixture.artifacts+"/studio-test-arctic-next-shelf.png")
+            console.info("Arctic checkpoint: next shelf captured")
             preview.handleCommand(inputManager.navigateUp)
             tryCompare(title,"text",arcticLibrary.fixtureShelf.items[1].title)
             // The editor checks the authored shelf without sharing Home's live fixture client.
             preview.destroy()
             settle()
+            console.info("Arctic checkpoint: opening editor")
             editor=createTemporaryObject(editorComponent,tests.parent)
             verify(!!editor)
             editor.show("",movies.id)

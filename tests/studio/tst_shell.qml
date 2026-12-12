@@ -194,7 +194,7 @@ Item {
             compare(setupState.saveAttempts, 1)
         }
 
-        // Back from a quick-build preview keeps the layout and colour choices in the draft.
+        // Previewing a theme and backing out must leave the committed skin untouched.
         function test_setup_quick_build_draft() {
             setupState.complete = false
             setupState.failSave = false
@@ -209,12 +209,11 @@ Item {
             keyClick(Qt.Key_Return)
             compare(wizard.step, "colors")
             keyClick(Qt.Key_Down)
-            keyClick(Qt.Key_Return)
             verify(wizard.preview !== null)
-            keyClick(Qt.Key_Escape)
             compare(wizard.step, "colors")
             compare(wizard.selected, 1)
             keyClick(Qt.Key_Escape)
+            compare(wizard.step, "layout")
             keyClick(Qt.Key_Escape)
             compare(wizard.step, "options")
             compare(wizard.selected, 1)

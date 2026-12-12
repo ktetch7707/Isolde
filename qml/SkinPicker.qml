@@ -43,7 +43,7 @@ Rectangle {
     SurfacePalette { id: skinTheme; appearance: root.appearance }
     color: skinTheme.elevated
     readonly property var entries: (layoutModel.skins || []).concat([
-        {id:"__quick-setup",name:qsTr("Quick setup · choose layout and colors")},
+        {id:"__quick-setup",name:qsTr("Quick setup · choose a layout and theme")},
         {id:"",name:qsTr("Add blank skin")}])
     readonly property var choice: entries[selected] || ({})
     readonly property var actions: (choice.id === layoutModel.activeSkinId ? [] : [{id:"activate",name:qsTr("Use this skin")}])
@@ -52,8 +52,8 @@ Rectangle {
                 ? [] : [{id:"delete",name:qsTr("Delete skin")}])
     readonly property var replacements: entries.filter(entry=>entry.id && entry.id!=="__quick-setup" && entry.id!==choice.id)
     readonly property var replacementSkin: replacements.find(entry=>entry.id===replacementId)
-    readonly property var quickStarters: (layoutModel.pageStarterChoices ? layoutModel.pageStarterChoices() : []).slice(0,4)
-    readonly property var quickSchemes: ((layoutModel.studioOptions.simpleStudio || {}).schemes || [])
+    readonly property var quickStarters: layoutModel.quickBuildLayouts()
+    readonly property var quickSchemes: layoutModel.quickBuildThemes()
     readonly property var quickScheme: quickSchemes[quickPalette] || ({colors:{}})
     readonly property var quickColors: Object.assign({}, quickScheme.colors || {},
         {highlight:(quickScheme.colors || {}).highlight || (quickScheme.colors || {}).accent})
@@ -91,7 +91,7 @@ Rectangle {
         if(!starter)return
         if(layoutModel.applyQuickSetup(starter.id,quickColors)){
             clearPreview();mode="quickApplied";quickAppliedChoice=0
-            message=qsTr("Layout and colors applied together. Undo restores the previous design.")
+            message=qsTr("Your new skin is active. You can switch back to the previous skin.")
         } else message=layoutModel.errorString
     }
     // Select a skin or open the naming step for a new skin.
@@ -178,7 +178,7 @@ Rectangle {
         }
         if(mode==="quick"){
             if(command===inputManager.back){
-                if(quickStep==="preview" || quickStep==="palette"){quickStep=quickStep==="preview"?"palette":"layout";return}
+                if(quickStep==="palette" || quickStep==="build"){quickStep=quickStep==="build"?"palette":"layout";return}
                 clearPreview();mode="list";message="";return
             }
             if(command===inputManager.navigateUp || command===inputManager.navigateDown){
@@ -189,7 +189,7 @@ Rectangle {
             }
             if(command===inputManager.confirm || command===inputManager.navigateRight){
                 if(quickStep==="layout"){quickStep="palette";return}
-                if(quickStep==="palette"){quickStep="preview";return}
+                if(quickStep==="palette"){quickStep="build";return}
                 applyQuick();return
             }
             return
@@ -221,18 +221,18 @@ Rectangle {
         Column {
             anchors.fill:parent;anchors.margins:24;spacing:12
             Text {text:qsTr("Quick setup");color:skinTheme.elevatedText;font.pixelSize:30*skinTheme.textScale;font.family:skinTheme.fontFamily}
-            Text {width:parent.width;text:root.quickStep==="layout"?qsTr("1 · Choose layout · D-pad to compare"):root.quickStep==="palette"?qsTr("2 · Choose colors · four swatches with advanced Highlight in Studio") : qsTr("3 · Try it · Confirm applies layout and colors together");color:skinTheme.elevatedMuted;font.pixelSize:18*skinTheme.textScale;font.family:skinTheme.fontFamily;wrapMode:Text.WordWrap}
+            Text {width:parent.width;text:root.quickStep==="layout"?qsTr("Choose a layout"):root.quickStep==="palette"?qsTr("Choose a theme"):qsTr("Preview your skin");color:skinTheme.elevatedMuted;font.pixelSize:18*skinTheme.textScale;font.family:skinTheme.fontFamily;wrapMode:Text.WordWrap}
             Row {
                 width:parent.width;height:Math.max(240,parent.height-y-92);spacing:18
                 Column {
                     width:parent.width*0.32;height:parent.height;spacing:8
                     Repeater {
-                        model:root.quickStep==="layout"?root.quickStarters:root.quickStep==="palette"?root.quickSchemes:[{name:qsTr("Apply this setup")},{name:qsTr("Back to colors")}]
+                        model:root.quickStep==="layout"?root.quickStarters:root.quickStep==="palette"?root.quickSchemes:[{name:qsTr("Build")}]
                         delegate:Rectangle {
                             required property int index
                             required property var modelData
                             width:parent.width;height:48;radius:skinTheme.radius
-                            property bool focused:(root.quickStep==="layout"?index===root.quickStarter:root.quickStep==="palette"?index===root.quickPalette:index===0)
+                            property bool focused:index===(root.quickStep==="layout"?root.quickStarter:root.quickStep==="palette"?root.quickPalette:0)
                             color:focused?skinTheme.selected:skinTheme.surface
                             border.width:focused?2:0;border.color:skinTheme.selectedFocus
                             Text {anchors.fill:parent;anchors.margins:10;verticalAlignment:Text.AlignVCenter;text:modelData.name;color:parent.focused?skinTheme.selectedText:skinTheme.text;font.pixelSize:18*skinTheme.textScale;elide:Text.ElideRight}
@@ -270,7 +270,7 @@ Rectangle {
                     width:Math.max(0,parent.width-parent.children[0].width-parent.spacing);height:parent.height;clip:true
                     Loader {
                         anchors.fill:parent;active:!!root.previewHome;sourceComponent:Screensaver {
-                            pageModel:root.previewHome;artworkResolver:root.previewModel;reducedMotion:true
+                            pageModel:root.previewHome;artworkResolver:root.previewModel;reducedMotion:true;samplePreview:true
                         }
                     }
                     Rectangle {anchors.fill:parent;visible:!root.previewHome;color:skinTheme.surface;Text{anchors.centerIn:parent;width:parent.width-40;wrapMode:Text.WordWrap;text:qsTr("Preview unavailable");color:skinTheme.muted}}

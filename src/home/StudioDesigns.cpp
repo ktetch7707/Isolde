@@ -403,6 +403,7 @@ StudioSession::designChoices() const
     if (!currentProfile())
         return {};
     auto result = m_live->skins();
+    result.append(m_live->pageStarterChoices());
     for (auto& value : result)
     {
         auto entry = value.toMap();

@@ -17,6 +17,7 @@ Item {
     property var selectedPageId:undefined
     readonly property var layout:style.layout || ({})
     readonly property bool horizontal:layout.mode==="row"
+    readonly property bool centered:horizontal && style.pageMenuEntryStyle==="carousel"
     readonly property int capacity:horizontal?layout.visibleColumns || layout.columns || 6:layout.rows || 6
     readonly property real padding:(layout.padding || 0)*unit
     readonly property bool validGeometry:width>2*padding+(horizontal?(capacity-1)*(layout.gap || 0)*unit:0) && height>2*padding+(horizontal?0:(capacity-1)*(layout.gap || 0)*unit)
@@ -61,16 +62,20 @@ Item {
         anchors.fill:parent;anchors.margins:root.padding;clip:true
         orientation:root.horizontal?ListView.Horizontal:ListView.Vertical
         spacing:(root.layout.gap || 0)*root.unit;model:root.validGeometry?root.entries:[]
-        currentIndex:root.selected;highlightRangeMode:ListView.ApplyRange
-        onCurrentIndexChanged:positionViewAtIndex(currentIndex,ListView.Contain)
+        currentIndex:root.selected
+        highlightRangeMode:root.centered?ListView.StrictlyEnforceRange:ListView.ApplyRange
+        preferredHighlightBegin:root.centered?width/3:0
+        preferredHighlightEnd:root.centered?2*width/3:width
+        onCurrentIndexChanged: if (!root.centered) positionViewAtIndex(currentIndex,ListView.Contain)
         delegate:HomeCard {
             required property var modelData
             required property int index
             objectName:"pageMenuEntry-"+index
             width:root.horizontal?(list.width-(root.capacity-1)*list.spacing)/root.capacity:list.width
             height:root.horizontal?list.height:(list.height-(root.capacity-1)*list.spacing)/root.capacity
+            scale:root.centered && root.selected!==index ? 0.78 : 1
             item:({name:modelData.name,current:modelData.id===root.activeId,appSymbol:modelData.name.slice(0,1),
-                presentation:Object.assign({},root.style,{variant:root.style.pageMenuEntryStyle || "text",layout:undefined})})
+                presentation:Object.assign({},root.style,{variant:root.centered?"summary":root.style.pageMenuEntryStyle || "text",layout:undefined})})
             appearance:root.appearance;unit:root.unit
             selected:(root.engaged || root.highlighted) && root.selected===index
             onActivated:{if(!root.readOnly){root.engage();root.activate(index)}}

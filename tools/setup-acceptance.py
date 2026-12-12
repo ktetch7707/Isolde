@@ -77,8 +77,9 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
                 layout = json.loads((config / "home-layout.json").read_text())
                 if name == "wired" and layout.get("activeSkinId") != "builtin-lounge":
                     raise RuntimeError("The selected preset is not active")
-                if name == "wifi" and layout.get("theme", {}).get("surfaceColor") != "#f8eaf0":
-                    raise RuntimeError("The selected quick-build palette was not saved")
+                if name == "wifi" and (layout.get("theme", {}).get("surfaceColor") != "#d7d1c7" or
+                                       not layout.get("activeSkinId", "").startswith("user-")):
+                    raise RuntimeError("The selected theme was not saved as a new active skin")
             expected = "join\n" if name.startswith("join-") else ""
             if (joins.read_text() if joins.is_file() else "") != expected:
                 raise RuntimeError(f"Unexpected Wi-Fi request count in {name}")
@@ -160,8 +161,11 @@ def main():
             ("preset-preview", ["Return", "Down", "Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "wifi", [
             ("network", ["Return"]), ("layout", ["Return", "Down", "Return"]),
-            ("colors", ["Return"]), ("quick-preview", ["Down", "Return"]),
-            ("quick-back", ["Escape"]), ("home", ["Return", "Return"])], capture)
+            ("showcase", ["Down", "Return"]), ("launcher", ["Escape", "Down", "Return"]),
+            ("dashboard", ["Escape", "Down", "Return"]), ("carousel", ["Escape", "Down", "Return"]),
+            ("colors", ["Escape"] + ["Up"] * 4 + ["Return"]),
+            ("quick-preview", ["Down", "Return"]), ("quick-back", ["Escape"]),
+            ("build", ["Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "offline", [
             ("network", ["Return"]), ("home", ["Return"] + accept_default)], capture)
         walk(executable, evidence, env, "blocked", [

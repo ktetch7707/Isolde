@@ -178,6 +178,8 @@ class HomeLayout final : public QObject
     skins() const;
     // Expose asset-free starter designs for the new-page chooser.
     Q_INVOKABLE QVariantList pageStarterChoices() const;
+    Q_INVOKABLE QVariantList quickBuildLayouts() const;
+    Q_INVOKABLE QVariantList quickBuildThemes() const;
     Q_INVOKABLE QObject*
     openQuickSetupPreview(const QString& id, const QVariantMap& colors);
     Q_INVOKABLE bool
@@ -449,6 +451,8 @@ class HomeLayout final : public QObject
     applySkinValidateArtwork(QJsonObject& document, const QJsonObject& assets) const;
     static QVariantMap
     quickSetupTheme(const QVariantMap& colors);
+    QJsonObject quickSetupSnapshot(const QString& id, const QVariantMap& colors) const;
+    QObject* createSkinPreview(const QJsonObject& snapshot);
     static bool
     isValidSkin(const QJsonObject& skin);
     bool
@@ -624,6 +628,7 @@ class HomeLayout final : public QObject
     QString m_pageId;
     QString m_activeSkinId = QStringLiteral("builtin-default");
     QByteArray m_quickSetupUndo;
+    QString m_quickBuildPreviousSkin;
     QString m_skinEditorId, m_skinEditorName;
     HomeLayout* m_skinEditor = nullptr;
     HomeLayout* m_skinPreview = nullptr;

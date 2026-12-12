@@ -435,7 +435,9 @@ LayoutPersistenceTests::starterTemplatesAreEditableAndPreservePages()
     writeFile(dir.filePath("config/skins/templates.json"), QJsonDocument(catalog).toJson());
     HomeLayout invalidCatalog(&registry);
     QVERIFY(invalidCatalog.load(dir.filePath("config/default.json"), dir.filePath("invalid/home.json")));
-    QCOMPARE(invalidCatalog.skins().size(), other.skins().size() - 8);
+    QCOMPARE(invalidCatalog.skins().size(), other.skins().size());
+    QCOMPARE(other.pageStarterChoices().size(), 8);
+    QVERIFY(invalidCatalog.pageStarterChoices().isEmpty());
     const auto unchanged = invalidCatalog.committedDocument();
     QVERIFY(!invalidCatalog.applySkin("builtin-compact-launcher"));
     QCOMPARE(invalidCatalog.committedDocument(), unchanged);

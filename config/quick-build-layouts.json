@@ -1,0 +1,2488 @@
+{
+  "schemaVersion": 1,
+  "pages": [
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "library",
+              "libraryKind": "movies",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "height": 3,
+              "width": 4,
+              "y": 0
+            },
+            "id": "browse-movies",
+            "name": "Movies",
+            "presentation": {
+              "libraryKind": "movies",
+              "libraryColumns": 4,
+              "libraryLayout": "grid",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true
+            },
+            "categoryId": "library"
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "Movies"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "left",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 4,
+            "mode": "screen",
+            "rows": 3,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 16
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "Movies",
+          "schemaVersion": 1
+        }
+      },
+      "name": "Movies",
+      "id": "library-movies"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "library",
+              "libraryKind": "shows",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "height": 3,
+              "width": 4,
+              "y": 0
+            },
+            "id": "browse-shows",
+            "name": "TV Shows",
+            "presentation": {
+              "libraryKind": "shows",
+              "libraryColumns": 4,
+              "libraryLayout": "grid",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true
+            },
+            "categoryId": "library"
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "TV Shows"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "left",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 4,
+            "mode": "screen",
+            "rows": 3,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 16
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "TV Shows",
+          "schemaVersion": 1
+        }
+      },
+      "name": "TV Shows",
+      "id": "library-shows"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "albums",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 7,
+              "height": 6
+            },
+            "id": "browse-music",
+            "name": "Albums",
+            "presentation": {
+              "libraryKind": "albums",
+              "libraryColumns": 3,
+              "libraryLayout": "grid",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": false,
+              "libraryShowLabel": true,
+              "panelColor": "#FBF0F7",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryPosterHeight": 184,
+              "artFit": "cover",
+              "labelSize": 16,
+              "libraryMenuActions": true,
+              "librarySquareArt": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "listeningchart",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 0,
+              "width": 5,
+              "height": 6
+            },
+            "id": "top-songs",
+            "name": "Top songs",
+            "presentation": {
+              "libraryKind": "listeningchart",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "musicChartDays": 30,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "nowplaying",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 1
+            },
+            "id": "music-player",
+            "name": "Now playing",
+            "presentation": {
+              "libraryKind": "nowplaying",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#F8E9F3",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "surfaceColor": "#F6E6F1",
+              "labelColor": "#463B59",
+              "labelSize": 23
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "songs",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 7,
+              "width": 7,
+              "height": 8
+            },
+            "id": "browse-songs",
+            "name": "Songs",
+            "presentation": {
+              "libraryKind": "songs",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#FBF0F7",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "audioqueue",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 7,
+              "width": 5,
+              "height": 4
+            },
+            "id": "audio-queue",
+            "name": "Up next",
+            "presentation": {
+              "libraryKind": "audioqueue",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          },
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "musicplaylists",
+              "provider": "kodi",
+              "libraryView": "recent",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 7,
+              "y": 11,
+              "width": 5,
+              "height": 4
+            },
+            "id": "music-playlists",
+            "name": "Playlists",
+            "presentation": {
+              "libraryKind": "musicplaylists",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "recent",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "library",
+            "family": "music-library"
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "Music"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "none",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 12,
+            "mode": "screen",
+            "rows": 7,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 10
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "verticalScrolling": true,
+          "fit": false,
+          "enabled": true,
+          "identity": "Music",
+          "schemaVersion": 1
+        }
+      },
+      "name": "Music",
+      "id": "library-music"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "id": "game-catalog",
+            "name": "Game library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "categoryId": "library",
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 4,
+              "height": 2
+            },
+            "source": {
+              "schemaVersion": 1,
+              "kind": "library",
+              "provider": "games",
+              "libraryKind": "games",
+              "libraryView": "all",
+              "libraryValue": ""
+            },
+            "presentation": {
+              "libraryKind": "games",
+              "libraryView": "all",
+              "libraryLayout": "grid",
+              "libraryColumns": 5,
+              "libraryLimit": 50,
+              "libraryMenuActions": true,
+              "libraryPosterHeight": 240,
+              "panelColor": "#F8ECF1",
+              "panelOpacity": 0.84,
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 12,
+              "artFit": "cover"
+            }
+          },
+          {
+            "componentType": "container",
+            "placement": {
+              "x": 0,
+              "y": 2,
+              "width": 3,
+              "height": 1
+            },
+            "presentation": {
+              "layout": {
+                "rows": 1,
+                "mode": "row",
+                "columns": 16,
+                "wrap": false,
+                "gap": 20,
+                "visibleColumns": 5,
+                "padding": 16,
+                "schemaVersion": 1
+              },
+              "variant": "orb",
+              "labelSize": 18,
+              "diameter": 96,
+              "subtitle": "Installed launchers appear here",
+              "artFit": "contain"
+            },
+            "schemaVersion": 1,
+            "categoryId": "library",
+            "family": "app-bar",
+            "appCollection": {
+              "ids": [],
+              "section": "Games",
+              "mode": "all"
+            },
+            "widgetType": "container",
+            "kind": "widget",
+            "id": "game-apps",
+            "name": "Installed game apps",
+            "source": {
+              "kind": "container",
+              "provider": "shell",
+              "schemaVersion": 1
+            }
+          },
+          {
+            "componentType": "button",
+            "placement": {
+              "x": 3,
+              "y": 2,
+              "width": 1,
+              "height": 1
+            },
+            "presentation": {
+              "labelSize": 20,
+              "radius": 16,
+              "variant": "source",
+              "icon": "gamepad"
+            },
+            "actions": [
+              {
+                "appId": "app-store",
+                "type": "launch-app"
+              }
+            ],
+            "schemaVersion": 1,
+            "categoryId": "library",
+            "widgetType": "button",
+            "kind": "widget",
+            "id": "game-store",
+            "name": "Game apps",
+            "source": {
+              "kind": "button",
+              "provider": "shell",
+              "schemaVersion": 1
+            }
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "Games"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "none",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 4,
+            "mode": "screen",
+            "rows": 3,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 10
+          },
+          "headerControls": [
+            "game-options",
+            "search",
+            "settings",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "Games",
+          "schemaVersion": 1
+        }
+      },
+      "name": "Games",
+      "id": "library-games"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "guide",
+              "libraryKind": "channels",
+              "provider": "kodi",
+              "libraryView": "all",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "height": 4,
+              "width": 5,
+              "y": 0
+            },
+            "id": "tv-channels",
+            "name": "TV channels",
+            "presentation": {
+              "guideVariant": "timeline",
+              "guideToolbar": [
+                "now",
+                "browse",
+                "close"
+              ],
+              "libraryCardStyle": "summary",
+              "subtitle": "Programme information unavailable",
+              "icon": "tv",
+              "libraryColumns": 1,
+              "libraryLayout": "list",
+              "libraryView": "all",
+              "libraryChrome": true,
+              "libraryLimit": 50,
+              "libraryKind": "channels"
+            },
+            "categoryId": "library",
+            "family": "tv-guide"
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "TV Guide"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "none",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 5,
+            "mode": "screen",
+            "rows": 4,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 16
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "manage-tv",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "Live TV",
+          "schemaVersion": 1,
+          "showClock": true
+        }
+      },
+      "name": "Live TV",
+      "id": "live-tv"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "id": "browse-history",
+            "name": "Recently viewed",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "recently-viewed",
+            "placement": {
+              "height": 3,
+              "y": 0,
+              "width": 4,
+              "x": 0
+            },
+            "presentation": {
+              "radius": 14,
+              "libraryCardStyle": "recent",
+              "artHeight": 84,
+              "labelSize": 14,
+              "libraryLimit": 50,
+              "libraryColumns": 5,
+              "libraryKind": "history",
+              "libraryView": "watched",
+              "libraryChrome": true,
+              "libraryLayout": "grid"
+            },
+            "categoryId": "library",
+            "source": {
+              "libraryView": "watched",
+              "libraryValue": "",
+              "kind": "recently-viewed",
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "libraryKind": "history"
+            }
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "Recently viewed"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "left",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 4,
+            "mode": "screen",
+            "rows": 3,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 16
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "Continue watching",
+          "schemaVersion": 1
+        }
+      },
+      "name": "Continue watching",
+      "id": "viewing-history"
+    },
+    {
+      "id": "all-apps",
+      "name": "Apps",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "id": "main-apps",
+            "name": "Apps",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 3
+            },
+            "presentation": {
+              "variant": "orb",
+              "surfaceOpacity": 1,
+              "diameter": 88,
+              "layout": {
+                "padding": 16,
+                "mode": "row",
+                "schemaVersion": 1,
+                "wrap": false,
+                "rows": 1,
+                "gap": 24,
+                "visibleColumns": 6,
+                "columns": 16
+              },
+              "labelSize": 18
+            },
+            "appCollection": {
+              "mode": "all",
+              "ids": []
+            },
+            "family": "app-bar",
+            "contentSlot": {
+              "schemaVersion": 1,
+              "id": "apps",
+              "label": "Apps",
+              "kind": "apps"
+            },
+            "categoryId": "browse",
+            "source": {
+              "provider": "shell",
+              "schemaVersion": 1,
+              "kind": "container"
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 4,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Apps"
+        },
+        "categories": [
+          {
+            "id": "browse",
+            "name": "Browse"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-inputs",
+      "name": "Inputs",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "kind": "action",
+            "id": "hdmi-1",
+            "name": "HDMI 1",
+            "symbol": "1",
+            "size": "standard",
+            "categoryId": "browse",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "switch-input",
+                "input": 1
+              }
+            ],
+            "schemaVersion": 1,
+            "componentType": "launcher",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "isolde",
+              "kind": "capture-input",
+              "id": "1"
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "kind": "action",
+            "id": "hdmi-2",
+            "name": "HDMI 2",
+            "symbol": "2",
+            "size": "standard",
+            "categoryId": "browse",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "switch-input",
+                "input": 2
+              }
+            ],
+            "schemaVersion": 1,
+            "componentType": "launcher",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "isolde",
+              "kind": "capture-input",
+              "id": "2"
+            },
+            "placement": {
+              "x": 2,
+              "y": 0,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "kind": "action",
+            "id": "hdmi-3",
+            "name": "HDMI 3",
+            "symbol": "3",
+            "size": "standard",
+            "categoryId": "browse",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "switch-input",
+                "input": 3
+              }
+            ],
+            "schemaVersion": 1,
+            "componentType": "launcher",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "isolde",
+              "kind": "capture-input",
+              "id": "3"
+            },
+            "placement": {
+              "x": 4,
+              "y": 0,
+              "width": 2,
+              "height": 2
+            }
+          },
+          {
+            "kind": "action",
+            "id": "hdmi-4",
+            "name": "HDMI 4",
+            "symbol": "4",
+            "size": "standard",
+            "categoryId": "browse",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "switch-input",
+                "input": 4
+              }
+            ],
+            "schemaVersion": 1,
+            "componentType": "launcher",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "isolde",
+              "kind": "capture-input",
+              "id": "4"
+            },
+            "placement": {
+              "x": 6,
+              "y": 0,
+              "width": 2,
+              "height": 2
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 4,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Inputs"
+        },
+        "categories": [
+          {
+            "id": "browse",
+            "name": "Browse"
+          }
+        ]
+      }
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "music",
+              "libraryKind": "musicplaylists",
+              "provider": "kodi",
+              "libraryView": "recent",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 3
+            },
+            "id": "music-playlists",
+            "name": "Playlists",
+            "presentation": {
+              "libraryKind": "musicplaylists",
+              "libraryColumns": 4,
+              "libraryLayout": "list",
+              "libraryView": "recent",
+              "libraryLimit": 50,
+              "libraryChrome": true,
+              "libraryShowLabel": true,
+              "panelColor": "#EEF0FA",
+              "panelOpacity": 0.84,
+              "focusColor": "#795689",
+              "padding": 14,
+              "radius": 18,
+              "cardGap": 8,
+              "libraryTrackRows": true,
+              "libraryMenuActions": true
+            },
+            "categoryId": "browse",
+            "family": "music-library"
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 4,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Playlists"
+        },
+        "categories": [
+          {
+            "id": "browse",
+            "name": "Browse"
+          }
+        ]
+      },
+      "name": "Playlists",
+      "id": "music-playlists"
+    },
+    {
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "componentType": "library",
+            "source": {
+              "kind": "library",
+              "libraryKind": "movies",
+              "provider": "kodi",
+              "libraryView": "recent",
+              "schemaVersion": 1,
+              "libraryValue": ""
+            },
+            "widgetType": "library",
+            "schemaVersion": 1,
+            "kind": "widget",
+            "placement": {
+              "x": 0,
+              "height": 3,
+              "width": 4,
+              "y": 0
+            },
+            "id": "browse-movies",
+            "name": "Movies",
+            "presentation": {
+              "libraryKind": "movies",
+              "libraryColumns": 4,
+              "libraryLayout": "grid",
+              "libraryView": "recent",
+              "libraryLimit": 50,
+              "libraryChrome": true
+            },
+            "categoryId": "library"
+          }
+        ],
+        "theme": {},
+        "categories": [
+          {
+            "id": "library",
+            "name": "Movies"
+          }
+        ],
+        "composition": {
+          "pageNavigation": "left",
+          "headerMode": "identity",
+          "grid": {
+            "columns": 4,
+            "mode": "screen",
+            "rows": 3,
+            "overlap": false,
+            "gap": 8,
+            "snap": true,
+            "margin": 16
+          },
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "fit": false,
+          "enabled": true,
+          "identity": "Recently added",
+          "schemaVersion": 1
+        }
+      },
+      "name": "Recently added",
+      "id": "recently-added"
+    },
+    {
+      "id": "utilities",
+      "name": "Utilities",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "search",
+            "name": "Search",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-search"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "settings",
+            "name": "Settings",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 2,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "type": "settings"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 4,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Utilities"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    }
+  ],
+  "layouts": [
+    {
+      "id": "layout-sidebar",
+      "name": "Sidebar",
+      "description": "A persistent left menu with a feature and content shelves.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "page-tabs",
+            "name": "Pages",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "family": "page-menu",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "container"
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 2,
+              "height": 8
+            },
+            "presentation": {
+              "variant": "launcher",
+              "pageMenuEntryStyle": "text",
+              "layout": {
+                "schemaVersion": 1,
+                "mode": "column",
+                "columns": 1,
+                "rows": 8,
+                "gap": 8,
+                "padding": 8,
+                "wrap": false
+              }
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "featured-shelf",
+            "name": "Featured",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "featured-panel",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "kind": "library",
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryValue": ""
+            },
+            "placement": {
+              "x": 2,
+              "y": 0,
+              "width": 6,
+              "height": 4
+            },
+            "presentation": {
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryLayout": "row",
+              "libraryColumns": 5,
+              "libraryHero": true,
+              "libraryHeroHeight": 48,
+              "libraryChrome": true
+            }
+          },
+          {
+            "id": "recently-watched",
+            "name": "Recently viewed",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "recently-viewed",
+            "placement": {
+              "x": 2,
+              "y": 4,
+              "width": 6,
+              "height": 2
+            },
+            "presentation": {
+              "radius": 14,
+              "libraryCardStyle": "recent",
+              "artHeight": 84,
+              "labelSize": 14,
+              "libraryLimit": 50,
+              "libraryColumns": 5,
+              "libraryKind": "history",
+              "libraryView": "watched",
+              "libraryChrome": false,
+              "libraryLayout": "row"
+            },
+            "categoryId": "home",
+            "source": {
+              "libraryView": "watched",
+              "libraryValue": "",
+              "kind": "recently-viewed",
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "libraryKind": "history"
+            }
+          },
+          {
+            "id": "main-apps",
+            "name": "Apps",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "placement": {
+              "x": 2,
+              "y": 6,
+              "width": 6,
+              "height": 2
+            },
+            "presentation": {
+              "variant": "orb",
+              "surfaceOpacity": 1,
+              "diameter": 88,
+              "layout": {
+                "padding": 16,
+                "mode": "row",
+                "schemaVersion": 1,
+                "wrap": false,
+                "rows": 1,
+                "gap": 24,
+                "visibleColumns": 6,
+                "columns": 16
+              },
+              "labelSize": 18
+            },
+            "appCollection": {
+              "mode": "all",
+              "ids": []
+            },
+            "family": "app-bar",
+            "contentSlot": {
+              "schemaVersion": 1,
+              "id": "apps",
+              "label": "Apps",
+              "kind": "apps"
+            },
+            "categoryId": "home",
+            "source": {
+              "provider": "shell",
+              "schemaVersion": 1,
+              "kind": "container"
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 8,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Isolde"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-showcase",
+      "name": "Showcase",
+      "description": "Top navigation, a large feature and shelves below.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "page-tabs",
+            "name": "Pages",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "family": "page-menu",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "container"
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 1
+            },
+            "presentation": {
+              "variant": "launcher",
+              "pageMenuEntryStyle": "tabs",
+              "layout": {
+                "schemaVersion": 1,
+                "mode": "row",
+                "columns": 6,
+                "visibleColumns": 6,
+                "rows": 1,
+                "gap": 8,
+                "padding": 8,
+                "wrap": false
+              }
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "featured-shelf",
+            "name": "Featured",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "featured-panel",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "kind": "library",
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryValue": ""
+            },
+            "placement": {
+              "x": 0,
+              "y": 1,
+              "width": 8,
+              "height": 4
+            },
+            "presentation": {
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryLayout": "row",
+              "libraryColumns": 5,
+              "libraryHero": true,
+              "libraryHeroHeight": 48,
+              "libraryChrome": true
+            }
+          },
+          {
+            "id": "recently-watched",
+            "name": "Recently viewed",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "recently-viewed",
+            "placement": {
+              "x": 0,
+              "y": 5,
+              "width": 8,
+              "height": 2
+            },
+            "presentation": {
+              "radius": 14,
+              "libraryCardStyle": "recent",
+              "artHeight": 84,
+              "labelSize": 14,
+              "libraryLimit": 50,
+              "libraryColumns": 5,
+              "libraryKind": "history",
+              "libraryView": "watched",
+              "libraryChrome": false,
+              "libraryLayout": "row"
+            },
+            "categoryId": "home",
+            "source": {
+              "libraryView": "watched",
+              "libraryValue": "",
+              "kind": "recently-viewed",
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "libraryKind": "history"
+            }
+          },
+          {
+            "id": "main-apps",
+            "name": "Apps",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "placement": {
+              "x": 0,
+              "y": 7,
+              "width": 8,
+              "height": 2
+            },
+            "presentation": {
+              "variant": "orb",
+              "surfaceOpacity": 1,
+              "diameter": 88,
+              "layout": {
+                "padding": 16,
+                "mode": "row",
+                "schemaVersion": 1,
+                "wrap": false,
+                "rows": 1,
+                "gap": 24,
+                "visibleColumns": 6,
+                "columns": 16
+              },
+              "labelSize": 18
+            },
+            "appCollection": {
+              "mode": "all",
+              "ids": []
+            },
+            "family": "app-bar",
+            "contentSlot": {
+              "schemaVersion": 1,
+              "id": "apps",
+              "label": "Apps",
+              "kind": "apps"
+            },
+            "categoryId": "home",
+            "source": {
+              "provider": "shell",
+              "schemaVersion": 1,
+              "kind": "container"
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 9,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Isolde"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-launcher",
+      "name": "Launcher",
+      "description": "An even grid of large tiles that open dedicated pages.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "open-library-movies",
+            "name": "Movies",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-movies"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-library-shows",
+            "name": "TV Shows",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 2,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-shows"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-library-music",
+            "name": "Music",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 4,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-music"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-library-games",
+            "name": "Games",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 6,
+              "y": 0,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-games"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-live-tv",
+            "name": "Live TV",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 1,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "live-tv"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-viewing-history",
+            "name": "Continue watching",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 2,
+              "y": 1,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "viewing-history"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-all-apps",
+            "name": "Apps",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 4,
+              "y": 1,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "all-apps"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-device-inputs",
+            "name": "Inputs",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 6,
+              "y": 1,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "device-inputs"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-music-playlists",
+            "name": "Playlists",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 2,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "music-playlists"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-recently-added",
+            "name": "Recently added",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 2,
+              "y": 2,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "recently-added"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "open-utilities",
+            "name": "Utilities",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 4,
+              "y": 2,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "utilities"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "search",
+            "name": "Search",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 6,
+              "y": 2,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-search"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "settings",
+            "name": "Settings",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 3,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "type": "settings"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 5,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Isolde"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-dashboard",
+      "name": "Dashboard",
+      "description": "An asymmetric grid of widgets and bottom navigation.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "featured-shelf",
+            "name": "Featured",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "featured-panel",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "kind": "library",
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryValue": ""
+            },
+            "placement": {
+              "x": 0,
+              "y": 0,
+              "width": 5,
+              "height": 4
+            },
+            "presentation": {
+              "libraryKind": "movies",
+              "libraryView": "recent",
+              "libraryLayout": "row",
+              "libraryColumns": 5,
+              "libraryHero": false,
+              "libraryHeroHeight": 48,
+              "libraryChrome": true
+            }
+          },
+          {
+            "id": "recently-watched",
+            "name": "Recently viewed",
+            "kind": "widget",
+            "widgetType": "library",
+            "componentType": "library",
+            "family": "recently-viewed",
+            "placement": {
+              "x": 5,
+              "y": 0,
+              "width": 3,
+              "height": 2
+            },
+            "presentation": {
+              "radius": 14,
+              "libraryCardStyle": "recent",
+              "artHeight": 84,
+              "labelSize": 14,
+              "libraryLimit": 50,
+              "libraryColumns": 5,
+              "libraryKind": "history",
+              "libraryView": "watched",
+              "libraryChrome": false,
+              "libraryLayout": "row"
+            },
+            "categoryId": "home",
+            "source": {
+              "libraryView": "watched",
+              "libraryValue": "",
+              "kind": "recently-viewed",
+              "schemaVersion": 1,
+              "provider": "kodi",
+              "libraryKind": "history"
+            }
+          },
+          {
+            "id": "main-apps",
+            "name": "Apps",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "placement": {
+              "x": 5,
+              "y": 2,
+              "width": 3,
+              "height": 2
+            },
+            "presentation": {
+              "variant": "orb",
+              "surfaceOpacity": 1,
+              "diameter": 88,
+              "layout": {
+                "padding": 16,
+                "mode": "row",
+                "schemaVersion": 1,
+                "wrap": false,
+                "rows": 1,
+                "gap": 24,
+                "visibleColumns": 6,
+                "columns": 16
+              },
+              "labelSize": 18
+            },
+            "appCollection": {
+              "mode": "all",
+              "ids": []
+            },
+            "family": "app-bar",
+            "contentSlot": {
+              "schemaVersion": 1,
+              "id": "apps",
+              "label": "Apps",
+              "kind": "apps"
+            },
+            "categoryId": "home",
+            "source": {
+              "provider": "shell",
+              "schemaVersion": 1,
+              "kind": "container"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "library",
+            "name": "Library",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 0,
+              "y": 4,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-movies"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "watch-live",
+            "name": "Live TV",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 2,
+              "y": 4,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "live-tv"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "music",
+            "name": "Music",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 4,
+              "y": 4,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "library-music"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "inputs",
+            "name": "Inputs",
+            "categoryId": "home",
+            "kind": "widget",
+            "componentType": "button",
+            "presentation": {
+              "variant": "launcher"
+            },
+            "placement": {
+              "x": 6,
+              "y": 4,
+              "width": 2,
+              "height": 1
+            },
+            "widgetType": "button",
+            "actions": [
+              {
+                "schemaVersion": 1,
+                "type": "open-page",
+                "pageId": "device-inputs"
+              }
+            ],
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "button"
+            }
+          },
+          {
+            "schemaVersion": 1,
+            "id": "page-tabs",
+            "name": "Pages",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "family": "page-menu",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "container"
+            },
+            "placement": {
+              "x": 0,
+              "y": 5,
+              "width": 8,
+              "height": 1
+            },
+            "presentation": {
+              "variant": "launcher",
+              "pageMenuEntryStyle": "tabs",
+              "layout": {
+                "schemaVersion": 1,
+                "mode": "row",
+                "columns": 6,
+                "visibleColumns": 6,
+                "rows": 1,
+                "gap": 8,
+                "padding": 8,
+                "wrap": false
+              }
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 6,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Isolde"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-carousel",
+      "name": "Carousel",
+      "description": "One centered destination, with neighboring choices on either side.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [
+          {
+            "schemaVersion": 1,
+            "id": "page-tabs",
+            "name": "Pages",
+            "kind": "widget",
+            "widgetType": "container",
+            "componentType": "container",
+            "family": "page-menu",
+            "categoryId": "home",
+            "source": {
+              "schemaVersion": 1,
+              "provider": "shell",
+              "kind": "container"
+            },
+            "placement": {
+              "x": 0,
+              "y": 1,
+              "width": 8,
+              "height": 3
+            },
+            "presentation": {
+              "variant": "launcher",
+              "pageMenuEntryStyle": "carousel",
+              "layout": {
+                "schemaVersion": 1,
+                "mode": "row",
+                "columns": 3,
+                "visibleColumns": 3,
+                "rows": 1,
+                "gap": 8,
+                "padding": 8,
+                "wrap": true
+              }
+            }
+          }
+        ],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "fit": false,
+          "columns": 1,
+          "margin": 20,
+          "gap": 12,
+          "headerMode": "identity",
+          "headerControls": [
+            "search",
+            "settings",
+            "edit"
+          ],
+          "pageNavigation": "none",
+          "verticalScrolling": true,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 5,
+            "gap": 12,
+            "margin": 20,
+            "overlap": false,
+            "snap": true
+          },
+          "identity": "Isolde"
+        },
+        "categories": [
+          {
+            "id": "home",
+            "name": "Home"
+          }
+        ]
+      }
+    }
+  ],
+  "themes": [
+    {
+      "name": "Midnight",
+      "colors": {
+        "background": "#131720",
+        "cards": "#293344",
+        "accent": "#849FD1",
+        "text": "#F0F4FB"
+      }
+    },
+    {
+      "name": "Porcelain",
+      "colors": {
+        "background": "#EEEAE3",
+        "cards": "#D7D1C7",
+        "accent": "#82736A",
+        "text": "#302E29"
+      }
+    },
+    {
+      "name": "Forest",
+      "colors": {
+        "background": "#172B24",
+        "cards": "#2C493B",
+        "accent": "#92B99A",
+        "text": "#E5F0E6"
+      }
+    },
+    {
+      "name": "Ember",
+      "colors": {
+        "background": "#2A1B1B",
+        "cards": "#50312E",
+        "accent": "#D49A70",
+        "text": "#FFF0DF"
+      }
+    },
+    {
+      "name": "OLED",
+      "colors": {
+        "background": "#050505",
+        "cards": "#202020",
+        "accent": "#D6D6D6",
+        "text": "#FFFFFF"
+      }
+    },
+    {
+      "name": "Violet",
+      "colors": {
+        "background": "#211C34",
+        "cards": "#39304F",
+        "accent": "#BA9BE3",
+        "text": "#F3EBFF"
+      }
+    }
+  ]
+}

@@ -13,15 +13,14 @@ FocusScope {
     property int starterIndex: 0
     property int paletteIndex: 0
     property int presetIndex: 0
-    property bool quick: false
     property var preview: null
     property string problem: ""
     readonly property bool networkOpen: step === "network"
     readonly property bool reviewing: setupState.complete
     readonly property var presets: layoutModel.skins.filter(entry => entry.builtIn)
-    readonly property var starters: layoutModel.pageStarterChoices()
-    readonly property var palettes: layoutModel.studioOptions.simpleStudio?.schemes || []
-    readonly property var design: quick ? starters[starterIndex] : presets[presetIndex]
+    readonly property var starters: layoutModel.quickBuildLayouts()
+    readonly property var palettes: layoutModel.quickBuildThemes()
+    readonly property var design: presets[presetIndex]
     readonly property var colors: palettes[paletteIndex]?.colors || ({})
     readonly property var previewHome: preview
         ? (preview.homePageId ? preview.pageModel(preview.homePageId) || preview : preview) : null
@@ -31,6 +30,7 @@ FocusScope {
         case "presets": return presets.map(entry => entry.name)
         case "layout": return starters.map(entry => entry.name)
         case "colors": return palettes.map(entry => entry.name)
+        case "build": return [qsTr("Build"), qsTr("Back")]
         case "preview": return [qsTr("Use this skin"), qsTr("Back")]
         case "recovery": return [qsTr("Retry"), qsTr("Start for this session")]
         default: return reviewing ? [qsTr("Done"), qsTr("Check network")] : [qsTr("Continue")]
@@ -39,6 +39,7 @@ FocusScope {
 
     // Move both keyboard and remote focus with the choice the user can see.
     function focusChoice(index) {
+        const previous = selected
         selected = Math.max(0, Math.min(choices.length - 1, index))
         const button = buttons.itemAt(selected)
         if (button) {
@@ -46,6 +47,8 @@ FocusScope {
             scroller.contentY = Math.max(0, Math.min(button.y,
                 Math.max(0, list.height - scroller.height)))
         }
+        if (step === "layout" && selected !== previous)
+            previewLayout(selected)
     }
 
     // Clear draft rendering before retiring its scratch model.
@@ -65,13 +68,36 @@ FocusScope {
             network.focusChoice(index > 0)
         else
             focusChoice(index)
+        if (next === "layout")
+            previewLayout(selected)
+        else if (next === "colors" || next === "build")
+            previewTheme(next === "colors" ? selected : paletteIndex)
     }
 
-    // Show the real Home renderer against a draft that cannot change the profile.
+    // Compare layouts in the same neutral theme to make their placement easier to see.
+    function previewLayout(index) {
+        releasePreview()
+        problem = ""
+        if (starters[index] && palettes[0])
+            preview = layoutModel.openQuickSetupPreview(starters[index].id, palettes[0].colors)
+        if (!preview)
+            problem = layoutModel.errorString
+    }
+
+    // Compare the focused theme on Home without publishing changes.
+    function previewTheme(index) {
+        paletteIndex = index
+        problem = ""
+        releasePreview()
+        preview = layoutModel.openQuickSetupPreview(starters[starterIndex].id, colors)
+        if (!preview)
+            problem = layoutModel.errorString
+    }
+
+    // Let the user inspect a complete skin before choosing it.
     function showPreview() {
         showStep("preview", 0)
-        preview = quick ? layoutModel.openQuickSetupPreview(design.id, colors)
-                        : layoutModel.openSkinPreview(design.id)
+        preview = layoutModel.openSkinPreview(design.id)
         if (!preview) {
             problem = layoutModel.errorString
             focusChoice(1)
@@ -103,7 +129,8 @@ FocusScope {
         case "presets": showStep("options", 0); break
         case "layout": showStep("options", 1); break
         case "colors": showStep("layout", starterIndex); break
-        case "preview": showStep(quick ? "colors" : "presets", quick ? paletteIndex : presetIndex); break
+        case "build": showStep("colors", paletteIndex); break
+        case "preview": showStep("presets", presetIndex); break
         }
     }
 
@@ -117,15 +144,26 @@ FocusScope {
         case "options":
             showStep(index === 0 ? "presets" : "layout", index === 0 ? presetIndex : starterIndex)
             break
-        case "presets": quick = false; presetIndex = index; showPreview(); break
+        case "presets": presetIndex = index; showPreview(); break
         case "layout": starterIndex = index; showStep("colors", paletteIndex); break
-        case "colors": quick = true; paletteIndex = index; showPreview(); break
+        case "colors":
+            paletteIndex = index
+            showStep("build", 0)
+            break
+        case "build":
+            if (index === 1) {
+                goBack()
+            } else if (preview && layoutModel.applyQuickSetup(starters[starterIndex].id, colors)) {
+                releasePreview()
+                finish(false)
+            } else {
+                problem = layoutModel.errorString
+            }
+            break
         case "preview":
             if (index === 1) goBack()
             else if (preview) {
-                const applied = quick ? layoutModel.applyQuickSetup(design.id, colors)
-                                      : layoutModel.activateSkin(design.id)
-                if (applied) {
+                if (layoutModel.activateSkin(design.id)) {
                     releasePreview()
                     finish(false)
                 } else {
@@ -171,7 +209,7 @@ FocusScope {
 
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(root.step === "preview" ? 840 : 620, Math.max(0, parent.width - 64))
+        width: Math.min(previewFrame.visible ? 840 : 620, Math.max(0, parent.width - 64))
         height: Math.min(implicitHeight, Math.max(0, parent.height - 48))
         visible: !root.networkOpen
         spacing: 12
@@ -186,7 +224,8 @@ FocusScope {
                 options: qsTr("Choose a skin"),
                 presets: qsTr("Choose a ready-made skin"),
                 layout: qsTr("Choose a layout"),
-                colors: qsTr("Choose colours"),
+                colors: qsTr("Choose a theme"),
+                build: qsTr("Preview your skin"),
                 preview: qsTr("Preview your Home"),
                 recovery: qsTr("Setup couldn't be saved")
             })[root.step] || (root.reviewing ? qsTr("Setup guide") : qsTr("Welcome to Isolde"))
@@ -201,13 +240,13 @@ FocusScope {
             font.pixelSize: 18 * shell.textScale
             textFormat: Text.PlainText
             text: ({
-                options: qsTr("Pick a design or choose your own layout and colours."),
+                options: qsTr("Pick a complete skin or start with a layout and a theme."),
                 presets: qsTr("Select a design to see how Home will look."),
-                layout: qsTr("Choose how Home is arranged."),
-                colors: qsTr("Choose a colour palette to preview with your layout."),
-                preview: root.quick
-                    ? qsTr("%1 · %2").arg(root.design?.name || "").arg(root.palettes[root.paletteIndex]?.name || "")
-                    : root.design?.name || "",
+                layout: root.starters[root.selected]?.description || qsTr("Choose how Home is arranged."),
+                colors: qsTr("Preview a theme, then continue."),
+                build: qsTr("%1 · %2").arg(root.starters[root.starterIndex]?.name || "")
+                    .arg(root.palettes[root.paletteIndex]?.name || ""),
+                preview: root.design?.name || "",
                 recovery: qsTr("Try saving again or start Isolde for this session.")
             })[root.step] || (root.reviewing ? qsTr("Check your connection or return to Settings.")
                                             : qsTr("Set up your connection and choose how Home looks."))
@@ -217,7 +256,8 @@ FocusScope {
             objectName: "setupSkinPreview"
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(360, root.height * 0.42)
-            visible: root.step === "preview" && !!root.previewHome
+            visible: (root.step === "preview" || root.step === "layout" || root.step === "colors"
+                || root.step === "build") && !!root.previewHome
             clip: true
 
             Item {
@@ -235,6 +275,7 @@ FocusScope {
                         pageModel: root.previewHome
                         artworkResolver: root.preview
                         reducedMotion: true
+                        samplePreview: root.step !== "preview"
                     }
                 }
             }
@@ -269,25 +310,39 @@ FocusScope {
                     id: buttons
                     model: root.choices
                     delegate: Button {
+                        id: fontForChoice
                         required property int index
                         required property string modelData
                         objectName: index === 0 ? "setupStart" : "setupChoice" + index
                         width: list.width
                         implicitHeight: Math.max(48, 42 * shell.textScale)
-                        enabled: !(root.step === "preview" && index === 0 && !root.preview)
+                        enabled: !((root.step === "preview" || root.step === "build") && index === 0 && !root.preview)
                             && !(root.step === "options" && (index === 0 ? !root.presets.length
                                                                         : !root.starters.length || !root.palettes.length))
                         highlighted: activeFocus
                         font.family: shell.fontFamily
                         font.pixelSize: 19 * shell.textScale
                         text: modelData
-                        contentItem: Text {
-                            text: parent.text
-                            font: parent.font
-                            color: parent.activeFocus ? shell.selectedText : shell.text
-                            opacity: parent.enabled ? 1 : 0.55
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
+                        contentItem: RowLayout {
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData
+                                font: fontForChoice.font
+                                color: fontForChoice.activeFocus ? shell.selectedText : shell.text
+                                opacity: fontForChoice.enabled ? 1 : 0.55
+                                elide: Text.ElideRight
+                            }
+                            Repeater {
+                                model: root.step === "colors" ? ["background", "cards", "accent", "text"] : []
+                                delegate: Rectangle {
+                                    required property string modelData
+                                    Layout.preferredWidth: 18
+                                    Layout.preferredHeight: 18
+                                    radius: width / 2
+                                    border.color: shell.outline
+                                    color: root.palettes[fontForChoice.index]?.colors[modelData] || shell.surface
+                                }
+                            }
                         }
                         background: Rectangle {
                             radius: shell.radius
@@ -296,7 +351,16 @@ FocusScope {
                             border.color: parent.activeFocus ? shell.selectedFocus : shell.outline
                         }
                         Accessible.description: guidance.text
-                        onActiveFocusChanged: if (activeFocus) root.selected = index
+                        onActiveFocusChanged: {
+                            if (activeFocus) {
+                                const changed = root.selected !== index
+                                root.selected = index
+                                if (root.step === "colors" && index !== root.paletteIndex)
+                                    root.previewTheme(index)
+                                else if (root.step === "layout" && changed)
+                                    root.previewLayout(index)
+                            }
+                        }
                         onClicked: root.choose(index)
                     }
                 }

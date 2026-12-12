@@ -77,12 +77,78 @@ starterTemplates(const QString& defaultPath)
 }
 using HomeDesignData::artwork;
 using HomeDesignData::safeArtwork;
+
+// Load the Quick Build catalog independently of the skin library and page templates.
+QJsonObject quickBuildCatalog(const QString& defaultPath)
+{
+    const auto relative = QStringLiteral("quick-build-layouts.json");
+    auto object = readObject(QDir(QFileInfo(defaultPath).absolutePath()).filePath(relative));
+    if (object.isEmpty())
+        object = readObject(":/config/" + relative);
+    const auto entries = object.value("layouts").toArray();
+    if (object.size() != 4 || object.value("schemaVersion").toDouble(-1) != 1 ||
+        entries.isEmpty() || entries.size() > 8 || !object.value("pages").isArray() ||
+        object.value("pages").toArray().isEmpty() || !object.value("themes").isArray() ||
+        object.value("themes").toArray().isEmpty() || object.value("themes").toArray().size() > 12)
+        return {};
+    QSet<QString> ids;
+    for (const auto& value : entries)
+    {
+        const auto entry = value.toObject();
+        const auto id = entry.value("id").toString();
+        const auto name = entry.value("name").toString();
+        const auto description = entry.value("description").toString();
+        const auto layout = entry.value("layout").toObject();
+        if (entry.size() != 4 || !id.startsWith("layout-") || !ComponentSchema::safeId(id) ||
+            ids.contains(id) || !validName(name) || description.trimmed().isEmpty() ||
+            description.size() > 240 || layout.value("schemaVersion").toDouble(-1) != 2 ||
+            layout.contains("theme") || layout.contains("activeSkinId"))
+            return {};
+        ids.insert(id);
+    }
+    QSet<QString> themeNames;
+    for (const auto& value : object.value("themes").toArray())
+    {
+        const auto entry = value.toObject();
+        const auto name = entry.value("name").toString();
+        const auto colors = entry.value("colors").toObject();
+        if (entry.size() != 2 || !validName(name) || themeNames.contains(name) || colors.size() != 4)
+            return {};
+        for (const auto* key : {"background", "cards", "text", "accent"})
+        {
+            const QColor color(colors.value(key).toString());
+            if (!color.isValid() || color.alpha() != 255)
+                return {};
+        }
+        themeNames.insert(name);
+    }
+    return object;
+}
 } // namespace
 
-// Read the same starter catalog used by the design library so page choices stay in sync.
+// Keep page templates available to Studio after retiring them from the skin library.
 QVariantList HomeLayout::pageStarterChoices() const
 {
     return starterTemplates(m_defaultPath);
+}
+
+// Expose structural choices and descriptions without carrying any appearance values into setup.
+QVariantList HomeLayout::quickBuildLayouts() const
+{
+    QVariantList result;
+    for (const auto& value : quickBuildCatalog(m_defaultPath).value("layouts").toArray())
+    {
+        auto entry = value.toObject();
+        entry.remove("layout");
+        result.append(entry.toVariantMap());
+    }
+    return result;
+}
+
+// Offer the same independently validated themes for every structural layout.
+QVariantList HomeLayout::quickBuildThemes() const
+{
+    return quickBuildCatalog(m_defaultPath).value("themes").toArray().toVariantList();
 }
 
 QString
@@ -95,7 +161,7 @@ HomeLayout::skins() const
 {
     QVariantList result{
         QVariantMap{{"id", "builtin-default"},
-                    {"name", tr("Isolde default")},
+                    {"name", tr("Isolde simplified")},
                     {"builtIn", true},
                     {"description", tr("The original Home layout")}},
         QVariantMap{{"id", "builtin-lounge"},
@@ -110,7 +176,6 @@ HomeLayout::skins() const
                     {"name", tr("Arctic")},
                     {"builtIn", true},
                     {"description", tr("Dark Home with reflected poster shelves and a row of installed apps")}}};
-    result.append(starterTemplates(m_defaultPath));
     const QDir directory(skinDirectory());
     result.removeIf([&](const QVariant& entry) {
         return directory.exists(entry.toMap()["id"].toString() + ".deleted");
@@ -279,6 +344,12 @@ bool HomeLayout::activateSkin(const QString& id)
     for (const auto& entry : skins())
         if (entry.toMap().value("id") == m_activeSkinId)
             outgoingName = entry.toMap().value("name").toString();
+    if (outgoingName.isEmpty())
+    {
+        // Preserve an existing profile's edits when it switches off a retired skin.
+        const auto retired = skinSnapshot(m_activeSkinId, true);
+        outgoingName = retired.value("name").toString(tr("Previous skin"));
+    }
     if (!writeSkinSnapshot(m_activeSkinId, outgoingName))
         return false;
     auto document = snapshot.value("layout").toObject();
@@ -305,7 +376,7 @@ QObject* HomeLayout::openSkinEditor(const QString& id)
     editor->m_defaultTheme = m_defaultTheme;
     editor->m_userPath = m_userPath;
     editor->m_skinEditorId = id;
-    editor->m_skinEditorName = snapshot.value("name").toString(tr("Isolde default"));
+    editor->m_skinEditorName = snapshot.value("name").toString(tr("Isolde simplified"));
     auto layout = snapshot.value("layout").toObject();
     layout.remove("activeSkinId");
     if (!editor->loadDocument(QJsonDocument(layout).toJson(), false) ||
@@ -570,7 +641,12 @@ QObject* HomeLayout::openSkinPreview(const QString& id)
     closeSkinPreview();
     if (!m_owner && id == m_activeSkinId)
         return this;
-    const auto snapshot = skinSnapshot(id);
+    return createSkinPreview(skinSnapshot(id));
+}
+
+// Give each preview its own artwork and layout so it cannot edit the live skin.
+QObject* HomeLayout::createSkinPreview(const QJsonObject& snapshot)
+{
     if (m_owner || !isValidSkin(snapshot))
     {
         setError(tr("This skin is missing or invalid."));
@@ -645,39 +721,45 @@ HomeLayout::quickSetupTheme(const QVariantMap& colors)
             {"iconColor", accent}};
 }
 
-// Quick setup is always isolated: the returned model can render and apply
-// appearance changes without touching the active profile until applyQuickSetup.
-QObject*
-HomeLayout::openQuickSetupPreview(const QString& id, const QVariantMap& colors)
+// Prepare one layout and palette document with the original managed artwork references.
+QJsonObject HomeLayout::quickSetupSnapshot(const QString& id, const QVariantMap& colors) const
 {
-    if (!id.startsWith("builtin-"))
+    QJsonObject snapshot;
+    if (id.startsWith("layout-"))
     {
-        setError(tr("Choose one of the packaged quick-setup layouts."));
-        return nullptr;
+        const auto catalog = quickBuildCatalog(m_defaultPath);
+        for (const auto& value : catalog.value("layouts").toArray())
+        {
+            const auto entry = value.toObject();
+            if (entry.value("id").toString() == id)
+            {
+                auto layout = entry.value("layout").toObject();
+                layout["pages"] = catalog.value("pages");
+                layout["rootPage"] = QJsonObject{{"name", tr("Home")}, {"visible", true}, {"position", 0}};
+                snapshot = {{"schemaVersion", 1}, {"name", entry.value("name")},
+                            {"layout", layout}, {"assets", QJsonObject{}}};
+            }
+        }
     }
-    const auto snapshot = skinSnapshot(id);
+    else if (id.startsWith("builtin-"))
+        snapshot = skinSnapshot(id);
     if (!isValidSkin(snapshot) || !snapshot.value("assets").toObject().isEmpty())
-    {
-        setError(tr("This quick-setup layout is unavailable."));
-        return nullptr;
-    }
-    auto* opened = qobject_cast<HomeLayout*>(openSkinPreview(id));
-    if (!opened)
-        return nullptr;
-    if (opened == this)
-    {
-        closeSkinPreview();
-        setError(tr("Choose a different starter to preview."));
-        return nullptr;
-    }
-    if (!m_skinPreview || !m_skinPreview->setAppearance(quickSetupTheme(colors)))
-    {
-        setError(m_skinPreview ? m_skinPreview->errorString()
-                               : tr("The quick-setup preview could not be created."));
-        closeSkinPreview();
-        return nullptr;
-    }
-    return m_skinPreview;
+        return {};
+    auto document = snapshot.value("layout").toObject();
+    auto theme = document.value("theme").toObject();
+    const auto palette = quickSetupTheme(colors);
+    for (auto color = palette.cbegin(); color != palette.cend(); ++color)
+        theme.insert(color.key(), QJsonValue::fromVariant(color.value()));
+    document["theme"] = theme;
+    snapshot["layout"] = document;
+    return snapshot;
+}
+
+// Preview the palette on a scratch model even when the selected base is already active.
+QObject* HomeLayout::openQuickSetupPreview(const QString& id, const QVariantMap& colors)
+{
+    closeSkinPreview();
+    return createSkinPreview(quickSetupSnapshot(id, colors));
 }
 
 // Publish the starter and palette as one layout write so Back is draft-only
@@ -690,19 +772,37 @@ HomeLayout::applyQuickSetup(const QString& id, const QVariantMap& colors)
         setError(tr("Quick setup is unavailable for this profile."));
         return false;
     }
-    auto* preview = openQuickSetupPreview(id, colors);
-    if (!preview)
-        return false;
-    auto* model = qobject_cast<HomeLayout*>(preview);
-    if (!model || !model->save())
+    const auto snapshot = quickSetupSnapshot(id, colors);
+    if (!isValidSkin(snapshot))
     {
-        setError(model ? model->errorString() : tr("The quick setup is invalid."));
-        closeSkinPreview();
+        setError(tr("This quick-setup layout is unavailable."));
         return false;
     }
-    const auto draft = model->documentData();
+    if (id.startsWith("layout-"))
+    {
+        const auto previousSkin = m_activeSkinId;
+        const auto newId = "user-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto path = QDir(skinDirectory()).filePath(newId + ".json");
+        if (!QDir().mkpath(skinDirectory()) || !writeObject(path, snapshot))
+        {
+            setError(tr("The new skin could not be saved."));
+            return false;
+        }
+        if (!activateSkin(newId))
+        {
+            QFile::remove(path);
+            return false;
+        }
+        m_quickBuildPreviousSkin = previousSkin;
+        m_quickSetupUndo.clear();
+        closeSkinPreview();
+        emit skinsChanged();
+        return true;
+    }
+    m_quickBuildPreviousSkin.clear();
     const auto previous = documentData();
-    const bool applied = applyStudioDraft(draft);
+    const auto document = snapshot.value("layout").toObject();
+    const bool applied = applyStudioDraft(QJsonDocument(document).toJson());
     if (applied)
         m_quickSetupUndo = previous;
     else
@@ -716,6 +816,13 @@ HomeLayout::applyQuickSetup(const QString& id, const QVariantMap& colors)
 bool
 HomeLayout::undoQuickSetup()
 {
+    if (!m_quickBuildPreviousSkin.isEmpty())
+    {
+        if (!activateSkin(m_quickBuildPreviousSkin))
+            return false;
+        m_quickBuildPreviousSkin.clear();
+        return true;
+    }
     if (m_quickSetupUndo.isEmpty())
     {
         setError(tr("There is no quick-setup change to undo."));

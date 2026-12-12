@@ -533,10 +533,14 @@ Item {
                     appearance:root.appearance;selected:(root.engaged || root.highlighted) && (root.frozen?root.frozenIndex:root.client?root.client.selectedIndex:-1)===index
                     onActivated:{root.engage();if(root.client && !root.readOnly && !root.frozen){root.returnMediaKey="";root.client.selectIndex(index);root.rememberSelection();root.provider.activate(root.client,index,true,root.originId)}}
                 }
-                Column {
+                Item {
                     visible:root.squareArt;width:root.squareSize;anchors.horizontalCenter:parent.horizontalCenter
-                    spacing:4*root.unit
+                    height:squareContent.implicitHeight
                     Accessible.role:Accessible.Button;Accessible.name:modelData.title || modelData.label || ""
+                    Column {
+                        id:squareContent
+                        width:parent.width
+                        spacing:4*root.unit
                     Item {
                         width:parent.width;height:width
                         ArtworkImage {
@@ -560,6 +564,7 @@ Item {
                         width:parent.width;visible:!!text;elide:Text.ElideRight;textFormat:Text.PlainText
                         text:root.artistName(modelData);font.pixelSize:13*root.unit
                         color:root.appearance.mutedColor || "#51455D"
+                    }
                     }
                     MouseArea {
                         anchors.fill:parent;enabled:!!root.client && !root.readOnly && !root.frozen
