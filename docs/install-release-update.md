@@ -16,6 +16,17 @@ Isolde’s installation dialogs to Welcome.
 Profiles, layouts, and settings are stored in your home directory and survive
 updates.
 
+### Automated installer check
+
+Run `pwsh -NoProfile -File tools/vm-test.ps1 Test -Suite software_updates`
+from the Windows workspace. The suite now drives the packaged GTK launcher in
+an isolated Linux display using Xvfb. It checks cancellation, retry, visible
+progress and the first-launch action. The authorization, package manager and
+first-launch processes are fixtures for the GUI test. The suite also checks the
+signed desktop download and tamper rejection separately. The Firefox and App
+Center walkthrough on a clean Ubuntu desktop is still the release acceptance
+check.
+
 ### For developers (from source)
 
 Install build dependencies:
