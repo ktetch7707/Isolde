@@ -334,7 +334,6 @@ Item {
         }
         // Render the packaged Arctic skin through Home with an offline library fixture.
         function test_zz_arctic_builtin_renders_poster_shelf() {
-            console.info("Arctic checkpoint: loading")
             verify(studioFixture.reset(),homeLayout.errorString)
             verify(homeLayout.applySkin("builtin-arctic"),homeLayout.errorString)
             const movies=homeLayout.components.find(item=>item.id==="arctic-movies-shelf")
@@ -364,7 +363,6 @@ Item {
                 })
             }
             posterGrid.positionViewAtIndex(0,GridView.Contain)
-            console.info("Arctic checkpoint: artwork ready")
             tryVerify(()=>!!findChild(shelf,"libraryCard-0"))
             const firstCard=findChild(shelf,"libraryCard-0")
             verify(firstCard.reflectionHeight>0)
@@ -397,7 +395,6 @@ Item {
             tryCompare(artwork,"status",Image.Ready)
             tryVerify(()=>!!artwork.backdropColor && String(artwork.backdropColor)!==firstColor)
             if(studioFixture.artifacts)grabImage(preview).save(studioFixture.artifacts+"/studio-test-arctic-home.png")
-            console.info("Arctic checkpoint: first shelf captured")
             const nextArt=String(artwork.source)
             preview.handleCommand(inputManager.navigateDown)
             tryCompare(title,"text",arcticLibrary.continuedShelf.items[0].title)
@@ -419,13 +416,21 @@ Item {
             const nextFrame=grabImage(preview)
             verify(Qt.colorEqual(nextFrame.pixel(1,1),"#26374b"))
             if(studioFixture.artifacts)nextFrame.save(studioFixture.artifacts+"/studio-test-arctic-next-shelf.png")
-            console.info("Arctic checkpoint: next shelf captured")
             preview.handleCommand(inputManager.navigateUp)
             tryCompare(title,"text",arcticLibrary.fixtureShelf.items[1].title)
-            // The editor checks the authored shelf without sharing Home's live fixture client.
-            preview.destroy()
-            settle()
-            console.info("Arctic checkpoint: opening editor")
+            compare(studioFixture.disk(),diskBaseline)
+        }
+
+        // Use a fresh Arctic model for the editor so the live preview's renderer and client are already disposed.
+        function test_arctic_authoring_keeps_poster_controls_editable() {
+            verify(studioFixture.reset(),homeLayout.errorString)
+            verify(homeLayout.applySkin("builtin-arctic"),homeLayout.errorString)
+            const movies=homeLayout.components.find(item=>item.id==="arctic-movies-shelf")
+            verify(!!movies)
+            verify(homeLayout.setItemPresentation(movies.id,Object.assign({},movies.presentation,{
+                libraryShowLabel:true,visibleLabel:"Movie picks"
+            })),homeLayout.errorString)
+            const diskBaseline=studioFixture.disk()
             editor=createTemporaryObject(editorComponent,tests.parent)
             verify(!!editor)
             editor.show("",movies.id)
