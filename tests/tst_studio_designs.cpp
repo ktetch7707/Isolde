@@ -61,7 +61,38 @@ class StudioDesignTests : public QObject
     void
     quickSetupPreviewsAndAppliesStarterWithPaletteAtomically();
     void originalSkinPairsMatchAndThemesCanBeSwapped();
+    void quickBuiltButtonKeepsCustomColorAfterReload();
 };
+
+// A theme supplies defaults without restricting the color saved for an individual button.
+void StudioDesignTests::quickBuiltButtonKeepsCustomColorAfterReload()
+{
+    QTemporaryDir dir;
+    AppRegistry registry;
+    HomeLayout home(&registry);
+    const auto defaults = QFINDTESTDATA("../config/default-home-layout.json");
+    const auto path = dir.filePath("home.json");
+    QVERIFY(home.load(defaults, path));
+    QVERIFY2(home.applySkinPair("layout-launcher", "palette:Porcelain"), qPrintable(home.errorString()));
+    const auto before = home.appearance();
+    const QString color = "#17c6a3";
+    QVERIFY(!before.values().contains(color));
+    auto* studio = qobject_cast<StudioSession*>(home.beginStudio());
+    QVERIFY(studio);
+    const QString buttonId = "open-library-movies";
+    QVERIFY2(studio->execute("patch", {{"id", buttonId}, {"value", QVariantMap{
+        {"presentation", QVariantMap{{"surfaceColor", color}}}}}}), qPrintable(studio->errorString()));
+    QVERIFY2(studio->apply(), qPrintable(studio->errorString()));
+    HomeLayout reopened(&registry);
+    QVERIFY(reopened.load(defaults, path));
+    QCOMPARE(reopened.appearance().value("surfaceColor"), before.value("surfaceColor"));
+    const auto components = reopened.components();
+    const auto button = std::find_if(components.cbegin(), components.cend(), [&](const QVariant& entry) {
+        return entry.toMap().value("id").toString() == buttonId;
+    });
+    QVERIFY(button != components.cend());
+    QCOMPARE(button->toMap().value("presentation").toMap().value("surfaceColor").toString(), color);
+}
 
 // Exercise the production composer against the originals and save a cross-pair without touching its source.
 void StudioDesignTests::originalSkinPairsMatchAndThemesCanBeSwapped()
