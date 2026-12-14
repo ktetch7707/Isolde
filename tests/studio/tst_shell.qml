@@ -185,6 +185,8 @@ Item {
             compare(wizard.step, "colors")
             compare(wizard.choices, wizard.palettes.map(entry => entry.name))
             verify(wizard.preview !== null)
+            compare(wizard.themePreviewLayout.id, "builtin-lounge")
+            verify(wizard.previewHome.items.some(item => item.id === "hero"))
             compare(wizard.sampleMedia.length, 4)
             for (const theme of wizard.palettes)
                 compare(Object.keys(theme.colors).length, 4)
@@ -195,6 +197,7 @@ Item {
             const second = findChild(wizard, "setupChoice1")
             mouseMove(second, second.width / 2, second.height / 2)
             tryCompare(wizard, "selected", 1)
+            verify(wizard.previewHome.items.some(item => item.id === "hero"))
             compare(homeLayout.activeSkinId, initialSkin)
             if (studioFixture.artifacts) {
                 wait(350)

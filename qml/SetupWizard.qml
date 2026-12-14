@@ -19,6 +19,7 @@ FocusScope {
     readonly property bool networkOpen: step === "network"
     readonly property bool reviewing: setupState.complete
     readonly property var starters: layoutModel.skinLayoutChoices()
+    readonly property var themePreviewLayout: starters.find(entry => entry.themePreview)
     readonly property var palettes: layoutModel.skinThemeChoices()
     readonly property var sampleMedia: visible ? layoutModel.setupPreviewMedia() : []
     readonly property var previewHome: preview
@@ -74,7 +75,8 @@ FocusScope {
     function refreshPreview() {
         releasePreview()
         problem = ""
-        const layout = starters[step === "colors" ? 0 : step === "layout" ? selected : starterIndex]
+        const layout = step === "colors" ? themePreviewLayout
+            : starters[step === "layout" ? selected : starterIndex]
         const theme = palettes[step === "colors" ? selected : paletteIndex]
         if (layout && theme)
             preview = layoutModel.previewSetupSkinPair(layout.id, theme.id)
@@ -243,7 +245,7 @@ FocusScope {
                 Loader {
                     anchors.fill: parent
                     active: previewFrame.visible && !!root.previewHome
-                    sourceComponent: root.step === "colors" ? themePreview : layoutPreview
+                    sourceComponent: layoutPreview
                 }
             }
         }
@@ -265,7 +267,9 @@ FocusScope {
             Layout.column: stepLayout.sideBySide ? 1 : 0
             Layout.fillWidth: true
             visible: previewFrame.visible
-            text: root.step === "colors" ? qsTr("Theme preview") : qsTr("Layout preview · sample content")
+            text: root.step === "colors"
+                ? qsTr("%1 layout · sample content").arg(root.themePreviewLayout?.name || "")
+                : qsTr("Layout preview · sample content")
             font.family: shell.fontFamily
             font.pixelSize: 13 * shell.textScale
             color: shell.muted
@@ -359,78 +363,6 @@ FocusScope {
                             }
                         }
                         onClicked: root.choose(index)
-                    }
-                }
-            }
-        }
-    }
-
-    Component {
-        id: themePreview
-        Rectangle {
-            color: sample.background
-            gradient: Gradient {
-                GradientStop { position: 0; color: root.previewHome?.backgroundStart || sample.background }
-                GradientStop { position: 1; color: root.previewHome?.backgroundEnd || sample.background }
-            }
-            SurfacePalette { id: sample; appearance: root.previewHome?.appearance || ({}) }
-
-            ColumnLayout {
-                anchors { fill: parent; margins: 72 }
-                spacing: 30
-                Text {
-                    text: qsTr("Home")
-                    color: sample.backgroundText
-                    font.family: sample.fontFamily
-                    font.pixelSize: 58 * sample.textScale
-                    font.weight: Font.DemiBold
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    radius: Math.max(12, sample.radius)
-                    color: sample.elevated
-                    Column {
-                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 38 }
-                        spacing: 12
-                        Rectangle { width: 52; height: 5; radius: 2; color: sample.accent }
-                        Text {
-                            text: qsTr("Your library")
-                            font.family: sample.fontFamily
-                            font.pixelSize: 46 * sample.textScale
-                            font.weight: Font.DemiBold
-                            color: sample.elevatedText
-                        }
-                        Text {
-                            text: qsTr("Movies, shows, and music")
-                            font.family: sample.fontFamily
-                            font.pixelSize: 26 * sample.textScale
-                            color: sample.elevatedMuted
-                        }
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 18
-                    Repeater {
-                        model: [qsTr("Movies"), qsTr("Shows"), qsTr("Music")]
-                        delegate: Rectangle {
-                            required property string modelData
-                            required property int index
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 106
-                            radius: Math.max(10, sample.radius)
-                            color: index === 0 ? sample.selected : sample.surface
-                            border.color: index === 0 ? sample.selectedFocus : sample.outline
-                            border.width: index === 0 ? 4 : 1
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData
-                                color: index === 0 ? sample.selectedText : sample.text
-                                font.family: sample.fontFamily
-                                font.pixelSize: 26 * sample.textScale
-                            }
-                        }
                     }
                 }
             }

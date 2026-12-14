@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "themePreviewLayout": "builtin-lounge",
   "previewTitles": ["Beyond the Ridge", "The Night Train", "Blue Hour", "Open Water"],
   "recommendations": [
     {"id": "builtin-default", "layout": "Simplified", "theme": "Isolde",

@@ -125,7 +125,7 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
     const auto entries = object.value("layouts").toArray();
     const auto recommendations = object.value("recommendations").toArray();
     const auto previewTitles = object.value("previewTitles").toArray();
-    if (object.size() != 6 || object.value("schemaVersion").toDouble(-1) != 1 ||
+    if (object.size() != 7 || object.value("schemaVersion").toDouble(-1) != 1 ||
         previewTitles.size() != 4 ||
         std::any_of(previewTitles.cbegin(), previewTitles.cend(),
                     [](const auto& value) { return !validName(value.toString()); }) ||
@@ -163,6 +163,8 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
             return {};
         recommendedIds.insert(id);
     }
+    if (!recommendedIds.contains(object.value("themePreviewLayout").toString()))
+        return {};
     for (const auto& value : object.value("themes").toArray())
     {
         const auto entry = value.toObject();
@@ -212,7 +214,8 @@ QVariantList HomeLayout::skinLayoutChoices() const
         const auto id = entry.value("id").toString();
         result.append(QVariantMap{{"id", id}, {"name", entry.value("layout").toString()},
                                   {"description", entry.value("description").toString()},
-                                  {"themeId", id}, {"recommended", true}});
+                                  {"themeId", id}, {"recommended", true},
+                                  {"themePreview", id == catalog.value("themePreviewLayout").toString()}});
     }
     return quickBuildLayouts() + result;
 }
