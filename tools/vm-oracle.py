@@ -263,6 +263,7 @@ SUITES = {"all": None, "capture_protocol": ("isolde_capture_tests", "isolde_seri
           "studio_cutover": "isolde_studio_quick_tests",
           "studio_design_contracts": ("isolde_studio_design_tests",),
           "skin_pairs": ("isolde_studio_design_tests", "isolde_studio_quick_tests"),
+          "skin_pair_gallery": ("isolde_studio_quick_tests",),
           "studio_reuse": ("isolde_studio_quick_tests", "isolde_studio_design_tests"),
           "studio_remaining": ("isolde_studio_quick_tests", "isolde_studio_design_tests", "isolde_component_tests"),
           "studio_performance": ("isolde_studio_quick_tests", "isolde_studio_design_tests", "isolde_component_tests"),
@@ -1738,7 +1739,8 @@ class Oracle:
         self.update(changedFiles=changed, suite=suite, sourceDigest=digest(self.run / "files.sha256"))
         build = work / "build"
         self.stage("configure", ["cmake", "-S", str(work / "source"), "-B", str(build), "-G", "Ninja",
-                                 "-DBUILD_TESTING=ON", "-DCMAKE_BUILD_TYPE=Debug", "-DCMAKE_CXX_FLAGS_DEBUG=-g1"], 120)
+                                 "-DBUILD_TESTING=ON", "-DCMAKE_BUILD_TYPE=Debug", "-DCMAKE_CXX_FLAGS_DEBUG=-g1",
+                                 "-DISOLDE_CAPTURE_SKIN_PAIR_GALLERY=" + ("ON" if suite == "skin_pair_gallery" else "OFF")], 120)
         command = ["cmake", "--build", str(build), "--parallel", "2"]
         targets, pattern = suite_selection(suite)
         if reuse:targets=targets+['isolde','isolde-recovery','isolde-native-host']

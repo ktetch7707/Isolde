@@ -544,6 +544,12 @@ if(BUILD_TESTING)
     add_test(NAME studio_shell COMMAND isolde_studio_quick_tests -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_shell.qml)
     set_tests_properties(studio_shell PROPERTIES TIMEOUT 30 LABELS "shell;studio;quick;qml"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    if(ISOLDE_CAPTURE_SKIN_PAIR_GALLERY)
+        add_test(NAME skin_pair_gallery COMMAND isolde_studio_quick_tests
+            -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_skin_pair_gallery.qml)
+        set_tests_properties(skin_pair_gallery PROPERTIES TIMEOUT 180
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+    endif()
     add_test(NAME store_remote_ui COMMAND isolde_studio_quick_tests -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_store.qml)
     add_test(NAME sources_remote_ui COMMAND isolde_studio_quick_tests -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/studio/tst_sources.qml)
     set_tests_properties(sources_remote_ui PROPERTIES TIMEOUT 60 LABELS "sources;quick;qml"

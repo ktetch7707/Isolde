@@ -78,6 +78,17 @@ class StudioTestSetup : public QObject
     {
         return qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     }
+
+    // Load the packaged first-run Home before resolving the gallery's starter pairs.
+    Q_INVOKABLE bool loadSkinGalleryProfile()
+    {
+        if (!temp.isValid())
+            return false;
+        saved = temp.filePath(QStringLiteral("skin-pair-gallery.json"));
+        const auto defaults = QFileInfo(QStringLiteral(STUDIO_DEFAULTS)).dir()
+            .filePath(QStringLiteral("default-home-layout.json"));
+        return home.load(defaults, saved);
+    }
     Q_INVOKABLE double
     monotonicMilliseconds() const
     {
