@@ -525,8 +525,8 @@ Item {
                 width:grid.cellWidth;height:grid.cellHeight
                 readonly property bool focusedRow:(root.engaged || root.highlighted) && (root.frozen?root.frozenIndex:root.client?root.client.selectedIndex:-1)===index
                 readonly property var art: {
-                    if (root.setupPreview && modelData.logoSource)
-                        return {source: modelData.logoSource}
+                    if (root.setupPreview)
+                        return null
                     const revision=root.provider ? root.provider.revision : 0
                     return root.provider && !root.usingSamples && !root.listMode
                         ? root.provider.artwork(modelData.mediaType,modelData.mediaId) : null

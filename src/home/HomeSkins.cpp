@@ -1,5 +1,4 @@
 #include <QCryptographicHash>
-#include <QBuffer>
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -7,7 +6,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -80,6 +78,29 @@ starterTemplates(const QString& defaultPath)
 using HomeDesignData::artwork;
 using HomeDesignData::safeArtwork;
 
+// Omit optional artwork fields entirely so the preview still passes the normal layout schema.
+QJsonValue withoutPreviewArtwork(const QJsonValue& value)
+{
+    if (value.isObject())
+    {
+        auto object = value.toObject();
+        object.remove("wallpaper");
+        object.remove("customLogo");
+        object.remove("captureInputArtwork");
+        for (auto it = object.begin(); it != object.end(); ++it)
+            it.value() = withoutPreviewArtwork(it.value());
+        return object;
+    }
+    if (value.isArray())
+    {
+        auto array = value.toArray();
+        for (auto it = array.begin(); it != array.end(); ++it)
+            *it = withoutPreviewArtwork(*it);
+        return array;
+    }
+    return value;
+}
+
 // Reject incomplete or translucent preview swatches at the catalog boundary.
 bool validPreviewColors(const QJsonObject& colors)
 {
@@ -103,7 +124,11 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
         object = readObject(":/config/" + relative);
     const auto entries = object.value("layouts").toArray();
     const auto recommendations = object.value("recommendations").toArray();
-    if (object.size() != 5 || object.value("schemaVersion").toDouble(-1) != 1 ||
+    const auto previewTitles = object.value("previewTitles").toArray();
+    if (object.size() != 6 || object.value("schemaVersion").toDouble(-1) != 1 ||
+        previewTitles.size() != 4 ||
+        std::any_of(previewTitles.cbegin(), previewTitles.cend(),
+                    [](const auto& value) { return !validName(value.toString()); }) ||
         recommendations.isEmpty() || recommendations.size() > 8 ||
         entries.isEmpty() || entries.size() > 8 || !object.value("pages").isArray() ||
         object.value("pages").toArray().isEmpty() || !object.value("themes").isArray() ||
@@ -220,39 +245,12 @@ QVariantList HomeLayout::skinThemeChoices() const
     return result;
 }
 
-// Reuse the packaged Lounge artwork as a fixed sample library, without opening the user's Kodi library.
+// Supply fictional labels for the setup renderer without loading artwork or a user's library.
 QVariantList HomeLayout::setupPreviewMedia() const
 {
-    const auto relative = QStringLiteral("skins/lounge.json");
-    auto sample = readObject(QDir(QFileInfo(m_defaultPath).absolutePath()).filePath(relative));
-    if (sample.isEmpty())
-        sample = readObject(":/config/" + relative);
-    const auto assets = sample.value("assets").toObject();
-    const auto components = sample.value("layout").toObject().value("components").toArray();
     QVariantList result;
-    QHash<QString, QImage> sources;
-    for (const auto& value : components)
-    {
-        const auto item = value.toObject();
-        const auto path = item.value("customLogo").toString();
-        const auto crop = item.value("presentation").toObject().value("imageCrop").toObject();
-        if (!safeArtwork(path) || crop.isEmpty() || !assets.contains(path))
-            continue;
-        if (!sources.contains(path))
-            sources.insert(path, QImage::fromData(QByteArray::fromBase64(assets.value(path).toString().toLatin1())));
-        const auto source = sources.value(path);
-        const QRect area(crop["x"].toInt(), crop["y"].toInt(), crop["width"].toInt(), crop["height"].toInt());
-        if (area.isEmpty() || !source.rect().contains(area))
-            continue;
-        QByteArray data;
-        QBuffer buffer(&data);
-        if (!buffer.open(QIODevice::WriteOnly) || !source.copy(area).save(&buffer, "JPEG", 88))
-            continue;
-        result.append(QVariantMap{{"title", item.value("name").toString()}, {"mediaType", "movie"},
-            {"logoSource", "data:image/jpeg;base64," + QString::fromLatin1(data.toBase64())}});
-        if (result.size() == 4)
-            break;
-    }
+    for (const auto& value : quickBuildCatalog(m_defaultPath).value("previewTitles").toArray())
+        result.append(QVariantMap{{"title", value.toString()}, {"mediaType", "movie"}});
     return result;
 }
 
@@ -953,6 +951,37 @@ QObject* HomeLayout::previewSkinPair(const QString& layoutId, const QString& the
 {
     closeSkinPreview();
     return createSkinPreview(skinPairSnapshot(layoutId, themeId));
+}
+
+// Remove imagery from a disposable setup model while retaining the original pairing for Apply.
+QObject* HomeLayout::previewSetupSkinPair(const QString& layoutId, const QString& themeId)
+{
+    closeSkinPreview();
+    auto snapshot = skinPairSnapshot(layoutId, themeId);
+    if (snapshot.isEmpty())
+        return createSkinPreview(snapshot);
+    const auto source = snapshot.value("layout");
+    auto document = withoutPreviewArtwork(source).toObject();
+    const auto originalComponents = source.toObject().value("components").toArray();
+    auto components = document.value("components").toArray();
+    const auto labels = setupPreviewMedia();
+    for (qsizetype index = 0, sample = 0; index < components.size() && !labels.isEmpty(); ++index)
+    {
+        if (originalComponents.at(index).toObject().value("customLogo").toString().isEmpty())
+            continue;
+        auto component = components.at(index).toObject();
+        component.insert("name", labels.at(sample++ % labels.size()).toMap().value("title").toString());
+        auto appearance = component.value("presentation").toObject();
+        appearance.remove("label");
+        appearance.remove("imageCrop");
+        component.insert("presentation", appearance);
+        components[index] = component;
+    }
+    if (document.contains("components"))
+        document.insert("components", components);
+    snapshot.insert("layout", document);
+    snapshot.insert("assets", QJsonObject{});
+    return createSkinPreview(snapshot);
 }
 
 // Save a new pair through the existing skin activation transaction and retain Undo.

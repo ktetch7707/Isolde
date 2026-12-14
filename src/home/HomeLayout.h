@@ -183,6 +183,7 @@ class HomeLayout final : public QObject
     Q_INVOKABLE QVariantList skinLayoutChoices() const;
     Q_INVOKABLE QVariantList skinThemeChoices() const;
     Q_INVOKABLE QVariantList setupPreviewMedia() const;
+    Q_INVOKABLE QObject* previewSetupSkinPair(const QString& layoutId, const QString& themeId);
     Q_INVOKABLE QObject* previewSkinPair(const QString& layoutId, const QString& themeId);
     Q_INVOKABLE bool applySkinPair(const QString& layoutId, const QString& themeId);
     QJsonObject skinPairSnapshot(const QString& layoutId, const QString& themeId) const;

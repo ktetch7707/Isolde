@@ -62,7 +62,28 @@ class StudioDesignTests : public QObject
     quickSetupPreviewsAndAppliesStarterWithPaletteAtomically();
     void originalSkinPairsMatchAndThemesCanBeSwapped();
     void quickBuiltButtonKeepsCustomColorAfterReload();
+    void setupPreviewKeepsOriginalArtworkOutOfItsDraft();
 };
+
+// Assert that sanitizing a setup preview leaves the original skin and the active profile intact.
+void StudioDesignTests::setupPreviewKeepsOriginalArtworkOutOfItsDraft()
+{
+    QTemporaryDir dir;
+    AppRegistry registry;
+    HomeLayout home(&registry);
+    QVERIFY(home.load(QFINDTESTDATA("../config/default-home-layout.json"), dir.filePath("home.json")));
+    const auto original = home.skinPairSnapshot("builtin-lounge", "builtin-lounge");
+    const auto before = home.committedDocument();
+    auto* preview = qobject_cast<HomeLayout*>(home.previewSetupSkinPair("builtin-lounge", "builtin-pastel"));
+    QVERIFY2(preview, qPrintable(home.errorString()));
+    const auto bytes = preview->committedDocument();
+    QVERIFY(!bytes.contains("artwork/reference.jpg"));
+    QVERIFY(!bytes.contains("artwork/wallpaper.png"));
+    QVERIFY(!bytes.contains("Once Upon a Time"));
+    QVERIFY(!bytes.contains("The Fellowship of the Ring"));
+    QCOMPARE(home.skinPairSnapshot("builtin-lounge", "builtin-lounge"), original);
+    QCOMPARE(home.committedDocument(), before);
+}
 
 // A theme supplies defaults without restricting the color saved for an individual button.
 void StudioDesignTests::quickBuiltButtonKeepsCustomColorAfterReload()

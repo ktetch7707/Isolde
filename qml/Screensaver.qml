@@ -22,6 +22,7 @@ Item {
         previewOnly:true
         ambientPlayback:root.ambientPlayback
         artworkResolver:root.artworkResolver
+        appProvider:root.setupPreview ? null : typeof appRegistry !== "undefined" ? appRegistry : null
         menuPages:root.artworkResolver ? root.artworkResolver.studioPages : []
         libraryProvider:root.libraryProvider
         samplePreview:root.samplePreview

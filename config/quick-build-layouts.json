@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "previewTitles": ["Beyond the Ridge", "The Night Train", "Blue Hour", "Open Water"],
   "recommendations": [
     {"id": "builtin-default", "layout": "Simplified", "theme": "Isolde",
      "description": "A short list of essentials, starting with your media.",

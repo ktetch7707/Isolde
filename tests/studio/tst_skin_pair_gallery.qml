@@ -39,7 +39,7 @@ Item {
                     const layout = layouts[row]
                     const theme = themes[column]
                     preview = null
-                    preview = homeLayout.previewSkinPair(layout.id, theme.id)
+                    preview = homeLayout.previewSetupSkinPair(layout.id, theme.id)
                     verify(preview !== null, layout.name + " × " + theme.name + ": " + homeLayout.errorString)
                     // Give the new page and its asynchronous artwork time to reach the render thread.
                     wait(350)
