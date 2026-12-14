@@ -164,35 +164,37 @@ def main():
         network_fixture(evidence)
         env["PATH"] = str(evidence) + os.pathsep + env["PATH"]
         routes = ("wired", "wifi", "offline", "blocked", "repeat", "join-success", "join-rejected", "join-timeout", "join-cancel")
-        accept_default = ["Return"] * 3
+        accept_default = ["Down", "Down", "Return"]
         walk(executable, evidence, env, "wired", [
-            ("welcome", []), ("network", ["Return"]), ("theme", ["Return"]),
-            ("layout", ["Return"] + ["Down"] * 6),
-            ("confirm", ["Return"]), ("home", ["Return"])], capture)
+            ("welcome", []), ("network", ["Return"]), ("theme", ["Return", "Return"]),
+            ("layout", ["Return", "Down", "Return"]),
+            ("confirm", ["Return"]), ("home", ["Down", "Return"])], capture)
         walk(executable, evidence, env, "wifi", [
-            ("network", ["Return"]), ("colors", ["Return", "Down"]),
-            ("layout", ["Return"]), ("showcase", ["Down"]), ("launcher", ["Down"]),
+            ("network", ["Return"]),
+            ("layout", ["Return", "Down", "Return"] + ["Up"] * 6),
+            ("showcase", ["Down"]), ("launcher", ["Down"]),
             ("dashboard", ["Down"]), ("carousel", ["Down"]),
-            ("quick-preview", ["Return"]), ("quick-back", ["Escape"] + ["Up"] * 4),
-            ("build", ["Return"]), ("home", ["Return"])], capture)
+            ("quick-preview", ["Return"]), ("quick-back", ["Return"] + ["Up"] * 4),
+            ("colors", ["Return", "Up", "Return", "Down"]),
+            ("build", ["Return"]), ("home", accept_default)], capture)
         walk(executable, evidence, env, "offline", [
             ("network", ["Return"]), ("home", ["Return"] + accept_default),
             ("media", ["Return"])], capture)
         walk(executable, evidence, env, "blocked", [
-            ("retry", ["Return"] * 5), ("home", ["Down", "Return"])], capture, blocked=True)
+            ("retry", ["Return"] * 2 + accept_default), ("home", ["Down", "Return"])], capture, blocked=True)
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)
         # Use only remote keys to choose a secured network, enter a fixture digit, and select Done.
         begin = [("password", ["Return", "Right", "Return", "Return"]),
                  ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 6 + ["Return"])]
         for name in routes[5:]:
             if name == "join-success":
-                end = [("result", []), ("skin-preview", ["Return"] * 3)]
+                end = [("result", []), ("skin-preview", ["Return"])]
             elif name == "join-cancel":
-                end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left"] + ["Return"] * 3)]
+                end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left", "Return"])]
             else:
                 end = [("result", []), ("retry", ["Return"]),
-                       ("skin-preview", ["Escape", "Escape", "Left"] + ["Return"] * 3)]
-            walk(executable, evidence, env, name, begin + end + [("home", ["Return"])], capture)
+                       ("skin-preview", ["Escape", "Escape", "Left", "Return"])]
+            walk(executable, evidence, env, name, begin + end + [("home", accept_default)], capture)
         (evidence / "result.json").write_text(json.dumps({"passed": True, "routes": routes}))
 
 

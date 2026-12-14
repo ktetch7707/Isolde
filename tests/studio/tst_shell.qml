@@ -165,7 +165,7 @@ Item {
             compare(ambientSettings.timeoutMinutes,5);verify(ambientSettings.enabled)
             if(studioFixture.artifacts)grabImage(ambient).save(studioFixture.artifacts+"/studio-test-shell-ambient-"+data.tag+".png")
         }
-        // First run always chooses the theme before the layout, then applies one complete pair.
+        // Theme-first browsing uses Lounge until a layout is chosen and saves only on Apply.
         function test_setup_theme_then_layout() {
             setupState.complete = false
             setupState.failSave = false
@@ -182,10 +182,13 @@ Item {
             verify(findChild(wizard, "setupStart").activeFocus)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Return)
+            compare(wizard.step, "build")
+            verify(wizard.choices[1].indexOf("Lounge") >= 0)
+            keyClick(Qt.Key_Return)
             compare(wizard.step, "colors")
             compare(wizard.choices, wizard.palettes.map(entry => entry.name))
             verify(wizard.preview !== null)
-            compare(wizard.themePreviewLayout.id, "builtin-lounge")
+            compare(wizard.starters[wizard.starterIndex].id, "builtin-lounge")
             verify(wizard.previewHome.items.some(item => item.id === "hero"))
             compare(wizard.sampleMedia.length, 4)
             for (const theme of wizard.palettes)
@@ -204,6 +207,10 @@ Item {
                 grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-theme-chooser.png")
             }
             keyClick(Qt.Key_Return)
+            compare(wizard.step, "build")
+            verify(wizard.choices[0].indexOf("Porcelain") >= 0)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
             compare(wizard.step, "layout")
             compare(wizard.paletteIndex, 1)
             compare(wizard.choices, wizard.starters.map(entry => entry.name))
@@ -218,17 +225,15 @@ Item {
             }
             keyClick(Qt.Key_Return)
             compare(wizard.step, "build")
-            keyClick(Qt.Key_Escape)
-            compare(wizard.step, "layout")
             compare(homeLayout.activeSkinId, initialSkin)
             compare(setupState.saveAttempts, 0)
-            keyClick(Qt.Key_Return)
+            wizard.focusChoice(2)
             keyClick(Qt.Key_Return)
             compare(wizard.homeEntries, 1)
             compare(setupState.saveAttempts, 1)
         }
 
-        // Previewing a theme and backing out must leave the committed skin untouched.
+        // Layout-first keeps the chosen arrangement when changing or canceling a theme.
         function test_setup_quick_build_draft() {
             setupState.complete = false
             setupState.failSave = false
@@ -237,17 +242,23 @@ Item {
             verify(wizard !== null)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Return)
-            compare(wizard.step, "colors")
-            keyClick(Qt.Key_Down)
-            verify(wizard.preview !== null)
-            compare(wizard.selected, 1)
+            wizard.focusChoice(1)
             keyClick(Qt.Key_Return)
             compare(wizard.step, "layout")
-            keyClick(Qt.Key_Down)
-            compare(wizard.selected, 1)
-            keyClick(Qt.Key_Escape)
+            wizard.focusChoice(2)
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "build")
+            compare(wizard.starterIndex, 2)
+            verify(wizard.choices[1].indexOf("Launcher") >= 0)
+            wizard.focusChoice(0)
+            keyClick(Qt.Key_Return)
             compare(wizard.step, "colors")
-            tryCompare(wizard, "selected", 1)
+            wizard.focusChoice(1)
+            verify(wizard.previewHome.items.some(item => item.id === "open-library-movies"))
+            keyClick(Qt.Key_Escape)
+            compare(wizard.step, "build")
+            compare(wizard.starterIndex, 2)
+            compare(wizard.paletteIndex, 0)
             compare(studioFixture.disk(), original)
         }
 
@@ -258,7 +269,10 @@ Item {
             setupState.saveAttempts = 0
             const wizard = createTemporaryObject(setupWizardComponent, parent)
             verify(wizard !== null)
-            for (let i = 0; i < 5; ++i) keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            wizard.focusChoice(2)
+            keyClick(Qt.Key_Return)
             const primary = findChild(wizard, "setupStart")
             compare(primary.text, "Retry")
             verify(primary.activeFocus)

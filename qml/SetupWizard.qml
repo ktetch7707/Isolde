@@ -10,16 +10,16 @@ FocusScope {
 
     property string step: "welcome"
     property int selected: 0
-    property int starterIndex: 0
+    property int starterIndex: Math.max(0, starters.findIndex(entry => entry.themePreview))
     property int paletteIndex: 0
     property var preview: null
     property string problem: ""
     property bool changingStep: false
     readonly property bool browsingPair: step === "colors" || step === "layout"
+    readonly property bool designing: step === "build" || browsingPair
     readonly property bool networkOpen: step === "network"
     readonly property bool reviewing: setupState.complete
     readonly property var starters: layoutModel.skinLayoutChoices()
-    readonly property var themePreviewLayout: starters.find(entry => entry.themePreview)
     readonly property var palettes: layoutModel.skinThemeChoices()
     readonly property var sampleMedia: visible ? layoutModel.setupPreviewMedia() : []
     readonly property var previewHome: preview
@@ -28,7 +28,11 @@ FocusScope {
         switch (step) {
         case "layout": return starters.map(entry => entry.name)
         case "colors": return palettes.map(entry => entry.name)
-        case "build": return [qsTr("Use this skin"), qsTr("Back")]
+        case "build": return [
+            qsTr("Theme · %1").arg(palettes[paletteIndex]?.name || ""),
+            qsTr("Layout · %1").arg(starters[starterIndex]?.name || ""),
+            qsTr("Use this skin")
+        ]
         case "recovery": return [qsTr("Retry"), qsTr("Start for this session")]
         default: return reviewing ? [qsTr("Done"), qsTr("Check network")] : [qsTr("Continue")]
         }
@@ -67,7 +71,7 @@ FocusScope {
         else
             focusChoice(index)
         changingStep = false
-        if (browsingPair || next === "build")
+        if (designing)
             refreshPreview()
     }
 
@@ -75,8 +79,7 @@ FocusScope {
     function refreshPreview() {
         releasePreview()
         problem = ""
-        const layout = step === "colors" ? themePreviewLayout
-            : starters[step === "layout" ? selected : starterIndex]
+        const layout = starters[step === "layout" ? selected : starterIndex]
         const theme = palettes[step === "colors" ? selected : paletteIndex]
         if (layout && theme)
             preview = layoutModel.previewSetupSkinPair(layout.id, theme.id)
@@ -105,9 +108,9 @@ FocusScope {
         switch (step) {
         case "welcome": if (reviewing) finish(false); break
         case "network": showStep("welcome", reviewing ? 1 : 0); break
-        case "colors": showStep("network", 0); break
-        case "layout": showStep("colors", paletteIndex); break
-        case "build": showStep("layout", starterIndex); break
+        case "colors": showStep("build", 0); break
+        case "layout": showStep("build", 1); break
+        case "build": showStep("network", 0); break
         }
     }
 
@@ -120,15 +123,17 @@ FocusScope {
             break
         case "colors":
             paletteIndex = index
-            showStep("layout", starterIndex)
+            showStep("build", 0)
             break
         case "layout":
             starterIndex = index
-            showStep("build", 0)
+            showStep("build", 1)
             break
         case "build":
-            if (index === 1) {
-                goBack()
+            if (index === 0) {
+                showStep("colors", paletteIndex)
+            } else if (index === 1) {
+                showStep("layout", starterIndex)
             } else if (preview && layoutModel.applySkinPair(starters[starterIndex].id, palettes[paletteIndex].id)) {
                 releasePreview()
                 finish(false)
@@ -159,7 +164,7 @@ FocusScope {
 
     onVisibleChanged: {
         if (visible) {
-            starterIndex = 0
+            starterIndex = Math.max(0, starters.findIndex(entry => entry.themePreview))
             paletteIndex = 0
             showStep("welcome", 0)
         } else {
@@ -173,7 +178,7 @@ FocusScope {
 
     GridLayout {
         id: stepLayout
-        readonly property bool sideBySide: root.browsingPair && root.width >= 960
+        readonly property bool sideBySide: root.designing && root.width >= 960
         columns: sideBySide ? 2 : 1
         anchors.centerIn: parent
         width: Math.min(sideBySide ? 1440 : previewFrame.visible ? 840 : 620,
@@ -196,7 +201,7 @@ FocusScope {
             text: ({
                 layout: qsTr("Choose a layout"),
                 colors: qsTr("Choose a theme"),
-                build: qsTr("Preview your skin"),
+                build: qsTr("Make Isolde yours"),
                 recovery: qsTr("Setup couldn't be saved")
             })[root.step] || (root.reviewing ? qsTr("Setup guide") : qsTr("Welcome to Isolde"))
             Accessible.role: Accessible.Heading
@@ -215,8 +220,7 @@ FocusScope {
             text: ({
                 layout: root.starters[root.selected]?.description || qsTr("Choose how Home is arranged."),
                 colors: qsTr("Compare backgrounds, cards, and the focus outline."),
-                build: qsTr("%1 theme · %2 layout").arg(root.palettes[root.paletteIndex]?.name || "")
-                    .arg(root.starters[root.starterIndex]?.name || ""),
+                build: qsTr("Start with either choice. The preview shows how they work together."),
                 recovery: qsTr("Try saving again or start Isolde for this session.")
             })[root.step] || (root.reviewing ? qsTr("Check your connection or return to Settings.")
                                             : qsTr("Set up your connection and choose how Home looks."))
@@ -231,7 +235,7 @@ FocusScope {
             Layout.preferredHeight: stepLayout.sideBySide
                 ? Math.min(root.height * 0.68, width * 9 / 16)
                 : Math.min(360, root.height * 0.42)
-            visible: root.browsingPair || (root.step === "build" && !!root.previewHome)
+            visible: root.designing
             clip: true
 
             Item {
@@ -267,9 +271,8 @@ FocusScope {
             Layout.column: stepLayout.sideBySide ? 1 : 0
             Layout.fillWidth: true
             visible: previewFrame.visible
-            text: root.step === "colors"
-                ? qsTr("%1 layout · sample content").arg(root.themePreviewLayout?.name || "")
-                : qsTr("Layout preview · sample content")
+            text: qsTr("%1 layout · %2 theme").arg(root.starters[root.step === "layout" ? root.selected : root.starterIndex]?.name || "")
+                .arg(root.palettes[root.step === "colors" ? root.selected : root.paletteIndex]?.name || "")
             font.family: shell.fontFamily
             font.pixelSize: 13 * shell.textScale
             color: shell.muted
@@ -307,7 +310,7 @@ FocusScope {
                                                          : Math.max(48, 42 * shell.textScale)
                         leftPadding: root.browsingPair ? 15 : 10
                         rightPadding: leftPadding
-                        enabled: !(root.step === "build" && index === 0 && !root.preview)
+                        enabled: !(root.step === "build" && index === 2 && !root.preview)
                         highlighted: activeFocus
                         font.family: shell.fontFamily
                         font.pixelSize: 19 * shell.textScale
@@ -387,7 +390,7 @@ FocusScope {
         anchors { fill: parent; margins: 32 }
         visible: root.networkOpen
         appearance: root.layoutModel.homeAppearance
-        onContinueRequested: root.reviewing ? root.finish(false) : root.showStep("colors", root.paletteIndex)
+        onContinueRequested: root.reviewing ? root.finish(false) : root.showStep("build", 0)
         onBackRequested: root.goBack()
     }
 }
