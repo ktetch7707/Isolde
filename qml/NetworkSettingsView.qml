@@ -71,7 +71,7 @@ Item {
                     networkSettings.cancelWifiConnection()
             } else if (command === inputManager.back || command === inputManager.confirm) {
                 const retry = command === inputManager.confirm && joinState === "failed"
-                const returnToSetup = setupMode && joinState === "connected"
+                const advanceSetup = setupMode && joinState === "connected" && command === inputManager.confirm
                 joinState = ""
                 if (retry && joinNeedsPassword) {
                     selectedSsid = joinSsid
@@ -82,7 +82,7 @@ Item {
                     wifiPassword.forceActiveFocus()
                 } else if (retry) {
                     startWifiJoin(joinSsid, "", false, false)
-                } else if (returnToSetup) {
+                } else if (advanceSetup) {
                     setupConnectionAccepted()
                 } else {
                     root.forceActiveFocus()
@@ -280,7 +280,8 @@ Item {
                     implicitHeight: 54 * shell.gapScale
                     implicitWidth: Math.min(parent.width, 240 * shell.gapScale)
                     font.pixelSize: 20 * shell.textScale
-                    text: root.joinState === "pending" ? "Stop waiting" : root.joinState === "failed" ? "Try again" : "Done"
+                    text: root.joinState === "pending" ? qsTr("Stop waiting") : root.joinState === "failed" ? qsTr("Try again")
+                        : root.setupMode ? qsTr("Continue") : qsTr("Done")
                     onClicked: root.handleCommand(inputManager.confirm)
                 }
             }

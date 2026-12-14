@@ -283,9 +283,9 @@ Item {
         // Cover the same setup component used by the wizard with wired, Wi-Fi, and offline fixtures.
         function test_setup_network_defaults_data() {
             return [
-                {tag: "wired", devices: [{type: "ethernet", state: "connected"}], networks: [], name: "Wired connection", primary: "Use this connection"},
-                {tag: "wifi", devices: [{type: "wifi", state: "connected", connection: "Saved profile"}], networks: [{ssid: "Home Wi-Fi", active: true, security: "WPA2"}], name: "Home Wi-Fi", primary: "Use this connection"},
-                {tag: "offline", devices: [{type: "wifi", state: "disconnected"}], networks: [], name: "", primary: "Continue offline"}
+                {tag: "wired", devices: [{type: "ethernet", state: "connected"}], networks: [], name: "Wired connection", primary: "Use this connection", connectivity: "full", status: "Internet available"},
+                {tag: "wifi", devices: [{type: "wifi", state: "connected", connection: "Saved profile"}], networks: [{ssid: "Home Wi-Fi", active: true, security: "WPA2"}], name: "Home Wi-Fi", primary: "Use this connection", connectivity: "portal", status: "This network may need a sign-in to use the internet."},
+                {tag: "offline", devices: [{type: "wifi", state: "disconnected"}], networks: [], name: "", primary: "Continue offline", connectivity: "none", status: "You can finish setup now and connect later in Settings."}
             ]
         }
 
@@ -293,6 +293,7 @@ Item {
         function test_setup_network_defaults(data) {
             networkSettings.devices = data.devices
             networkSettings.wifiNetworks = data.networks
+            networkSettings.connectivity = data.connectivity
             networkSettings.connectRequests = 0
             const page = createTemporaryObject(setupNetworkComponent, parent)
             verify(page !== null)
@@ -302,6 +303,9 @@ Item {
             page.focusChoice(false)
             compare(page.connectionName, data.name)
             compare(primary.text, data.primary)
+            compare(findChild(page, "setupConnectionStatus").text, data.status)
+            if (studioFixture.artifacts)
+                grabImage(page).save(studioFixture.artifacts + "/studio-test-setup-network-" + data.tag + ".png")
             verify(primary.activeFocus)
             verify(!picker.visible)
             page.handleCommand(inputManager.confirm)
@@ -318,6 +322,27 @@ Item {
             verify(!picker.visible)
             verify(change.activeFocus)
             networkSettings.devices = []
+            networkSettings.wifiNetworks = []
+            networkSettings.connectivity = "none"
+        }
+
+        // Acknowledging a successful Wi-Fi connection advances once; Back still returns to the list.
+        function test_setup_wifi_success_advances_without_second_confirmation() {
+            networkSettings.wifiNetworks = [{ssid: "Fixture Wi-Fi", active: true, security: "WPA2"}]
+            const page = createTemporaryObject(setupNetworkComponent, parent)
+            verify(page !== null)
+            const picker = findChild(page, "setupNetworkPicker")
+            page.openChooser()
+            page.handleCommand(inputManager.confirm)
+            compare(picker.joinState, "connected")
+            page.handleCommand(inputManager.back)
+            verify(page.choosing)
+            compare(page.continues, 0)
+            page.handleCommand(inputManager.confirm)
+            compare(picker.joinState, "connected")
+            page.handleCommand(inputManager.confirm)
+            verify(!page.choosing)
+            compare(page.continues, 1)
             networkSettings.wifiNetworks = []
         }
 

@@ -186,7 +186,7 @@ def main():
                  ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 6 + ["Return"])]
         for name in routes[5:]:
             if name == "join-success":
-                end = [("result", []), ("skin-preview", ["Return"] * 4)]
+                end = [("result", []), ("skin-preview", ["Return"] * 3)]
             elif name == "join-cancel":
                 end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left"] + ["Return"] * 3)]
             else:

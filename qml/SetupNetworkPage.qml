@@ -9,7 +9,19 @@ FocusScope {
 
     property bool choosing: false
     property bool changeSelected: false
+    property var appearance: ({})
     readonly property string connectionName: currentConnection()
+    readonly property string connectionStatus: {
+        if (!connectionName)
+            return qsTr("You can finish setup now and connect later in Settings.")
+        switch (networkSettings.connectivity) {
+        case "full": return qsTr("Internet available")
+        case "portal": return qsTr("This network may need a sign-in to use the internet.")
+        case "limited":
+        case "none": return qsTr("Connected to the network. Internet access is unavailable.")
+        default: return qsTr("Connected to the network. Internet access is unconfirmed.")
+        }
+    }
 
     // Use NetworkManager's existing connection without scanning or reconnecting on this page.
     function currentConnection() {
@@ -70,7 +82,29 @@ FocusScope {
         }
     }
 
-    SurfacePalette { id: shell }
+    SurfacePalette { id: shell; appearance: root.appearance }
+
+    component SetupChoice: Button {
+        id: choice
+        leftPadding: 18 * shell.gapScale
+        rightPadding: leftPadding
+        implicitHeight: Math.max(48, 54 * shell.gapScale)
+        font.family: shell.fontFamily
+        font.pixelSize: 20 * shell.textScale
+        contentItem: Text {
+            text: choice.text
+            font: choice.font
+            color: choice.activeFocus ? shell.selectedText : shell.text
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        background: Rectangle {
+            radius: shell.radius
+            color: choice.activeFocus ? shell.selected : shell.surface
+            border.width: choice.activeFocus ? 3 : 1
+            border.color: choice.activeFocus ? shell.selectedFocus : shell.outline
+        }
+    }
 
     Column {
         visible: !root.choosing
@@ -83,38 +117,60 @@ FocusScope {
             color: shell.text
             font.family: shell.fontFamily
             font.pixelSize: 34 * shell.textScale
+            font.weight: Font.DemiBold
             Accessible.role: Accessible.Heading
         }
-        Text {
+        Rectangle {
+            id: connectionCard
             width: parent.width
-            wrapMode: Text.Wrap
-            text: root.connectionName || qsTr("No network connected")
-            color: shell.text
-            font.family: shell.fontFamily
-            font.pixelSize: 24 * shell.textScale
-            Accessible.role: Accessible.StaticText
+            height: connectionDetails.implicitHeight + 36
+            radius: shell.radius
+            color: shell.elevated
+            Column {
+                id: connectionDetails
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 18 }
+                spacing: 6
+                Text {
+                    id: connectionTitle
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    text: root.connectionName || qsTr("No network connected")
+                    textFormat: Text.PlainText
+                    color: shell.elevatedText
+                    font.family: shell.fontFamily
+                    font.pixelSize: 22 * shell.textScale
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    objectName: "setupConnectionStatus"
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: root.connectionStatus
+                    color: shell.elevatedMuted
+                    font.family: shell.fontFamily
+                    font.pixelSize: 16 * shell.textScale
+                }
+            }
         }
         Column {
             width: parent.width
             spacing: 12 * shell.gapScale
-            Button {
+            SetupChoice {
                 id: continueButton
                 objectName: "setupNetworkContinue"
                 width: parent.width
-                implicitHeight: 54 * shell.gapScale
-                font.pixelSize: 20 * shell.textScale
                 text: root.connectionName ? qsTr("Use this connection") : qsTr("Continue offline")
                 highlighted: !root.changeSelected
-                Accessible.description: root.connectionName || qsTr("No network connected")
+                Accessible.description: qsTr("%1. %2").arg(connectionTitle.text).arg(root.connectionStatus)
                 onActiveFocusChanged: if (activeFocus) root.changeSelected = false
                 onClicked: root.continueRequested()
             }
-            Button {
+            SetupChoice {
                 id: changeButton
                 objectName: "setupNetworkChange"
                 width: parent.width
-                implicitHeight: 54 * shell.gapScale
-                font.pixelSize: 20 * shell.textScale
                 text: root.connectionName ? qsTr("Change") : qsTr("Choose Wi-Fi")
                 highlighted: root.changeSelected
                 onActiveFocusChanged: if (activeFocus) root.changeSelected = true
@@ -128,10 +184,11 @@ FocusScope {
         objectName: "setupNetworkPicker"
         anchors.fill: parent
         visible: root.choosing
+        appearance: root.appearance
         setupMode: true
         onSetupConnectionAccepted: {
             root.choosing = false
-            root.focusChoice(false)
+            root.continueRequested()
         }
     }
 }

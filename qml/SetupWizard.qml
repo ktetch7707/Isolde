@@ -377,6 +377,7 @@ FocusScope {
         objectName: "setupNetworkPage"
         anchors { fill: parent; margins: 32 }
         visible: root.networkOpen
+        appearance: root.layoutModel.homeAppearance
         onContinueRequested: root.reviewing ? root.finish(false) : root.showStep("colors", root.paletteIndex)
         onBackRequested: root.goBack()
     }
