@@ -1,10 +1,18 @@
 {
   "schemaVersion": 1,
   "recommendations": [
-    {"id": "builtin-default", "layout": "Simplified", "theme": "Isolde"},
-    {"id": "builtin-lounge", "layout": "Lounge", "theme": "Midnight"},
-    {"id": "builtin-pastel", "layout": "Pastel", "theme": "Sky"},
-    {"id": "builtin-arctic", "layout": "Arctic", "theme": "Frost"}
+    {"id": "builtin-default", "layout": "Simplified", "theme": "Isolde",
+     "description": "A short list of essentials, starting with your media.",
+     "colors": {"background":"#0b0d13","cards":"#141720","accent":"#6ea8d1","text":"#e8e6ea"}},
+    {"id": "builtin-lounge", "layout": "Lounge", "theme": "Midnight",
+     "description": "A big feature, your watch list, and sources in view.",
+     "colors": {"background":"#0e1018","cards":"#28262f","accent":"#bd8198","text":"#eeebf0"}},
+    {"id": "builtin-pastel", "layout": "Pastel", "theme": "Sky",
+     "description": "Media shelves and quick access to your apps.",
+     "colors": {"background":"#e9c7da","cards":"#f5e7f4","accent":"#bbc5df","text":"#514b67"}},
+    {"id": "builtin-arctic", "layout": "Arctic", "theme": "Frost",
+     "description": "Browse your library in rows of large posters.",
+     "colors": {"background":"#0b0d13","cards":"#141720","accent":"#78b1d8","text":"#eef3f7"}}
   ],
   "pages": [
     {

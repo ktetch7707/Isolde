@@ -16,6 +16,7 @@ Item {
     property bool readOnly:false
     property bool frozen:false
     property bool samplePreview:false
+    property bool setupPreview:false
     property bool optionsInHeader:false
     property var sampleItems:[]
     readonly property bool games:!samplePreview && style.libraryKind==="games"
@@ -240,6 +241,7 @@ Item {
     // Track rows share card presentation and include the album and runtime when Kodi supplies them.
     function artistName(item){return Array.isArray(item.artist)?item.artist.join(", "):String(item.artist || "")}
     function subtitleFor(item){
+        if(setupPreview)return item.subtitle || ""
         if(history && style.historySourceBadges!==false)return item.mediaType==="app"?item.subtitle:"Kodi · "+(item.year || item.showtitle || "Viewed")
         if(guide)return item.subtitle || style.subtitle || ""
         if(!music)return item.year?String(item.year):item.showtitle || ""
@@ -260,7 +262,7 @@ Item {
     readonly property bool menuActions:style.libraryMenuActions===true
     readonly property bool squareArt:style.librarySquareArt===true && !listMode && !rowMode
         && (!client || style.libraryKind!=="albums" || client.mediaKind==="albums")
-    readonly property bool chrome:style.libraryChrome!==false
+    readonly property bool chrome:!setupPreview && style.libraryChrome!==false
         && (!menuActions || style.libraryKind==="songs" || playlistShelf)
     readonly property var toolbarActions:menuActions
         ? (style.libraryKind==="songs"?[3,4,5]:playlistShelf?[3,4]:[]).map(index=>({label:actions[index],index:index}))
@@ -522,7 +524,13 @@ Item {
                 required property int index;required property var modelData
                 width:grid.cellWidth;height:grid.cellHeight
                 readonly property bool focusedRow:(root.engaged || root.highlighted) && (root.frozen?root.frozenIndex:root.client?root.client.selectedIndex:-1)===index
-                readonly property var art: { const revision=root.provider ? root.provider.revision : 0; return root.provider && !root.usingSamples && !root.listMode ? root.provider.artwork(modelData.mediaType,modelData.mediaId) : null }
+                readonly property var art: {
+                    if (root.setupPreview && modelData.logoSource)
+                        return {source: modelData.logoSource}
+                    const revision=root.provider ? root.provider.revision : 0
+                    return root.provider && !root.usingSamples && !root.listMode
+                        ? root.provider.artwork(modelData.mediaType,modelData.mediaId) : null
+                }
                 HomeCard {
                     visible:!root.trackRows && !root.squareArt
                     objectName:"libraryCard-"+index
@@ -601,7 +609,7 @@ Item {
             }
             Text {textFormat:Text.PlainText; anchors.centerIn:parent;width:parent.width-20;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter;visible:!grid.count;text:root.needsMediaSetup?qsTr("Add your media in Settings → Media to see it here."):root.client?root.client.status:"";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:17 }
         }
-        Text {visible:root.usingSamples || !root.needsMediaSetup && root.chrome && (!root.style.panelColor || root.client && !!root.client.playlistStatus);textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
+        Text {visible:!root.setupPreview && (root.usingSamples || !root.needsMediaSetup && root.chrome && (!root.style.panelColor || root.client && !!root.client.playlistStatus));textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
     }
     Rectangle {
         anchors.fill:parent;visible:!root.games && !root.unifiedGuide && !!root.details;color:root.appearance.surfaceColor || "#202126";radius:12

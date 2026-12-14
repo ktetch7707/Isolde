@@ -185,19 +185,34 @@ Item {
             compare(wizard.step, "colors")
             compare(wizard.choices, wizard.palettes.map(entry => entry.name))
             verify(wizard.preview !== null)
+            compare(wizard.sampleMedia.length, 4)
+            for (const theme of wizard.palettes)
+                compare(Object.keys(theme.colors).length, 4)
+            if (studioFixture.artifacts) {
+                wait(350)
+                grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-theme-midnight.png")
+            }
             const second = findChild(wizard, "setupChoice1")
             mouseMove(second, second.width / 2, second.height / 2)
             tryCompare(wizard, "selected", 1)
             compare(homeLayout.activeSkinId, initialSkin)
-            if (studioFixture.artifacts)
+            if (studioFixture.artifacts) {
+                wait(350)
                 grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-theme-chooser.png")
+            }
             keyClick(Qt.Key_Return)
             compare(wizard.step, "layout")
             compare(wizard.paletteIndex, 1)
             compare(wizard.choices, wizard.starters.map(entry => entry.name))
             verify(wizard.preview !== null)
-            if (studioFixture.artifacts)
+            if (studioFixture.artifacts) {
+                wizard.focusChoice(0)
+                wait(350)
+                grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-layout-sidebar.png")
+                wizard.focusChoice(2)
+                wait(350)
                 grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-layout-chooser.png")
+            }
             keyClick(Qt.Key_Return)
             compare(wizard.step, "build")
             keyClick(Qt.Key_Escape)

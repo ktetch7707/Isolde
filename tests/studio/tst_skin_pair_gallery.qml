@@ -14,6 +14,8 @@ Item {
             ? gallery.preview.pageModel(gallery.preview.homePageId) || gallery.preview : gallery.preview
         reducedMotion: true
         samplePreview: true
+        setupPreview: true
+        setupSamples: gallery.sampleMedia
     }
 
     TestCase {
@@ -21,11 +23,14 @@ Item {
         name: "SkinPairGallery"
         when: windowShown
         property var preview: null
+        property var sampleMedia: []
 
         // Render every catalog pairing with the same Home preview used by setup.
         function test_capture_every_pair() {
             verify(studioFixture.artifacts.length > 0)
             verify(studioFixture.loadSkinGalleryProfile())
+            sampleMedia = homeLayout.setupPreviewMedia()
+            compare(sampleMedia.length, 4)
             const layouts = homeLayout.skinLayoutChoices()
             const themes = homeLayout.skinThemeChoices()
             verify(layouts.length > 0 && themes.length > 0)

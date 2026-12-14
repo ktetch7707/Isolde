@@ -263,6 +263,7 @@ Item {
     property bool ambientPlayback:false
     property bool freezeData:false
     property bool samplePreview:false
+    property bool setupPreview:false
     property var sampleItems:[]
     property string pageKey: "home"
     property var menuPages:typeof homeLayout!=="undefined"?homeLayout.studioPages:[]

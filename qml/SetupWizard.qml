@@ -20,6 +20,7 @@ FocusScope {
     readonly property bool reviewing: setupState.complete
     readonly property var starters: layoutModel.skinLayoutChoices()
     readonly property var palettes: layoutModel.skinThemeChoices()
+    readonly property var sampleMedia: visible ? layoutModel.setupPreviewMedia() : []
     readonly property var previewHome: preview
         ? (preview.homePageId ? preview.pageModel(preview.homePageId) || preview : preview) : null
     readonly property var choices: {
@@ -73,7 +74,7 @@ FocusScope {
     function refreshPreview() {
         releasePreview()
         problem = ""
-        const layout = starters[step === "layout" ? selected : starterIndex]
+        const layout = starters[step === "colors" ? 0 : step === "layout" ? selected : starterIndex]
         const theme = palettes[step === "colors" ? selected : paletteIndex]
         if (layout && theme)
             preview = layoutModel.previewSkinPair(layout.id, theme.id)
@@ -188,7 +189,8 @@ FocusScope {
             wrapMode: Text.WordWrap
             color: shell.text
             font.family: shell.fontFamily
-            font.pixelSize: 32 * shell.textScale
+            font.pixelSize: (root.browsingPair ? 36 : 32) * shell.textScale
+            font.weight: Font.DemiBold
             text: ({
                 layout: qsTr("Choose a layout"),
                 colors: qsTr("Choose a theme"),
@@ -204,15 +206,15 @@ FocusScope {
             Layout.columnSpan: stepLayout.columns
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
-            color: shell.text
+            color: shell.muted
             font.family: shell.fontFamily
-            font.pixelSize: 18 * shell.textScale
+            font.pixelSize: 17 * shell.textScale
             textFormat: Text.PlainText
             text: ({
                 layout: root.starters[root.selected]?.description || qsTr("Choose how Home is arranged."),
-                colors: qsTr("Choose how Home looks. You’ll choose its layout next."),
-                build: qsTr("%1 · %2").arg(root.starters[root.starterIndex]?.name || "")
-                    .arg(root.palettes[root.paletteIndex]?.name || ""),
+                colors: qsTr("Compare colors, artwork, and focus on the same Home."),
+                build: qsTr("%1 theme · %2 layout").arg(root.palettes[root.paletteIndex]?.name || "")
+                    .arg(root.starters[root.starterIndex]?.name || ""),
                 recovery: qsTr("Try saving again or start Isolde for this session.")
             })[root.step] || (root.reviewing ? qsTr("Check your connection or return to Settings.")
                                             : qsTr("Set up your connection and choose how Home looks."))
@@ -246,6 +248,8 @@ FocusScope {
                         artworkResolver: root.preview
                         reducedMotion: true
                         samplePreview: true
+                        setupPreview: true
+                        setupSamples: root.sampleMedia
                     }
                 }
             }
@@ -262,6 +266,16 @@ FocusScope {
             color: shell.text
             font.pixelSize: 18 * shell.textScale
             Accessible.role: Accessible.AlertMessage
+        }
+        Text {
+            Layout.row: stepLayout.sideBySide ? 4 : 5
+            Layout.column: stepLayout.sideBySide ? 1 : 0
+            Layout.fillWidth: true
+            visible: previewFrame.visible
+            text: qsTr("Home preview · sample content")
+            font.family: shell.fontFamily
+            font.pixelSize: 13 * shell.textScale
+            color: shell.muted
         }
         Flickable {
             id: scroller
@@ -282,7 +296,7 @@ FocusScope {
             Column {
                 id: list
                 width: scroller.width
-                spacing: 8
+                spacing: root.browsingPair ? 5 : 8
                 Repeater {
                     id: buttons
                     model: root.choices
@@ -292,7 +306,10 @@ FocusScope {
                         required property string modelData
                         objectName: index === 0 ? "setupStart" : "setupChoice" + index
                         width: list.width
-                        implicitHeight: Math.max(48, 42 * shell.textScale)
+                        implicitHeight: root.browsingPair ? Math.max(44, 40 * shell.textScale)
+                                                         : Math.max(48, 42 * shell.textScale)
+                        leftPadding: root.browsingPair ? 15 : 10
+                        rightPadding: leftPadding
                         enabled: !(root.step === "build" && index === 0 && !root.preview)
                         highlighted: activeFocus
                         font.family: shell.fontFamily
@@ -311,18 +328,19 @@ FocusScope {
                                 model: root.step === "colors" ? ["background", "cards", "accent", "text"] : []
                                 delegate: Rectangle {
                                     required property string modelData
-                                    Layout.preferredWidth: 18
-                                    Layout.preferredHeight: 18
-                                    radius: width / 2
+                                    Layout.preferredWidth: 15 * shell.textScale
+                                    Layout.preferredHeight: 15 * shell.textScale
+                                    radius: 4
                                     border.color: shell.outline
                                     color: (root.palettes[fontForChoice.index]?.colors || {})[modelData] || shell.surface
                                 }
                             }
                         }
                         background: Rectangle {
-                            radius: shell.radius
-                            color: parent.activeFocus ? shell.selected : shell.elevated
-                            border.width: parent.activeFocus ? 3 : 1
+                            radius: root.browsingPair ? Math.min(10, shell.radius) : shell.radius
+                            color: parent.activeFocus ? shell.selected
+                                : root.browsingPair ? shell.surface : shell.elevated
+                            border.width: parent.activeFocus ? 2 : root.browsingPair ? 0 : 1
                             border.color: parent.activeFocus ? shell.selectedFocus : shell.outline
                         }
                         Accessible.description: guidance.text

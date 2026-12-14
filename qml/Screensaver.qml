@@ -9,6 +9,8 @@ Item {
     property bool ambientPlayback: false
     property var libraryProvider: null
     property bool samplePreview: false
+    property bool setupPreview: false
+    property var setupSamples: []
     property var artworkResolver: typeof homeLayout !== "undefined" ? homeLayout : null
     Loader {
         anchors.fill: parent
@@ -23,7 +25,8 @@ Item {
         menuPages:root.artworkResolver ? root.artworkResolver.studioPages : []
         libraryProvider:root.libraryProvider
         samplePreview:root.samplePreview
-        sampleItems:root.samplePreview && root.artworkResolver
+        setupPreview:root.setupPreview
+        sampleItems:root.setupPreview ? root.setupSamples : root.samplePreview && root.artworkResolver
             ? root.artworkResolver.studioOptions.designSamples || [] : []
         headerDefaults:root.artworkResolver ? root.artworkResolver.studioOptions.headerDefaults || {} : ({})
         items: root.pageModel ? root.pageModel.items : []

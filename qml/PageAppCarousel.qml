@@ -13,6 +13,7 @@ Item {
     SurfacePalette {id:galleryTheme;appearance:root.galleryAppearance}
     property real unit:1
     property bool readOnly:false
+    property bool quietPreview:false
     property bool engaged:false
     property bool highlighted:false
     property string selectedId:""
@@ -202,7 +203,7 @@ Item {
             onClicked:{root.engage();root.selectedId="__more__";root.activate("__more__")}
         }
     }
-    Text {anchors.centerIn:parent;width:parent.width;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter;visible:!root.cards.length;text:root.collectionTooLarge?"Choose up to 128 apps":root.style.subtitle || (root.buttons?"Add buttons in Edit contents":root.collection.mode==="selected"?"Choose apps":"No installed apps");color:root.appearance.textColor || galleryTheme.text;font.pixelSize:18*root.unit}
+    Text {anchors.centerIn:parent;width:parent.width;wrapMode:Text.WordWrap;horizontalAlignment:Text.AlignHCenter;visible:!root.quietPreview && !root.cards.length;text:root.collectionTooLarge?"Choose up to 128 apps":root.style.subtitle || (root.buttons?"Add buttons in Edit contents":root.collection.mode==="selected"?"Choose apps":"No installed apps");color:root.appearance.textColor || galleryTheme.text;font.pixelSize:18*root.unit}
     Text {anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;text:root.message;visible:!!text;wrapMode:Text.Wrap;color:root.appearance.textColor || galleryTheme.text;font.pixelSize:(root.style.labelSize || 18)*root.unit}
     Popup {
         id:gallery;objectName:"appCarouselGallery";parent:Overlay.overlay

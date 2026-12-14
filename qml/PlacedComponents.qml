@@ -258,6 +258,7 @@ Item {
                     registry:surface.host.appProvider;collection:node.modelData.item.appCollection || ({mode:"selected",ids:[]});originId:node.modelData.item.id;globalGalleryRoute:!node.buttons;style:node.buttons?Object.assign({moreLabel:qsTr("More buttons"),galleryTitle:node.modelData.item.name},node.style):node.style;appearance:surface.host.appearance;unit:surface.unit
                     galleryAppearance:surface.host.shellAppsAppearance || surface.host.appearance
                     readOnly:surface.host.editMode || (surface.host.previewOnly && !node.buttons)
+                    quietPreview:surface.host.setupPreview
                     engaged:surface.host.activeMediaWidgetId===node.modelData.item.id;highlighted:node.selected
                     onEngage:if(!readOnly)surface.host.engageMediaWidget(node.modelData.item.id)
                     onLaunch:action=>{if(surface.host.rememberAppFocus)surface.host.rememberAppFocus(node.modelData.item.id,focusState());surface.host.actionActivated(action,node.modelData.item.id)}
@@ -404,6 +405,7 @@ Item {
                     shelfName:node.modelData.item.name || "";sectionLabel:surface.sectionLabel
                     readOnly:surface.host.editMode || surface.host.previewOnly;frozen:surface.host.freezeData
                     samplePreview:surface.host.samplePreview;sampleItems:surface.host.sampleItems
+                    setupPreview:surface.host.setupPreview
                     optionsInHeader:surface.host.visibleHeaderControls(surface.host.composition.headerControls || [])
                         .some(control=>surface.host.headerWidgetControls[control]?.libraryKind===node.style.libraryKind)
                 highlighted:node.selected

@@ -1,4 +1,5 @@
 #include <QCryptographicHash>
+#include <QBuffer>
 #include <QColor>
 #include <QDir>
 #include <QFile>
@@ -6,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -78,6 +80,20 @@ starterTemplates(const QString& defaultPath)
 using HomeDesignData::artwork;
 using HomeDesignData::safeArtwork;
 
+// Reject incomplete or translucent preview swatches at the catalog boundary.
+bool validPreviewColors(const QJsonObject& colors)
+{
+    if (colors.size() != 4)
+        return false;
+    for (const auto* key : {"background", "cards", "text", "accent"})
+    {
+        const QColor color(colors.value(key).toString());
+        if (!color.isValid() || color.alpha() != 255)
+            return false;
+    }
+    return true;
+}
+
 // Load the Quick Build catalog independently of the skin library and page templates.
 QJsonObject quickBuildCatalog(const QString& defaultPath)
 {
@@ -114,9 +130,11 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
     {
         const auto entry = value.toObject();
         const auto id = entry.value("id").toString();
-        if (entry.size() != 3 || !id.startsWith("builtin-") || !ComponentSchema::safeId(id) ||
+        const auto description = entry.value("description").toString();
+        if (entry.size() != 5 || !id.startsWith("builtin-") || !ComponentSchema::safeId(id) ||
             recommendedIds.contains(id) || !validName(entry.value("layout").toString()) ||
-            !validName(entry.value("theme").toString()))
+            !validName(entry.value("theme").toString()) || description.trimmed().isEmpty() ||
+            description.size() > 240 || !validPreviewColors(entry.value("colors").toObject()))
             return {};
         recommendedIds.insert(id);
     }
@@ -125,14 +143,8 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
         const auto entry = value.toObject();
         const auto name = entry.value("name").toString();
         const auto colors = entry.value("colors").toObject();
-        if (entry.size() != 2 || !validName(name) || themeNames.contains(name) || colors.size() != 4)
+        if (entry.size() != 2 || !validName(name) || themeNames.contains(name) || !validPreviewColors(colors))
             return {};
-        for (const auto* key : {"background", "cards", "text", "accent"})
-        {
-            const QColor color(colors.value(key).toString());
-            if (!color.isValid() || color.alpha() != 255)
-                return {};
-        }
         themeNames.insert(name);
     }
     return object;
@@ -174,6 +186,7 @@ QVariantList HomeLayout::skinLayoutChoices() const
         const auto entry = value.toObject();
         const auto id = entry.value("id").toString();
         result.append(QVariantMap{{"id", id}, {"name", entry.value("layout").toString()},
+                                  {"description", entry.value("description").toString()},
                                   {"themeId", id}, {"recommended", true}});
     }
     return quickBuildLayouts() + result;
@@ -189,7 +202,8 @@ QVariantList HomeLayout::skinThemeChoices() const
     {
         const auto entry = value.toObject();
         const auto name = entry.value("theme").toString();
-        recommended.insert(name, QVariantMap{{"id", entry.value("id").toString()}, {"name", name}});
+        recommended.insert(name, QVariantMap{{"id", entry.value("id").toString()}, {"name", name},
+                                              {"colors", entry.value("colors").toObject().toVariantMap()}});
     }
     for (const auto& value : quickBuildThemes())
     {
@@ -203,6 +217,42 @@ QVariantList HomeLayout::skinThemeChoices() const
     }
     for (const auto& entry : recommended)
         result.append(entry);
+    return result;
+}
+
+// Reuse the packaged Lounge artwork as a fixed sample library, without opening the user's Kodi library.
+QVariantList HomeLayout::setupPreviewMedia() const
+{
+    const auto relative = QStringLiteral("skins/lounge.json");
+    auto sample = readObject(QDir(QFileInfo(m_defaultPath).absolutePath()).filePath(relative));
+    if (sample.isEmpty())
+        sample = readObject(":/config/" + relative);
+    const auto assets = sample.value("assets").toObject();
+    const auto components = sample.value("layout").toObject().value("components").toArray();
+    QVariantList result;
+    QHash<QString, QImage> sources;
+    for (const auto& value : components)
+    {
+        const auto item = value.toObject();
+        const auto path = item.value("customLogo").toString();
+        const auto crop = item.value("presentation").toObject().value("imageCrop").toObject();
+        if (!safeArtwork(path) || crop.isEmpty() || !assets.contains(path))
+            continue;
+        if (!sources.contains(path))
+            sources.insert(path, QImage::fromData(QByteArray::fromBase64(assets.value(path).toString().toLatin1())));
+        const auto source = sources.value(path);
+        const QRect area(crop["x"].toInt(), crop["y"].toInt(), crop["width"].toInt(), crop["height"].toInt());
+        if (area.isEmpty() || !source.rect().contains(area))
+            continue;
+        QByteArray data;
+        QBuffer buffer(&data);
+        if (!buffer.open(QIODevice::WriteOnly) || !source.copy(area).save(&buffer, "JPEG", 88))
+            continue;
+        result.append(QVariantMap{{"title", item.value("name").toString()}, {"mediaType", "movie"},
+            {"logoSource", "data:image/jpeg;base64," + QString::fromLatin1(data.toBase64())}});
+        if (result.size() == 4)
+            break;
+    }
     return result;
 }
 
