@@ -12,6 +12,8 @@ Item {
     property string message:""
     property bool confirmSave:false
     property bool newSource:false
+    property string preferredFolder:""
+    property bool showingScan:false
     property int refreshAttempts:0
     readonly property var contentTypes:["movies","tvshows","musicvideos","music",""]
     readonly property var contentLabels:[qsTr("Movies"),qsTr("TV shows"),qsTr("Music videos"),qsTr("Music · embedded file tags"),qsTr("Unspecified / inherit")]
@@ -34,9 +36,28 @@ Item {
             {label:qsTr("Exclude from scanning · ")+(draft.exclude?qsTr("On"):qsTr("Off")),key:"exclude"}]).concat([
             {label:qsTr("Preview source settings"),preview:true}]).concat(newSource?[]:[{label:qsTr("Remove this source · preview consequences"),remove:true}]).concat([
             {label:qsTr("Cancel · keep saved source"),back:true}])
-        return [{label:qsTr("Refresh sources and providers"),refresh:true},{label:qsTr("Allow a media folder · read-only access"),folders:true},{label:qsTr("Add a Kodi source"),add:true},{label:qsTr("Clean library · remove missing files"),clean:true}].concat((kodiClient.librarySources || []).map(source=>({label:source.name+(source.path?" · "+source.path:"")+(source.editable?"":" · "+qsTr("preserved, read-only")),source:source})))
+        return [{label:qsTr("Refresh sources and providers"),refresh:true},{label:qsTr("Allow a media folder · read-only access"),folders:true},{label:qsTr("Add a Kodi source"),add:true},{label:qsTr("Scan video library · movies, TV shows and music videos"),scan:"video"},{label:qsTr("Scan music folders"),scan:"music"},{label:qsTr("Clean library · remove missing files"),clean:true}].concat((kodiClient.librarySources || []).map(source=>({label:source.name+(source.path?" · "+source.path:"")+(source.editable?"":" · "+qsTr("preserved, read-only")),source:source})))
     }
-    function refresh(){message="";refreshAttempts=0;refreshTimer.restart()}
+    // Remember the grant while Kodi reconnects, then select only a path Kodi lists.
+    function continueWithFolder(path) {
+        mode="list"
+        preferredFolder=path
+        selectedIndex=rows.findIndex(row=>row.add)
+        refresh()
+        message=qsTr("Folder allowed. Choose Add a Kodi source when Kodi reconnects.")
+    }
+    // Offer a library-wide scan only after Kodi acknowledges a scannable source.
+    function sourceSaved() {
+        pending=""
+        mode="list"
+        preferredFolder=""
+        const index=rows.findIndex(row=>row.scan===draft.category)
+        const offer=index>=0 && !draft.remove && !draft.exclude && !draft.noUpdate && !!draft.content
+        selectedIndex=offer ? index : 0
+        message=offer ? qsTr("Source saved. Press OK to scan the library now, or Back to scan later.") : kodiClient.sourceStatus
+    }
+    // Clear stale scan feedback before loading the inventory.
+    function refresh(){showingScan=false;message="";refreshAttempts=0;refreshTimer.restart()}
     function reviewRows(){
         let values=[qsTr("Name · ")+(draft.name || ""),qsTr("Folder · ")+(draft.path || "")]
         if(draft.remove)values.push(qsTr("Remove this source definition and exclude its path from scanning. Media files, Kodi titles, watched state and resume positions are retained."))
@@ -66,6 +87,10 @@ Item {
         if(mode==="keyboard"){keyboard.handleCommand(command);return}
         if(mode==="folders"){folderPage.handleCommand(command);return}
         if(command===inputManager.back){back();return}
+        if(mode==="list" && (command===inputManager.navigateUp || command===inputManager.navigateDown)){
+            message=""
+            showingScan=false
+        }
         if(command===inputManager.navigateUp){confirmSave=false;if(!scrollLongRow(-1))selectedIndex=Math.max(0,selectedIndex-1)}
         else if(command===inputManager.navigateDown){confirmSave=false;if(!scrollLongRow(1))selectedIndex=Math.min(rows.length-1,selectedIndex+1)}
         else if(command===inputManager.confirm && !kodiClient.busy){
@@ -75,6 +100,14 @@ Item {
             if(row.refresh){refresh();return}
             if(row.folders){mode="folders";return}
             if(!profileManager.editingAllowed){message=qsTr("This profile does not allow source changes");return}
+            showingScan=false
+            if(row.scan){
+                message=""
+                showingScan=true
+                if(row.scan==="music")kodiClient.scanMusic()
+                else kodiClient.scanMovies()
+                return
+            }
             if(row.clean){
                 mode="confirmClean";selectedIndex=0
                 message=qsTr("Kodi will remove library entries it can no longer find, including entries on disconnected sources. Media files are not deleted.")
@@ -85,7 +118,17 @@ Item {
                 if(!kodiClient.clean()){pending="";message=kodiClient.cleanStatus}
                 return
             }
-            if(row.add){mode="roots";selectedIndex=0;return}
+            if(row.add){
+                if(preferredFolder && (!kodiClient.connected || refreshTimer.running)){
+                    message=qsTr("Waiting for Kodi. If unavailable, choose Refresh sources and providers.")
+                    return
+                }
+                mode="roots"
+                const preferred=rows.findIndex(item=>item.path && item.path.replace(/\/+$/,"")===preferredFolder.replace(/\/+$/,""))
+                selectedIndex=Math.max(0,preferred)
+                message=qsTr("Choose an allowed folder to set its content type.")
+                return
+            }
             if(row.path){const path=row.path.replace(/\/+$/,"")+"/";edit({name:path.split('/').filter(part=>part.length).pop(),path:path,content:"movies",recursive:true},true);chooseDefaultScraper();return}
             if(row.source){if(row.source.editable)edit(row.source);else message=qsTr("This source is preserved. Editing supports allowed local single-folder sources; existing remote and multipath definitions stay intact.");return}
             if(row.apply){if(!confirmSave){confirmSave=true;return}confirmSave=false;pending="apply";kodiClient.applySource(draft);return}
@@ -100,10 +143,11 @@ Item {
     function reveal(){const row=sourceRows.itemAt(selectedIndex);if(!row)return;const top=rowColumn.y+row.y;if(selectedIndex===0)scroll.contentY=0;else if(row.height>scroll.height || top<scroll.contentY)scroll.contentY=top;else if(top+row.height>scroll.contentY+scroll.height)scroll.contentY=top+row.height-scroll.height}
     onSelectedIndexChanged:revealTimer.restart()
     onModeChanged:revealTimer.restart()
-    onVisibleChanged:{pending="";message="";confirmSave=false;mode="list";selectedIndex=0;if(visible)refresh();else{refreshTimer.stop();kodiClient.cancelSourcePreview()}}
+    onVisibleChanged:{preferredFolder="";showingScan=false;pending="";message="";confirmSave=false;mode="list";selectedIndex=0;if(visible)refresh();else{refreshTimer.stop();kodiClient.cancelSourcePreview()}}
     Connections {
         target:root.kodiClient
-        function onSourceApplied(){if(root.pending==="apply"){root.pending="";root.mode="list";root.selectedIndex=0;root.message=""}}
+        // Failed saves keep the review open so the user can retry.
+        function onSourceApplied(){if(root.pending==="apply")root.sourceSaved()}
         function onChanged(){
             if(!root.visible || root.kodiClient.busy || !root.pending.length)return
             const operation=root.pending;root.pending=""
@@ -120,7 +164,7 @@ Item {
         id:sourceHeader;width:parent.width;spacing:16*shell.gapScale
         visible:root.mode!=="folders" && root.mode!=="keyboard"
         Text {width:parent.width;wrapMode:Text.WordWrap;text:qsTr("KODI SOURCE SETUP");font.family:shell.fontFamily;font.pixelSize:30*shell.textScale;color:shell.text}
-        Text {width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:root.message || root.kodiClient.cleanStatus || root.kodiClient.sourceStatus || qsTr("Reading sources…");font.family:shell.fontFamily;font.pixelSize:18*shell.textScale;color:shell.focus}
+        Text {width:parent.width;wrapMode:Text.WordWrap;textFormat:Text.PlainText;text:(root.showingScan && root.kodiClient.scanStatus) || root.message || root.kodiClient.cleanStatus || root.kodiClient.sourceStatus || qsTr("Reading sources…");font.family:shell.fontFamily;font.pixelSize:18*shell.textScale;color:shell.focus}
     }
     Flickable {
         id:scroll;objectName:"kodiSourceScroll";anchors.fill:parent;anchors.topMargin:sourceHeader.height+16*shell.gapScale;clip:true;contentHeight:contents.implicitHeight;boundsBehavior:Flickable.StopAtBounds;visible:root.mode!=="folders" && root.mode!=="keyboard"
@@ -139,9 +183,11 @@ Item {
                     }
                 }
             }
-            Text {width:parent.width;wrapMode:Text.WordWrap;text:root.mode==="preview"?qsTr("Up/Down reviews each field · OK on Apply requests final confirmation · Back returns to the draft without saving."):qsTr("Up/Down chooses · OK edits/previews · Back cancels · Saving never moves media or cleans the library. Use Scan in Media Library after applying settings.");font.family:shell.fontFamily;font.pixelSize:17*shell.textScale;color:shell.muted}
+            Text {width:parent.width;wrapMode:Text.WordWrap;text:root.mode==="preview"?qsTr("Up/Down reviews each field · OK on Apply requests final confirmation · Back returns to the draft without saving."):qsTr("Up/Down chooses · OK edits/previews · Back cancels · Saving never moves media or cleans the library. Scan here after saving.");font.family:shell.fontFamily;font.pixelSize:17*shell.textScale;color:shell.muted}
         }
     }
-    MediaFoldersView {id:folderPage;anchors.fill:parent;appearance:root.appearance;visible:root.mode==="folders" && root.visible}
+    MediaFoldersView {id:folderPage;anchors.fill:parent;appearance:root.appearance;visible:root.mode==="folders" && root.visible
+        onFolderAllowed: path => root.continueWithFolder(path)
+    }
     OnScreenKeyboard {id:keyboard;anchors.fill:parent;visible:root.mode==="keyboard" && root.visible;maximumLength:160;appearance:root.appearance;onAccepted:value=>{root.mode="edit";root.changedDraft({name:value})};onCanceled:root.mode="edit"}
 }

@@ -206,7 +206,15 @@ Item {
         }
     }
     KodiImportView { id: importPage; objectName: "kodiImportPage"; anchors.fill: parent; visible: root.showingImport; appearance: root.appearance }
-    MediaFoldersView { id: folderPage; objectName: "mediaFolderAccessPage"; anchors.fill: parent; visible: root.editingFolders; appearance: root.appearance }
+    MediaFoldersView { id: folderPage; objectName: "mediaFolderAccessPage"; anchors.fill: parent; visible: root.editingFolders; appearance: root.appearance
+        // Release the folder lease so Kodi can reconnect with the new grant.
+        onFolderAllowed: path => {
+            root.editingFolders = false
+            root.selectedIndex = 10
+            root.showingSources = true
+            sourcesPage.continueWithFolder(path)
+        }
+    }
     KodiSourcesView {id:sourcesPage;objectName:"kodiSourceSetupPage";anchors.fill:parent;visible:root.showingSources;appearance:root.appearance}
     ListView {
         id:capabilities;anchors.fill:parent;visible:root.showingCapabilities;clip:true;model:kodiService.capabilityInventory;spacing:12*shell.gapScale

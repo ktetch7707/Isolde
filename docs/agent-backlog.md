@@ -1,6 +1,8 @@
 # Isolde Agent Backlog — first-product software completion
 Location: `docs/agent-backlog.md`. Persistent entrypoint: `AGENTS.md`.
 
+December 14 · T04 first library. Folder access leads to Add a Kodi source. Saving a scannable source focuses the matching library scan. Focused VM run `build/vm-oracle/media-source-flow-1214-b` passed 5/5 and deployed `9008c690f8b4f8d592590036` with startup verified. Navigation tests simulate the grant and save signals. Real import and scan remain unverified. No milestone credit changed.
+
 December 5 Page menu: Studio can choose and reorder an explicit list of pages or follow all pages. Shared row and column sizing works with text, card and round-button links. The first full run found a focus reset when returning to the menu. Retaining selection by page identity fixed the regression. `movable-page-menu-verified` passed 84/84, including Studio authoring/undo and remote navigation, and deployed release `a2704a270537c375c71fe9f6` with startup verified.
 
 December 5 Games header: Pastel puts Game library options in the header and cycles All, Favorites and Recent from one view button. Studio can reuse any actionable button from the current page as a header shortcut. `pastel-games-header` passed 84/84 and deployed `82a120af120a3407e2af524d`. The installed captures verify the overview and opening options from the header with remote-equivalent input. The capture runner passed after a fixture-only retry fix, and the normal service was restored.

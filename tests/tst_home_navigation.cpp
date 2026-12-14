@@ -1988,10 +1988,25 @@ HomeNavigationTests::kodiSettingsFollowUserTheme()
     const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     if (!artifacts.isEmpty())
         QVERIFY(window.grabWindow().save(artifacts + "/studio-test-shell-media-settings-custom.png"));
-    root->setProperty("editingFolders", false);
-    root->setProperty("showingSources", true);
+    // A saved grant should lead directly to adding a source without another settings search.
+    QVERIFY(QMetaObject::invokeMethod(folderPage, "folderAllowed", Q_ARG(QString, QString("/media/music"))));
+    QVERIFY(!root->property("editingFolders").toBool());
+    QVERIFY(root->property("showingSources").toBool());
     auto* sources = findItem(qobject_cast<QQuickItem*>(root.get()), "kodiSourceSetupPage");
     QVERIFY(sources);
+    const auto actions = sources->property("rows").value<QJSValue>().toVariant().toList();
+    const int add = sources->property("selectedIndex").toInt();
+    QVERIFY(actions.value(add).toMap()["add"].toBool());
+    for (const QString category : {QString("video"), QString("music")})
+    {
+        sources->setProperty("draft", QVariantMap{{"category", category}, {"content", category == "music" ? "music" : "movies"}});
+        sources->setProperty("mode", "preview");
+        sources->setProperty("pending", "apply");
+        QVERIFY(QMetaObject::invokeMethod(&media, "sourceApplied"));
+        const int scan = sources->property("selectedIndex").toInt();
+        QCOMPARE(actions.value(scan).toMap()["scan"].toString(), category);
+        QCOMPARE(scan, add + (category == "music" ? 2 : 1));
+    }
     sources->setProperty(
         "draft",
         QVariantMap{{"name", "Movies"}, {"path", "/media/movies/"}, {"category", "video"}, {"content", "movies"}});

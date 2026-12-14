@@ -4,12 +4,13 @@ Item {
     id: root
     SurfacePalette { id: shell; appearance: root.appearance }
     property var appearance: ({})
+    signal folderAllowed(string path)
     property bool browsing: false
     property int selectedIndex: 0
     property string pendingRemoval: ""
     property bool ownsFolderLease:false
     readonly property var rows: browsing
-        ? ["Up / storage locations", "Allow this folder read-only"].concat(kodiService.folderChoices)
+        ? ["Up / storage locations", "Allow read-only and continue to Source setup"].concat(kodiService.folderChoices)
         : ["Add media folder…"].concat(kodiService.libraryFolders)
     function resetSelection() { selectedIndex = 0; scroll.contentY = 0; pendingRemoval = "" }
     function back() {
@@ -24,7 +25,12 @@ Item {
         else if (command === inputManager.confirm) {
             if (browsing) {
                 if (selectedIndex === 0) { kodiService.browseLibraryParent(); resetSelection() }
-                else if (selectedIndex === 1) kodiService.allowBrowsedFolder()
+                else if (selectedIndex === 1) {
+                const path = kodiService.browsePath
+                kodiService.allowBrowsedFolder()
+                if (kodiService.canEditFolders && kodiService.libraryFolders.includes(path))
+                    folderAllowed(path)
+            }
                 else { kodiService.browseLibraryFolder(kodiService.folderChoices[selectedIndex - 2]); resetSelection() }
             } else if (selectedIndex === 0) {
                 browsing = true; kodiService.browseLibraryFolder(""); resetSelection()
@@ -71,7 +77,7 @@ Item {
             }
             Text { font.family: shell.fontFamily; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 18 * shell.textScale; color: shell.focus; text: kodiService.folderStatus }
             Text { font.family: shell.fontFamily; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 17 * shell.textScale; color: shell.muted
-                text: "After allowing a folder, return to Source setup in Media Library. Choose its content and installed metadata provider, preview and save, then Scan. Missing drives do not erase library records." }
+                text: "Next, choose the content type, review the source and save. Then select Scan. Missing drives do not erase library records." }
         }
     }
 }
