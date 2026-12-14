@@ -857,6 +857,7 @@ Item {
                                 active: sectionView.style.variant === "library" && !!host.libraryProvider && host.visible
                                 visible: active
                                 sourceComponent: PageLibraryWidget {
+                                    onAddMediaRequested:host.addMediaFromShelf(originId)
                                     provider:host.libraryProvider; widgetKey:host.pageKey+"."+sectionView.modelData.id
                                     originId:"widget-"+sectionView.modelData.id
                                     readOnly:host.editMode || host.previewOnly;frozen:host.freezeData;samplePreview:host.samplePreview;sampleItems:host.sampleItems

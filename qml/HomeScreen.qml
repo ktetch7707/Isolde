@@ -312,6 +312,10 @@ Item {
     required property bool hasContextualSources
     signal actionActivated(var action, string originId)
     signal settingsRequested(int section)
+    // Dispatch through the existing media folder route with the shelf as the return target.
+    function addMediaFromShelf(origin) {
+        actionActivated({type:"settings",section:9},origin)
+    }
     signal searchRequested()
     signal allAppsRequested(string originId)
     signal keepSourceRequested(var source)

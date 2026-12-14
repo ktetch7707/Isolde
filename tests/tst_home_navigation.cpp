@@ -693,6 +693,20 @@ HomeNavigationTests::pageComposerAndIndependentKodiWidgets()
     QQmlComponent widget(
         &engine, QUrl::fromLocalFile(QFileInfo(QStringLiteral(HOME_QML)).dir().filePath("PageLibraryWidget.qml")));
     QVERIFY2(widget.isReady(), qPrintable(widget.errorString()));
+    // A fresh shelf can request setup, but previews and activity history cannot.
+    std::unique_ptr<QObject> emptyShelf(widget.createWithInitialProperties(
+        {{"provider", QVariant::fromValue(static_cast<QObject*>(nullptr))}, {"widgetKey", "empty-movies"},
+         {"style", QVariantMap{{"libraryKind", "movies"}}}, {"width", 800}, {"height", 300}}));
+    QVERIFY(emptyShelf);
+    QSignalSpy setupRequest(emptyShelf.get(), SIGNAL(addMediaRequested()));
+    QVERIFY(emptyShelf->property("needsMediaSetup").toBool());
+    QVERIFY(QMetaObject::invokeMethod(emptyShelf.get(), "handleCommand", Q_ARG(QVariant, int(InputManager::Confirm))));
+    QCOMPARE(setupRequest.count(), 1);
+    emptyShelf->setProperty("readOnly", true);
+    QVERIFY(!emptyShelf->property("needsMediaSetup").toBool());
+    emptyShelf->setProperty("readOnly", false);
+    emptyShelf->setProperty("style", QVariantMap{{"libraryKind", "history"}});
+    QVERIFY(!emptyShelf->property("needsMediaSetup").toBool());
     std::unique_ptr<QObject> frozen(
         widget.createWithInitialProperties({{"provider", QVariant::fromValue(&data)},
                                             {"widgetKey", "frozen-widget"},
@@ -703,6 +717,9 @@ HomeNavigationTests::pageComposerAndIndependentKodiWidgets()
     QVERIFY(frozen);
     QTRY_COMPARE(reads, readsBeforeWidget + 1);
     QTest::qWait(100);
+    frozen->setProperty("readOnly", false);
+    QVERIFY(!frozen->property("needsMediaSetup").toBool());
+    frozen->setProperty("readOnly", true);
     const auto beforeReads = reads, beforePlays = plays;
     frozen->setProperty("frozen", true);
     frozen->setProperty("style",

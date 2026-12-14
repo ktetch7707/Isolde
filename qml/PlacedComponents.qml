@@ -399,6 +399,7 @@ Item {
             Loader {
                 id:media;anchors.fill:parent;active:node.library
                 sourceComponent:PageLibraryWidget {
+                    onAddMediaRequested:surface.host.addMediaFromShelf(originId)
                     provider:surface.previewOverlay?null:surface.host.libraryProvider;widgetKey:surface.host.pageKey+"."+node.modelData.item.id
                     originId:node.modelData.item.id
                     style:node.style;appearance:surface.host.appearance;unit:surface.unit

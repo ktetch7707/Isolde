@@ -1,6 +1,8 @@
 # Isolde Agent Backlog — first-product software completion
 Location: `docs/agent-backlog.md`. Persistent entrypoint: `AGENTS.md`.
 
+December 14 · T04 Home revision supersedes the standalone Add media tile. Only empty library components offer setup on default Home. Settings retains folder access. `build/vm-oracle/home-empty-media-1214` passed 5/5 focused tests and verified startup of `99b522da6bd52c0c6b6852ab`. Saved layouts unchanged. No new acceptance credit.
+
 December 14 · T04 first library. Folder access leads to Add a Kodi source. Saving a scannable source focuses the matching library scan. Focused VM run `build/vm-oracle/media-source-flow-1214-b` passed 5/5 and deployed `9008c690f8b4f8d592590036` with startup verified. Navigation tests simulate the grant and save signals. Real import and scan remain unverified. No milestone credit changed.
 
 December 5 Page menu: Studio can choose and reorder an explicit list of pages or follow all pages. Shared row and column sizing works with text, card and round-button links. The first full run found a focus reset when returning to the menu. Retaining selection by page identity fixed the regression. `movable-page-menu-verified` passed 84/84, including Studio authoring/undo and remote navigation, and deployed release `a2704a270537c375c71fe9f6` with startup verified.

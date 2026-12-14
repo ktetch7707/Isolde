@@ -49,10 +49,6 @@
   },
   "categories": [
     {
-      "id": "get-started",
-      "name": "Your media"
-    },
-    {
       "id": "apps",
       "name": "Browse"
     },
@@ -62,33 +58,6 @@
     }
   ],
   "components": [
-    {
-      "schemaVersion": 1,
-      "id": "add-media",
-      "name": "Add media",
-      "kind": "widget",
-      "widgetType": "button",
-      "componentType": "button",
-      "size": "wide",
-      "categoryId": "get-started",
-      "actions": [
-        {
-          "schemaVersion": 1,
-          "type": "settings",
-          "section": 9
-        }
-      ],
-      "source": {
-        "schemaVersion": 1,
-        "provider": "shell",
-        "kind": "button"
-      },
-      "presentation": {
-        "variant": "summary",
-        "icon": "folder",
-        "subtitle": "Connect a folder or a media source"
-      }
-    },
     {
       "kind": "app",
       "id": "movies",
