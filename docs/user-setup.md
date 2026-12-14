@@ -7,6 +7,7 @@ Use these steps on Ubuntu 26.04 Desktop. You'll need an internet connection to d
 1. Open the [latest Isolde release](https://github.com/ktetch7707/Isolde/releases/latest). Download the `isolde_…_amd64.deb` package for an Intel or AMD computer.
 2. In **Files → Downloads**, open the package in **App Center**, select **Install**, and approve Ubuntu’s authorization prompt. App Center installs Isolde and the software it needs.
 3. When App Center shows **Installed**, open **Isolde** from the applications menu to reach Welcome.
+4. Confirm your network connection, choose a theme, then choose a layout. Select **Use this skin** to open Home.
 
 If App Center reports a damaged package, download it again from the release page. If Ubuntu is already installing updates, wait for it to finish, then reopen the package and retry.
 
