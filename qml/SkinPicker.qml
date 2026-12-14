@@ -52,8 +52,8 @@ Rectangle {
                 ? [] : [{id:"delete",name:qsTr("Delete skin")}])
     readonly property var replacements: entries.filter(entry=>entry.id && entry.id!=="__quick-setup" && entry.id!==choice.id)
     readonly property var replacementSkin: replacements.find(entry=>entry.id===replacementId)
-    readonly property var quickStarters: layoutModel.quickBuildLayouts()
-    readonly property var quickSchemes: layoutModel.quickBuildThemes()
+    readonly property var quickStarters: layoutModel.skinLayoutChoices()
+    readonly property var quickSchemes: layoutModel.skinThemeChoices()
     readonly property var quickScheme: quickSchemes[quickPalette] || ({colors:{}})
     readonly property var quickColors: Object.assign({}, quickScheme.colors || {},
         {highlight:(quickScheme.colors || {}).highlight || (quickScheme.colors || {}).accent})
@@ -82,14 +82,14 @@ Rectangle {
     function refreshQuickPreview() {
         const starter=quickStarters[quickStarter]
         if(!starter || !quickScheme || mode!=="quick")return
-        previewModel=layoutModel.openQuickSetupPreview(starter.id,quickColors)
+        previewModel=layoutModel.previewSkinPair(starter.id,quickScheme.id)
         if(!previewModel)message=layoutModel.errorString
     }
     // Publish layout and palette through one atomic setup operation.
     function applyQuick() {
         const starter=quickStarters[quickStarter]
         if(!starter)return
-        if(layoutModel.applyQuickSetup(starter.id,quickColors)){
+        if(layoutModel.applySkinPair(starter.id,quickScheme.id)){
             clearPreview();mode="quickApplied";quickAppliedChoice=0
             message=qsTr("Your new skin is active. You can switch back to the previous skin.")
         } else message=layoutModel.errorString

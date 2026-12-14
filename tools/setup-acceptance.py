@@ -44,7 +44,6 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
     config.mkdir(parents=True)
     receipt = config / "device-setup.json"
     preset_state = config / "home-layout.json"
-    before_preview = None
     if blocked:
         receipt.mkdir()
     if repeat:
@@ -70,9 +69,9 @@ def walk(executable, evidence, env, name, keys, capture, *, blocked=False, repea
                 time.sleep(2 if phase == "result" else 1)
                 if process.poll() is not None:
                     raise RuntimeError(f"Isolde exited during {name}/{phase}")
-                if name == "wired" and phase in {"skins", "preset-first", "preset-preview", "preset-confirm"}:
+                if name == "wired" and phase in {"network", "skins", "preset-preview", "preset-confirm"}:
                     saved = preset_state.read_bytes() if preset_state.is_file() else None
-                    if phase == "skins":
+                    if phase == "network":
                         before_preview = saved
                     elif saved != before_preview:
                         raise RuntimeError("Previewing a preset changed the saved Home layout")
@@ -165,13 +164,13 @@ def main():
         network_fixture(evidence)
         env["PATH"] = str(evidence) + os.pathsep + env["PATH"]
         routes = ("wired", "wifi", "offline", "blocked", "repeat", "join-success", "join-rejected", "join-timeout", "join-cancel")
-        accept_default = ["Return"] * 3
+        accept_default = ["Return"] * 2
         walk(executable, evidence, env, "wired", [
             ("welcome", []), ("network", ["Return"]), ("skins", ["Return"]),
-            ("preset-first", ["Return"]), ("preset-preview", ["Down"]),
+            ("preset-preview", ["Down"]),
             ("preset-confirm", ["Return"]), ("home", ["Return"])], capture)
         walk(executable, evidence, env, "wifi", [
-            ("network", ["Return"]), ("layout", ["Return", "Down", "Return"]),
+            ("network", ["Return"]), ("layout", ["Return"] + ["Down"] * 4 + ["Return"]),
             ("showcase", ["Down", "Return"]), ("launcher", ["Escape", "Down", "Return"]),
             ("dashboard", ["Escape", "Down", "Return"]), ("carousel", ["Escape", "Down", "Return"]),
             ("colors", ["Escape"] + ["Up"] * 4 + ["Return"]),
@@ -181,19 +180,19 @@ def main():
             ("network", ["Return"]), ("home", ["Return"] + accept_default),
             ("media", ["Return"])], capture)
         walk(executable, evidence, env, "blocked", [
-            ("retry", ["Return"] * 5), ("home", ["Down", "Return"])], capture, blocked=True)
+            ("retry", ["Return"] * 4), ("home", ["Down", "Return"])], capture, blocked=True)
         walk(executable, evidence, env, "repeat", [("guide", []), ("home", ["Escape"])], capture, repeat=True)
         # Use only remote keys to choose a secured network, enter a fixture digit, and select Done.
         begin = [("password", ["Return", "Right", "Return", "Return"]),
                  ("pending", ["Return"] + ["Down"] * 5 + ["Right"] * 6 + ["Return"])]
         for name in routes[5:]:
             if name == "join-success":
-                end = [("result", []), ("skin-preview", ["Return"] * 4)]
+                end = [("result", []), ("skin-preview", ["Return"] * 3)]
             elif name == "join-cancel":
-                end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left"] + ["Return"] * 3)]
+                end = [("returned", ["Escape"]), ("skin-preview", ["Escape", "Left"] + ["Return"] * 2)]
             else:
                 end = [("result", []), ("retry", ["Return"]),
-                       ("skin-preview", ["Escape", "Escape", "Left"] + ["Return"] * 3)]
+                       ("skin-preview", ["Escape", "Escape", "Left"] + ["Return"] * 2)]
             walk(executable, evidence, env, name, begin + end + [("home", ["Return"])], capture)
         (evidence / "result.json").write_text(json.dumps({"passed": True, "routes": routes}))
 

@@ -1,5 +1,11 @@
 {
   "schemaVersion": 1,
+  "recommendations": [
+    {"id": "builtin-default", "layout": "Simplified", "theme": "Isolde"},
+    {"id": "builtin-lounge", "layout": "Lounge", "theme": "Midnight"},
+    {"id": "builtin-pastel", "layout": "Pastel", "theme": "Sky"},
+    {"id": "builtin-arctic", "layout": "Arctic", "theme": "Frost"}
+  ],
   "pages": [
     {
       "layout": {

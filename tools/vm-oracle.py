@@ -262,6 +262,7 @@ SUITES = {"all": None, "capture_protocol": ("isolde_capture_tests", "isolde_seri
           "studio_workflows": "isolde_studio_quick_tests",
           "studio_cutover": "isolde_studio_quick_tests",
           "studio_design_contracts": ("isolde_studio_design_tests",),
+          "skin_pairs": ("isolde_studio_design_tests", "isolde_studio_quick_tests"),
           "studio_reuse": ("isolde_studio_quick_tests", "isolde_studio_design_tests"),
           "studio_remaining": ("isolde_studio_quick_tests", "isolde_studio_design_tests", "isolde_component_tests"),
           "studio_performance": ("isolde_studio_quick_tests", "isolde_studio_design_tests", "isolde_component_tests"),
@@ -297,6 +298,8 @@ def suite_selection(suite):
         pattern="^(studio_quick|studio_colors|studio_color_interactions|home_component_navigation|studio_design_contracts|studio_performance|studio_cutover)$"
     if suite == "remote_bindings":
         pattern = "^(remote_bindings|studio_shell)$"
+    if suite == "skin_pairs":
+        pattern = "^(studio_design_contracts|studio_shell)$"
     if suite == "shell_appearance":
         pattern = "^(studio_selection|studio_shell|surface_appearance_contracts|home_component_navigation)$"
     if suite == "studio_visuals":
@@ -1784,6 +1787,8 @@ class Oracle:
             if suite == "software_updates":
                 expected = {"software_updates", "software_updates_qml", "signing_keys",
                             "update_appliance", "desktop_deb_packaging"}
+            if suite == "skin_pairs":
+                expected = {"studio_design_contracts", "studio_shell"}
             if suite == "vpn":
                 expected = {"vpn_setup", "vpn_launch"}
             if suite == "sources":
@@ -2991,7 +2996,7 @@ def write_report(run):
         for path in sorted(run.iterdir()):
             if path.is_file() and not path.is_symlink() and (path.suffix in (".log", ".json", ".xml")
                     or re.fullmatch(r"evidence-(sources|themecontrols|themecustom|themefaults|themes|theme-hierarchy|studio|studio-designs|studio-search|desktop|collections|catalog|local-search|history|episode-return|audio-display|lounge|pastel|pages|guide|guide-surfaces|guide-lifecycle|guide-features|guide-soak|guide-reopen|movieart|music-transport|kodi-import|playlist-playback|playlist-shelf|repairs|apps|clients|vpn|shell|playlists|android|androidapps|store|store-web|store-offline|store-updates|store-discovery|games|emulators)-[0-9]+\.tar\.gz", path.name)
-                    or re.fullmatch(r"studio-test-[a-z0-9-]+\.png", path.name)):
+                    or re.fullmatch(r"studio-test-[a-z0-9-]+\.png|builtin-(default|lounge|pastel|arctic)\.json", path.name)):
                 archive.add(path, arcname=path.name, recursive=False)
     (run / "report.tar.gz.tmp").replace(run / "report.tar.gz")
 

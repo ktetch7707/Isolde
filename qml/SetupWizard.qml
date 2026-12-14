@@ -15,24 +15,26 @@ FocusScope {
     property int presetIndex: 0
     property var preview: null
     property string problem: ""
+    property bool changingStep: false
     readonly property bool comparingPresets: step === "presets"
     readonly property bool networkOpen: step === "network"
     readonly property bool reviewing: setupState.complete
     readonly property var presets: layoutModel.skins.filter(entry => entry.builtIn)
-    readonly property var starters: layoutModel.quickBuildLayouts()
-    readonly property var palettes: layoutModel.quickBuildThemes()
+    readonly property var starters: layoutModel.skinLayoutChoices()
+    readonly property var palettes: layoutModel.skinThemeChoices()
+    property bool editingPresetTheme: false
+    readonly property bool canQuickBuild: starters.length > 0 && palettes.length > 0
     readonly property var design: presets[presetIndex]
-    readonly property var colors: palettes[paletteIndex]?.colors || ({})
     readonly property var previewHome: preview
         ? (preview.homePageId ? preview.pageModel(preview.homePageId) || preview : preview) : null
     readonly property var choices: {
         switch (step) {
-        case "options": return [qsTr("Choose a ready-made skin"), qsTr("Quick build a skin")]
-        case "presets": return presets.map(entry => entry.name)
+        case "presets": return presets.map(entry => entry.name).concat(
+            canQuickBuild ? [qsTr("Quick build your own")] : [])
         case "layout": return starters.map(entry => entry.name)
         case "colors": return palettes.map(entry => entry.name)
         case "build": return [qsTr("Build"), qsTr("Back")]
-        case "preview": return [qsTr("Use this skin"), qsTr("Back")]
+        case "preview": return [qsTr("Use this skin"), qsTr("Change theme"), qsTr("Back")]
         case "recovery": return [qsTr("Retry"), qsTr("Start for this session")]
         default: return reviewing ? [qsTr("Done"), qsTr("Check network")] : [qsTr("Continue")]
         }
@@ -51,7 +53,7 @@ FocusScope {
         if (step === "layout" && selected !== previous)
             previewLayout(selected)
         else if (comparingPresets)
-            previewPreset(selected)
+            previewPreset(selected < presets.length ? selected : presetIndex)
     }
 
     // Clear draft rendering before retiring its scratch model.
@@ -64,6 +66,7 @@ FocusScope {
 
     // Keep each step's controls and focus local to that step.
     function showStep(next, index) {
+        changingStep = true
         releasePreview()
         problem = ""
         step = next
@@ -75,6 +78,16 @@ FocusScope {
             previewLayout(selected)
         else if (next === "colors" || next === "build")
             previewTheme(next === "colors" ? selected : paletteIndex)
+        changingStep = false
+    }
+
+    // Restore Quick Build after the chooser has finished rebuilding its delegates.
+    function returnFromQuickBuild() {
+        showStep("presets", presets.length)
+        Qt.callLater(function() {
+            if (comparingPresets)
+                focusChoice(presets.length)
+        })
     }
 
     // Compare layouts in the same neutral theme to make their placement easier to see.
@@ -82,7 +95,7 @@ FocusScope {
         releasePreview()
         problem = ""
         if (starters[index] && palettes[0])
-            preview = layoutModel.openQuickSetupPreview(starters[index].id, palettes[0].colors)
+            preview = layoutModel.previewSkinPair(starters[index].id, starters[index].themeId || palettes[0].id)
         if (!preview)
             problem = layoutModel.errorString
     }
@@ -92,7 +105,8 @@ FocusScope {
         paletteIndex = index
         problem = ""
         releasePreview()
-        preview = layoutModel.openQuickSetupPreview(starters[starterIndex].id, colors)
+        if (starters[starterIndex] && palettes[index])
+            preview = layoutModel.previewSkinPair(starters[starterIndex].id, palettes[index].id)
         if (!preview)
             problem = layoutModel.errorString
     }
@@ -104,7 +118,7 @@ FocusScope {
         releasePreview()
         problem = ""
         presetIndex = index
-        preview = layoutModel.openSkinPreview(presets[index].id)
+        preview = layoutModel.previewSkinPair(presets[index].id, presets[index].id)
         if (!preview)
             problem = layoutModel.errorString
     }
@@ -140,10 +154,16 @@ FocusScope {
         switch (step) {
         case "welcome": if (reviewing) finish(false); break
         case "network": showStep("welcome", reviewing ? 1 : 0); break
-        case "options": showStep("network", 0); break
-        case "presets": showStep("options", 0); break
-        case "layout": showStep("options", 1); break
-        case "colors": showStep("layout", starterIndex); break
+        case "presets": showStep("network", 0); break
+        case "layout": returnFromQuickBuild(); break
+        case "colors":
+            if (editingPresetTheme) {
+                editingPresetTheme = false
+                showStep("presets", presetIndex)
+                showPresetConfirmation(presetIndex)
+                focusChoice(1)
+            } else showStep("layout", starterIndex)
+            break
         case "build": showStep("colors", paletteIndex); break
         case "preview": showStep("presets", presetIndex); break
         }
@@ -156,10 +176,14 @@ FocusScope {
             if (reviewing && index === 0) finish(false)
             else showStep("network", 0)
             break
-        case "options":
-            showStep(index === 0 ? "presets" : "layout", index === 0 ? presetIndex : starterIndex)
+        case "presets":
+            if (index < presets.length)
+                showPresetConfirmation(index)
+            else if (canQuickBuild) {
+                editingPresetTheme = false
+                showStep("layout", starterIndex)
+            }
             break
-        case "presets": showPresetConfirmation(index); break
         case "layout": starterIndex = index; showStep("colors", paletteIndex); break
         case "colors":
             paletteIndex = index
@@ -168,7 +192,7 @@ FocusScope {
         case "build":
             if (index === 1) {
                 goBack()
-            } else if (preview && layoutModel.applyQuickSetup(starters[starterIndex].id, colors)) {
+            } else if (preview && layoutModel.applySkinPair(starters[starterIndex].id, palettes[paletteIndex].id)) {
                 releasePreview()
                 finish(false)
             } else {
@@ -176,9 +200,14 @@ FocusScope {
             }
             break
         case "preview":
-            if (index === 1) goBack()
+            if (index === 2) goBack()
+            else if (index === 1) {
+                editingPresetTheme = true
+                starterIndex = Math.max(0, starters.findIndex(entry => entry.id === design.id))
+                showStep("colors", Math.max(0, palettes.findIndex(entry => entry.id === design.id)))
+            }
             else if (preview) {
-                if (layoutModel.activateSkin(design.id)) {
+                if (layoutModel.applySkinPair(design.id, design.id)) {
                     releasePreview()
                     finish(false)
                 } else {
@@ -212,6 +241,7 @@ FocusScope {
             presetIndex = Math.max(0, presets.findIndex(entry => entry.id === layoutModel.activeSkinId))
             starterIndex = 0
             paletteIndex = 0
+            editingPresetTheme = false
             showStep("welcome", 0)
         } else {
             releasePreview()
@@ -227,7 +257,7 @@ FocusScope {
         readonly property bool sideBySide: root.comparingPresets && root.width >= 960
         columns: sideBySide ? 2 : 1
         anchors.centerIn: parent
-        width: Math.min(sideBySide ? 1120 : previewFrame.visible ? 840 : 620,
+        width: Math.min(sideBySide ? 1440 : previewFrame.visible ? 840 : 620,
                         Math.max(0, parent.width - 64))
         height: Math.min(implicitHeight, Math.max(0, parent.height - 48))
         visible: !root.networkOpen
@@ -244,8 +274,7 @@ FocusScope {
             font.family: shell.fontFamily
             font.pixelSize: 32 * shell.textScale
             text: ({
-                options: qsTr("Choose a skin"),
-                presets: qsTr("Choose a ready-made skin"),
+                presets: qsTr("Choose a skin"),
                 layout: qsTr("Choose a layout"),
                 colors: qsTr("Choose a theme"),
                 build: qsTr("Preview your skin"),
@@ -266,8 +295,9 @@ FocusScope {
             font.pixelSize: 18 * shell.textScale
             textFormat: Text.PlainText
             text: ({
-                options: qsTr("Pick a complete skin or start with a layout and a theme."),
-                presets: qsTr("Browse skins to preview Home. Select one to continue."),
+                presets: root.selected === root.presets.length && root.canQuickBuild
+                    ? qsTr("Make a skin by choosing a layout and colors.")
+                    : qsTr("Browse skins to preview Home."),
                 layout: root.starters[root.selected]?.description || qsTr("Choose how Home is arranged."),
                 colors: qsTr("Preview a theme, then continue."),
                 build: qsTr("%1 · %2").arg(root.starters[root.starterIndex]?.name || "")
@@ -284,7 +314,9 @@ FocusScope {
             Layout.column: stepLayout.sideBySide ? 1 : 0
             Layout.fillWidth: true
             Layout.preferredWidth: stepLayout.sideBySide ? 800 : 0
-            Layout.preferredHeight: Math.min(360, root.height * 0.42)
+            Layout.preferredHeight: stepLayout.sideBySide
+                ? Math.min(root.height * 0.68, width * 9 / 16)
+                : Math.min(360, root.height * 0.42)
             visible: root.comparingPresets || ((root.step === "preview" || root.step === "layout" || root.step === "colors"
                 || root.step === "build") && !!root.previewHome)
             clip: true
@@ -353,10 +385,7 @@ FocusScope {
                         width: list.width
                         implicitHeight: Math.max(48, 42 * shell.textScale)
                         enabled: !((root.step === "preview" || root.step === "build") && index === 0 && !root.preview)
-                            && !(root.step === "options" && (index === 0 ? !root.presets.length
-                                                                        : !root.starters.length || !root.palettes.length))
                         highlighted: activeFocus
-                        hoverEnabled: root.comparingPresets
                         font.family: shell.fontFamily
                         font.pixelSize: 19 * shell.textScale
                         text: modelData
@@ -377,7 +406,7 @@ FocusScope {
                                     Layout.preferredHeight: 18
                                     radius: width / 2
                                     border.color: shell.outline
-                                    color: root.palettes[fontForChoice.index]?.colors[modelData] || shell.surface
+                                    color: (root.palettes[fontForChoice.index]?.colors || {})[modelData] || shell.surface
                                 }
                             }
                         }
@@ -389,7 +418,9 @@ FocusScope {
                         }
                         Accessible.description: guidance.text
                         onActiveFocusChanged: {
-                            if (activeFocus) {
+                            if (activeFocus && !root.changingStep
+                                    && (!root.comparingPresets || focusReason === Qt.TabFocusReason
+                                        || focusReason === Qt.BacktabFocusReason)) {
                                 const changed = root.selected !== index
                                 root.selected = index
                                 if (root.step === "colors" && index !== root.paletteIndex)
@@ -400,9 +431,16 @@ FocusScope {
                                     root.previewPreset(index)
                             }
                         }
-                        onHoveredChanged: {
-                            if (hovered && root.comparingPresets)
-                                forceActiveFocus(Qt.MouseFocusReason)
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: root.comparingPresets
+                            hoverEnabled: enabled
+                            acceptedButtons: Qt.NoButton
+                            // A stationary pointer must not take focus back from the remote.
+                            onPositionChanged: {
+                                if (containsMouse && !root.changingStep && root.selected !== fontForChoice.index)
+                                    root.focusChoice(fontForChoice.index)
+                            }
                         }
                         onClicked: root.choose(index)
                     }
@@ -416,7 +454,7 @@ FocusScope {
         objectName: "setupNetworkPage"
         anchors { fill: parent; margins: 32 }
         visible: root.networkOpen
-        onContinueRequested: root.reviewing ? root.finish(false) : root.showStep("options", 0)
+        onContinueRequested: root.reviewing ? root.finish(false) : root.showStep("presets", root.presetIndex)
         onBackRequested: root.goBack()
     }
 }

@@ -180,6 +180,11 @@ class HomeLayout final : public QObject
     Q_INVOKABLE QVariantList pageStarterChoices() const;
     Q_INVOKABLE QVariantList quickBuildLayouts() const;
     Q_INVOKABLE QVariantList quickBuildThemes() const;
+    Q_INVOKABLE QVariantList skinLayoutChoices() const;
+    Q_INVOKABLE QVariantList skinThemeChoices() const;
+    Q_INVOKABLE QObject* previewSkinPair(const QString& layoutId, const QString& themeId);
+    Q_INVOKABLE bool applySkinPair(const QString& layoutId, const QString& themeId);
+    QJsonObject skinPairSnapshot(const QString& layoutId, const QString& themeId) const;
     Q_INVOKABLE QObject*
     openQuickSetupPreview(const QString& id, const QVariantMap& colors);
     Q_INVOKABLE bool
@@ -452,6 +457,7 @@ class HomeLayout final : public QObject
     static QVariantMap
     quickSetupTheme(const QVariantMap& colors);
     QJsonObject quickSetupSnapshot(const QString& id, const QVariantMap& colors) const;
+    bool saveAndActivateSkinPair(const QJsonObject& snapshot);
     QObject* createSkinPreview(const QJsonObject& snapshot);
     static bool
     isValidSkin(const QJsonObject& skin);

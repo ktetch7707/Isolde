@@ -86,7 +86,9 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
     if (object.isEmpty())
         object = readObject(":/config/" + relative);
     const auto entries = object.value("layouts").toArray();
-    if (object.size() != 4 || object.value("schemaVersion").toDouble(-1) != 1 ||
+    const auto recommendations = object.value("recommendations").toArray();
+    if (object.size() != 5 || object.value("schemaVersion").toDouble(-1) != 1 ||
+        recommendations.isEmpty() || recommendations.size() > 8 ||
         entries.isEmpty() || entries.size() > 8 || !object.value("pages").isArray() ||
         object.value("pages").toArray().isEmpty() || !object.value("themes").isArray() ||
         object.value("themes").toArray().isEmpty() || object.value("themes").toArray().size() > 12)
@@ -107,6 +109,17 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
         ids.insert(id);
     }
     QSet<QString> themeNames;
+    QSet<QString> recommendedIds;
+    for (const auto& value : recommendations)
+    {
+        const auto entry = value.toObject();
+        const auto id = entry.value("id").toString();
+        if (entry.size() != 3 || !id.startsWith("builtin-") || !ComponentSchema::safeId(id) ||
+            recommendedIds.contains(id) || !validName(entry.value("layout").toString()) ||
+            !validName(entry.value("theme").toString()))
+            return {};
+        recommendedIds.insert(id);
+    }
     for (const auto& value : object.value("themes").toArray())
     {
         const auto entry = value.toObject();
@@ -149,6 +162,48 @@ QVariantList HomeLayout::quickBuildLayouts() const
 QVariantList HomeLayout::quickBuildThemes() const
 {
     return quickBuildCatalog(m_defaultPath).value("themes").toArray().toVariantList();
+}
+
+// Offer the same layout catalog in setup and the skin library, with the original pairings first.
+QVariantList HomeLayout::skinLayoutChoices() const
+{
+    const auto catalog = quickBuildCatalog(m_defaultPath);
+    QVariantList result;
+    for (const auto& value : catalog.value("recommendations").toArray())
+    {
+        const auto entry = value.toObject();
+        const auto id = entry.value("id").toString();
+        result.append(QVariantMap{{"id", id}, {"name", entry.value("layout").toString()},
+                                  {"themeId", id}, {"recommended", true}});
+    }
+    return quickBuildLayouts() + result;
+}
+
+// Give full themes stable identities while keeping the existing palette catalog available.
+QVariantList HomeLayout::skinThemeChoices() const
+{
+    const auto catalog = quickBuildCatalog(m_defaultPath);
+    QVariantList result;
+    QMap<QString, QVariantMap> recommended;
+    for (const auto& value : catalog.value("recommendations").toArray())
+    {
+        const auto entry = value.toObject();
+        const auto name = entry.value("theme").toString();
+        recommended.insert(name, QVariantMap{{"id", entry.value("id").toString()}, {"name", name}});
+    }
+    for (const auto& value : quickBuildThemes())
+    {
+        auto entry = value.toMap();
+        const auto name = entry.value("name").toString();
+        if (recommended.contains(name))
+            entry = recommended.take(name);
+        else
+            entry.insert("id", "palette:" + name);
+        result.append(entry);
+    }
+    for (const auto& entry : recommended)
+        result.append(entry);
+    return result;
 }
 
 QString
@@ -246,11 +301,13 @@ HomeLayout::writeSkinSnapshot(const QString& id, const QString& name)
         return false;
     }
     QDir().mkpath(skinDirectory());
-    if (!writeObject(QDir(skinDirectory()).filePath(id + ".json"),
-                     {{"schemaVersion", 1},
-                      {"name", name.trimmed()},
-                      {"layout", layout},
-                      {"assets", assets}}))
+    const auto path = QDir(skinDirectory()).filePath(id + ".json");
+    QJsonObject snapshot{{"schemaVersion", 1}, {"name", name.trimmed()},
+                         {"layout", layout}, {"assets", assets}};
+    const auto pair = readObject(path).value("pair");
+    if (pair.isObject())
+        snapshot.insert("pair", pair);
+    if (!writeObject(path, snapshot))
     {
         setError(tr("Unable to save skin. The current Home has not changed."));
         return false;
@@ -762,6 +819,134 @@ QObject* HomeLayout::openQuickSetupPreview(const QString& id, const QVariantMap&
     return createSkinPreview(quickSetupSnapshot(id, colors));
 }
 
+// Combine the structural document with a named appearance and its managed artwork.
+QJsonObject HomeLayout::skinPairSnapshot(const QString& layoutId, const QString& themeId) const
+{
+    const auto layouts = skinLayoutChoices();
+    const auto themes = skinThemeChoices();
+    const auto matchesId = [](const QVariant& entry, const QString& id) {
+        return entry.toMap().value("id").toString() == id;
+    };
+    const auto layoutChoice = std::find_if(layouts.cbegin(), layouts.cend(),
+                                          [&](const auto& entry) { return matchesId(entry, layoutId); });
+    if (layoutChoice == layouts.cend())
+        return {};
+    const auto theme = std::find_if(themes.cbegin(), themes.cend(),
+                                   [&](const auto& entry) { return matchesId(entry, themeId); });
+    if (theme == themes.cend())
+        return {};
+
+    auto snapshot = layoutId.startsWith("builtin-") ? skinSnapshot(layoutId) : quickSetupSnapshot(layoutId, {});
+    if (!isValidSkin(snapshot))
+        return {};
+    auto document = snapshot.value("layout").toObject();
+    document.remove("theme");
+    auto layoutAssets = snapshot.value("assets").toObject();
+    if (themeId.startsWith("builtin-"))
+    {
+        const auto appearance = layoutId == themeId ? snapshot : skinSnapshot(themeId);
+        if (!isValidSkin(appearance))
+            return {};
+        const auto appearanceDocument = appearance.value("layout").toObject();
+        auto resolvedTheme = appearanceDocument.value("theme");
+        if (layoutId != themeId)
+        {
+            const auto appearanceAssets = appearance.value("assets").toObject();
+            const auto importArtwork = [&](const QString& path) -> QString {
+                const auto asset = appearanceAssets.value(path);
+                if (asset.isUndefined())
+                    return path;
+                auto target = path;
+                if (layoutAssets.contains(path) && layoutAssets.value(path) != asset)
+                    target = QStringLiteral("artwork/theme-%1.%2")
+                        .arg(QString::fromLatin1(QCryptographicHash::hash(
+                                 asset.toString().toLatin1(), QCryptographicHash::Sha256).toHex()),
+                             QFileInfo(path).suffix());
+                layoutAssets.insert(target, asset);
+                return target;
+            };
+            resolvedTheme = artwork(resolvedTheme, importArtwork);
+            auto composition = document.value("composition").toObject();
+            const auto wallpaper = appearanceDocument.value("composition").toObject().value("wallpaper").toString();
+            if (wallpaper.isEmpty())
+                composition.remove("wallpaper");
+            else
+                composition.insert("wallpaper", importArtwork(wallpaper));
+            if (document.contains("composition") || !composition.isEmpty())
+                document.insert("composition", composition);
+        }
+        if (!resolvedTheme.isUndefined())
+            document.insert("theme", resolvedTheme);
+    }
+    else
+    {
+        document.insert("theme", QJsonObject::fromVariantMap(quickSetupTheme(theme->toMap().value("colors").toMap())));
+        if (document.contains("composition"))
+        {
+            auto composition = document.value("composition").toObject();
+            composition.remove("wallpaper");
+            document.insert("composition", composition);
+        }
+    }
+
+    snapshot.insert("layout", document);
+    snapshot.insert("assets", layoutAssets);
+    snapshot.insert("pair", QJsonObject{{"layoutId", layoutId}, {"themeId", themeId}});
+    if (layoutId != themeId)
+        snapshot.insert("name", tr("%1 · %2").arg(layoutChoice->toMap().value("name").toString(),
+                                                   theme->toMap().value("name").toString()).left(80));
+    return snapshot;
+}
+
+// Render the exact pair that Apply will use while keeping the current profile untouched.
+QObject* HomeLayout::previewSkinPair(const QString& layoutId, const QString& themeId)
+{
+    closeSkinPreview();
+    return createSkinPreview(skinPairSnapshot(layoutId, themeId));
+}
+
+// Save a new pair through the existing skin activation transaction and retain Undo.
+bool HomeLayout::saveAndActivateSkinPair(const QJsonObject& snapshot)
+{
+    const auto previousSkin = m_activeSkinId;
+    const auto newId = "user-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto path = QDir(skinDirectory()).filePath(newId + ".json");
+    if (!QDir().mkpath(skinDirectory()) || !writeObject(path, snapshot))
+    {
+        setError(tr("The new skin could not be saved."));
+        return false;
+    }
+    if (!activateSkin(newId))
+    {
+        QFile::remove(path);
+        return false;
+    }
+    m_quickBuildPreviousSkin = previousSkin;
+    m_quickSetupUndo.clear();
+    closeSkinPreview();
+    emit skinsChanged();
+    return true;
+}
+
+// Reuse built-in identity for its original pair and save other combinations as editable skins.
+bool HomeLayout::applySkinPair(const QString& layoutId, const QString& themeId)
+{
+    if (m_owner || !ProfileManager::allows("edit"))
+    {
+        setError(tr("Editing skins is restricted for this profile."));
+        return false;
+    }
+    const auto snapshot = skinPairSnapshot(layoutId, themeId);
+    if (!isValidSkin(snapshot))
+    {
+        setError(tr("This layout and theme could not be combined."));
+        return false;
+    }
+    if (layoutId == themeId)
+        return activateSkin(layoutId);
+    return saveAndActivateSkinPair(snapshot);
+}
+
 // Publish the starter and palette as one layout write so Back is draft-only
 // and Apply cannot leave a profile with only half of the selected setup.
 bool
@@ -779,26 +964,7 @@ HomeLayout::applyQuickSetup(const QString& id, const QVariantMap& colors)
         return false;
     }
     if (id.startsWith("layout-"))
-    {
-        const auto previousSkin = m_activeSkinId;
-        const auto newId = "user-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const auto path = QDir(skinDirectory()).filePath(newId + ".json");
-        if (!QDir().mkpath(skinDirectory()) || !writeObject(path, snapshot))
-        {
-            setError(tr("The new skin could not be saved."));
-            return false;
-        }
-        if (!activateSkin(newId))
-        {
-            QFile::remove(path);
-            return false;
-        }
-        m_quickBuildPreviousSkin = previousSkin;
-        m_quickSetupUndo.clear();
-        closeSkinPreview();
-        emit skinsChanged();
-        return true;
-    }
+        return saveAndActivateSkinPair(snapshot);
     m_quickBuildPreviousSkin.clear();
     const auto previous = documentData();
     const auto document = snapshot.value("layout").toObject();

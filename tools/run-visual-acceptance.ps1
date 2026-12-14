@@ -261,7 +261,7 @@ try {
 }
 if ($Case -eq 'setup' -and $captureMeta.setupEvidence) {
     $scpArgs = Get-OracleScpArguments $IdentityFile
-    $setupPhases = @('wired-welcome','wired-network','wired-skins','wired-preset-first','wired-preset-preview','wired-preset-confirm','wired-home',
+    $setupPhases = @('wired-welcome','wired-network','wired-skins','wired-preset-preview','wired-preset-confirm','wired-home',
                      'wifi-network','wifi-layout','wifi-showcase','wifi-launcher','wifi-dashboard','wifi-carousel',
                      'wifi-colors','wifi-quick-preview','wifi-quick-back','wifi-build','wifi-home','offline-network','offline-home','offline-media',
                      'blocked-retry','blocked-home','repeat-guide','repeat-home')

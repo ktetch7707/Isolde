@@ -1,4 +1,6 @@
 #include <QFile>
+#include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QTemporaryDir>
@@ -58,7 +60,60 @@ class StudioDesignTests : public QObject
     appearancePasteAndIndependentArtworkCopiesKeepOwnership();
     void
     quickSetupPreviewsAndAppliesStarterWithPaletteAtomically();
+    void originalSkinPairsMatchAndThemesCanBeSwapped();
 };
+
+// Exercise the production composer against the originals and save a cross-pair without touching its source.
+void StudioDesignTests::originalSkinPairsMatchAndThemesCanBeSwapped()
+{
+    QTemporaryDir dir;
+    AppRegistry registry;
+    HomeLayout home(&registry);
+    const auto defaultPath = QFINDTESTDATA("../config/default-home-layout.json");
+    QVERIFY(home.load(defaultPath, dir.filePath("home.json")));
+    QCOMPARE(home.skinLayoutChoices().size(), 9);
+    const auto before = home.committedDocument();
+    const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
+    for (const auto& id : {QString("builtin-default"), QString("builtin-lounge"),
+                          QString("builtin-pastel"), QString("builtin-arctic")})
+    {
+        const auto path = id == "builtin-default"
+            ? defaultPath : QFileInfo(defaultPath).dir().filePath("skins/" + id.mid(8) + ".json");
+        auto original = QJsonDocument::fromJson(read(path)).object();
+        QVERIFY(!original.isEmpty());
+        if (id == "builtin-default")
+            original = {{"layout", original}, {"assets", QJsonObject{}}};
+        const auto composed = home.skinPairSnapshot(id, id);
+        QVERIFY(!composed.isEmpty());
+        QVERIFY(composed["layout"] == original["layout"]);
+        QVERIFY(composed["assets"] == original["assets"]);
+        QVERIFY2(home.previewSkinPair(id, id), qPrintable(home.errorString()));
+        QCOMPARE(home.committedDocument(), before);
+        if (!artifacts.isEmpty())
+            QVERIFY(write(QDir(artifacts).filePath(id + ".json"),
+                          QJsonDocument(composed).toJson()));
+    }
+    const auto lounge = home.skinPairSnapshot("builtin-lounge", "builtin-lounge")["layout"].toObject();
+    const auto sky = home.skinPairSnapshot("builtin-pastel", "builtin-pastel")["layout"].toObject();
+    const auto cross = home.skinPairSnapshot("builtin-lounge", "builtin-pastel");
+    auto layout = cross["layout"].toObject();
+    QCOMPARE(layout.take("theme"), sky["theme"]);
+    auto originalLayout = lounge;
+    originalLayout.remove("theme");
+    auto composition = layout.value("composition").toObject();
+    QCOMPARE(composition.take("wallpaper").toString(), QString("artwork/wallpaper.png"));
+    layout.insert("composition", composition);
+    auto originalComposition = originalLayout.value("composition").toObject();
+    originalComposition.remove("wallpaper");
+    originalLayout.insert("composition", originalComposition);
+    QCOMPARE(layout, originalLayout);
+    QVERIFY(cross["assets"].toObject().contains("artwork/wallpaper.png"));
+    QVERIFY2(home.previewSkinPair("builtin-lounge", "builtin-pastel"), qPrintable(home.errorString()));
+    QVERIFY2(home.applySkinPair("builtin-lounge", "builtin-pastel"), qPrintable(home.errorString()));
+    QVERIFY(home.activeSkinId().startsWith("user-"));
+    QVERIFY(home.undoQuickSetup());
+    QCOMPARE(home.committedDocument(), before);
+}
 
 void
 StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()

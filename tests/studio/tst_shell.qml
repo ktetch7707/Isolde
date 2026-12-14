@@ -172,6 +172,8 @@ Item {
             setupState.saveAttempts = 0
             const wizard = createTemporaryObject(setupWizardComponent, parent)
             verify(wizard !== null)
+            wizard.width = 1280
+            wizard.height = 720
             const initialSkin = homeLayout.activeSkinId
             compare(findChild(wizard, "setupStart").text, "Continue")
             keyClick(Qt.Key_Return)
@@ -180,9 +182,20 @@ Item {
             verify(findChild(wizard, "setupStart").activeFocus)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Return)
-            compare(wizard.step, "options")
+            compare(wizard.step, "presets")
+            compare(wizard.choices.length, 5)
+            compare(wizard.choices[4], "Quick build your own")
+            verify(wizard.preview !== null)
+            const second = findChild(wizard, "setupChoice1")
+            mouseMove(second, second.width / 2, second.height / 2)
+            tryCompare(wizard, "presetIndex", 1)
+            compare(homeLayout.activeSkinId, initialSkin)
+            if (studioFixture.artifacts)
+                grabImage(wizard).save(studioFixture.artifacts + "/studio-test-setup-skin-chooser.png")
+            keyClick(Qt.Key_Up)
+            compare(wizard.presetIndex, 0)
             keyClick(Qt.Key_Return)
-            keyClick(Qt.Key_Return)
+            compare(wizard.step, "preview")
             verify(wizard.preview !== null)
             keyClick(Qt.Key_Escape)
             compare(wizard.step, "presets")
@@ -203,7 +216,7 @@ Item {
             verify(wizard !== null)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Return)
-            keyClick(Qt.Key_Down)
+            for (let i = 0; i < wizard.presets.length; ++i) keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             compare(wizard.step, "layout")
             keyClick(Qt.Key_Return)
@@ -215,8 +228,8 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(wizard.step, "layout")
             keyClick(Qt.Key_Escape)
-            compare(wizard.step, "options")
-            compare(wizard.selected, 1)
+            compare(wizard.step, "presets")
+            tryCompare(wizard, "selected", wizard.presets.length)
             compare(studioFixture.disk(), original)
         }
 
@@ -227,7 +240,7 @@ Item {
             setupState.saveAttempts = 0
             const wizard = createTemporaryObject(setupWizardComponent, parent)
             verify(wizard !== null)
-            for (let i = 0; i < 5; ++i) keyClick(Qt.Key_Return)
+            for (let i = 0; i < 4; ++i) keyClick(Qt.Key_Return)
             const primary = findChild(wizard, "setupStart")
             compare(primary.text, "Retry")
             verify(primary.activeFocus)
