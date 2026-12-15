@@ -505,7 +505,8 @@ def main():
                 captured("music")
                 album_start = len(collection_provider.requests)
                 key("Return")
-                expect(lambda: any(r["method"] == "AudioLibrary.GetSongs" for r in collection_provider.requests[album_start:]),
+                expect(lambda: any(r["method"] == "AudioLibrary.GetSongs" and r.get("params", {}).get("filter") == {"albumid": 301}
+                                   for r in collection_provider.requests[album_start:]),
                        "Album activation requested its Kodi tracks")
                 captured("tracks")
                 key("Escape")

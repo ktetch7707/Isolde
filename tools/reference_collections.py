@@ -110,12 +110,16 @@ class ReferenceCollections:
         if method == "Isolde.GetArtwork":
             data = self.art.get((params["kind"], params["id"]), "")
             return {"mime": "image/png" if data else "", "data": data}
+        if method == "Isolde.GetListeningChart":
+            # This disposable profile has no listening history.
+            return {"listeningchart": [], "enabled": False, "limits": {"start": 0, "end": 0, "total": 0}}
         if method in {"AudioLibrary.GetAlbums", "AudioLibrary.GetSongs", "PVR.GetChannels"}:
             if method == "AudioLibrary.GetAlbums":
                 field = "albums"
                 items = [{"albumid": 301, "title": "Evening Light", "label": "Evening Light", "artist": ["Acceptance Ensemble"], "year": 2026}]
             elif method == "AudioLibrary.GetSongs":
-                assert params.get("filter") == {"albumid": 301}
+                # Browse songs also loads when the Music page opens.
+                assert params.get("filter") in (None, {"albumid": 301})
                 field = "songs"
                 items = [{"songid": 401, "albumid": 301, "title": "Quiet Arrival", "label": "Quiet Arrival", "artist": ["Acceptance Ensemble"], "album": "Evening Light", "track": 1, "duration": 180}]
             else:

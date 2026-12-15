@@ -1371,7 +1371,8 @@ class OracleTests(unittest.TestCase):
 
     def test_studio_suite_builds_only_matching_test_targets(self):
         targets, pattern = oracle.suite_selection("studio")
-        self.assertEqual(targets, ["isolde_studio_quick_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde_studio_design_tests"])
+        self.assertEqual(targets, ["isolde_studio_quick_tests", "isolde_studio_session_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde_studio_design_tests"])
+        self.assertEqual(oracle.suite_selection("studio_unit"), (["isolde_studio_session_tests"], "^studio_unit$"))
         for name in ("studio_quick", "studio_selection", "studio_artwork", "studio_colors", "studio_workflows", "studio_gestures", "studio_grid", "studio_grid_controls", "studio_destinations", "studio_ordered", "studio_policies", "studio_overlays", "studio_unit", "studio_behavior"):
             self.assertIsNotNone(re.fullmatch(pattern, name))
         self.assertIsNone(re.fullmatch(pattern, "home_component_navigation"))

@@ -37,7 +37,7 @@ def studio_page_menu(layout, key, action, extra_pages=0):
     if action in ("designs", "reuse"):
         key("Down", int(action == "reuse")); key("Return")
     elif action == "editorSettings":
-        key("Return")
+        key("Down"); key("Return")  # Test navigation precedes Editor settings.
     elif action == "new":
         document = json.loads(layout.read_text())
         pages = len(document.get("pages", [])) + int(document.get("rootPage", {}).get("visible", True)) + extra_pages
@@ -67,7 +67,8 @@ def studio_catalog_family(key, identity):
 
 
 def studio_advanced_inspector(key):
-    key("Down", 30); key("Return")  # Explicit Advanced settings from the short summary.
+    # Focus directions and Item bindings follow Advanced in the component summary.
+    key("Down", 30); key("Up", 2); key("Return")
 
 
 def studio_design_management(key):

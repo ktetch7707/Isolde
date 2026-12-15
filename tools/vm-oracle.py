@@ -275,9 +275,9 @@ SUITES = {"all": None, "capture_protocol": ("isolde_capture_tests", "isolde_seri
           "studio_ordered": "isolde_studio_quick_tests",
           "studio_policies": "isolde_studio_quick_tests",
           "studio_overlays": "isolde_studio_quick_tests",
-          "studio_unit": "isolde_component_tests",
+          "studio_unit": "isolde_studio_session_tests",
           "studio_behavior": "isolde_home_navigation_tests",
-          "studio": ("isolde_studio_quick_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde_studio_design_tests")}
+          "studio": ("isolde_studio_quick_tests", "isolde_studio_session_tests", "isolde_component_tests", "isolde_home_navigation_tests", "isolde_studio_design_tests")}
 
 
 SUITES["backlog2"] = ("isolde_component_tests", "isolde_home_navigation_tests", "isolde_kodi_media_tests",
