@@ -1539,7 +1539,8 @@ def exercise_studio_workflows(evidence,layout,key,capture,expect):
     expect(lambda:json.loads(layout.read_text())['composition'].get('headerMode')=='identity' and json.loads(layout.read_text())['composition'].get('showClock') is True and json.loads(layout.read_text())['composition']['header']['order']==['clock','title','controls'] and json.loads(layout.read_text())['composition']['header']['position']=='bottom','Authored header applied through shared model')
     saved=layout.read_bytes();shot('headerapplied')
     menu(4);key('Down',30);key('Return');shot('headerreopened');assert layout.read_bytes()==saved
-    key('Escape',2);menu(6);key('Return');key('Right');shot('canvaszoom');assert layout.read_bytes()==saved
+    # Leave title fields, header groups and the page summary before opening Canvas view.
+    key('Escape',3);menu(6);key('Return');key('Right');shot('canvaszoom');assert layout.read_bytes()==saved
     key('Escape',2);studio_page_menu(layout,key,'page');key('Down',9);key('Return');shot('resetcancel');key('Escape');assert layout.read_bytes()==saved
     return dict(proportionalSize=True,sizeCancel=True,headerApply=True,headerRecovery=True,cameraNoWrite=True,resetCancel=True,captures=phases)
 

@@ -2108,7 +2108,10 @@ class Oracle:
             # Last resort: regenerate a bounded amount of declared production
             # object cache. Retain source, selected test objects,
             # tests, staged/installed candidates and every evidence path.
-            removed=remove_unselected_test_objects(self.root,mounts,active,getattr(self,'maintenance_build_targets',()),target_free=minimum_gib*1024**3,include_production=True)
+            # Leave room for receipts and guest activity between cleanup and
+            # the final byte-level check. Keep the mandatory 2 GiB floor intact.
+            cache_target = minimum_gib * 1024**3 + 96 * 1024**2
+            removed=remove_unselected_test_objects(self.root,mounts,active,getattr(self,'maintenance_build_targets',()),target_free=cache_target,include_production=True)
             atomic_json(self.run/'guest-production-object-cleanup.json',{'guest':'isolde-test','targets':removed,'objectsRegeneratedByNinja':True,'sourceAndAcceptanceEvidencePreserved':True})
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             removed=remove_managed_kodi_archives(self.root,mounts,active)
