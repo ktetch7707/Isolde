@@ -17,6 +17,7 @@
 #include "ComponentSchema.h"
 #include "HomeDesignData.h"
 #include "HomeLayout.h"
+#include "ThemeColors.h"
 #include "ManagedGif.h"
 #include "settings/ProfileManager.h"
 
@@ -931,7 +932,14 @@ QJsonObject HomeLayout::skinPairSnapshot(const QString& layoutId, const QString&
     }
     else
     {
-        document.insert("theme", QJsonObject::fromVariantMap(quickSetupTheme(theme->toMap().value("colors").toMap())));
+        // Named swatches use the same live role links as a custom palette.
+        const auto colors = theme->toMap().value("colors").toMap();
+        QJsonObject palette;
+        for (auto it = colors.cbegin(); it != colors.cend(); ++it)
+            palette.insert(it.key(), QColor(it.value().toString()).name());
+        if (!palette.contains("highlight"))
+            palette.insert("highlight", palette.value("accent"));
+        document.insert("theme", QJsonObject{{"colorTheme", QJsonObject{{"schemaVersion", 1}, {"colors", palette}}}});
         if (document.contains("composition"))
         {
             auto composition = document.value("composition").toObject();
@@ -949,6 +957,58 @@ QJsonObject HomeLayout::skinPairSnapshot(const QString& layoutId, const QString&
     return snapshot;
 }
 
+// Recolor only the shared theme. Component overrides, page placement and managed assets stay intact.
+QJsonObject HomeLayout::studioPairSnapshot(const QString& layoutId, const QString& themeId,
+                                           const QVariantMap& colors) const
+{
+    auto snapshot = skinPairSnapshot(layoutId, themeId);
+    if (snapshot.isEmpty() || colors.isEmpty())
+        return snapshot;
+    const QStringList roles{"background", "cards", "text", "accent", "highlight"};
+    if (colors.size() != roles.size())
+        return {};
+    for (const auto& key : roles)
+    {
+        const QColor color(colors.value(key).toString());
+        if (!color.isValid() || color.alpha() != 255)
+            return {};
+    }
+    auto layout = snapshot.value("layout").toObject();
+    auto theme = layout.value("theme").toObject();
+    // Leave supporting roles linked so later Studio swatch edits still propagate.
+    for (const auto& keys : ThemeColors::roles())
+        for (const auto& key : keys)
+            theme.remove(key);
+    theme.insert("colorTheme", QJsonObject{{"schemaVersion", 1}, {"colors", QJsonObject::fromVariantMap(colors)}});
+    layout.insert("theme", theme);
+    snapshot.insert("layout", layout);
+    return isValidSkin(snapshot) ? snapshot : QJsonObject{};
+}
+
+// Discard the previous scratch model before showing a new combination.
+QObject* HomeLayout::previewStudioPair(const QString& layoutId, const QString& themeId, const QVariantMap& colors)
+{
+    closeSkinPreview();
+    return createSkinPreview(studioPairSnapshot(layoutId, themeId, colors));
+}
+
+// Save an editable copy so even an unchanged built-in pairing can be undone.
+bool HomeLayout::applyStudioPair(const QString& layoutId, const QString& themeId, const QVariantMap& colors)
+{
+    if (m_owner || !ProfileManager::allows("edit"))
+    {
+        setError(tr("Editing skins is restricted for this profile."));
+        return false;
+    }
+    const auto snapshot = studioPairSnapshot(layoutId, themeId, colors);
+    if (!isValidSkin(snapshot))
+    {
+        setError(tr("Choose a valid layout and opaque palette before applying."));
+        return false;
+    }
+    return saveAndActivateSkinPair(snapshot);
+}
+
 // Render the exact pair that Apply will use while keeping the current profile untouched.
 QObject* HomeLayout::previewSkinPair(const QString& layoutId, const QString& themeId)
 {
@@ -959,8 +1019,14 @@ QObject* HomeLayout::previewSkinPair(const QString& layoutId, const QString& the
 // Remove imagery from a disposable setup model while retaining the original pairing for Apply.
 QObject* HomeLayout::previewSetupSkinPair(const QString& layoutId, const QString& themeId)
 {
+    return previewSetupColors(layoutId, themeId, {});
+}
+
+// Strip artwork after resolving shared colors so setup previews the same palette that will be saved.
+QObject* HomeLayout::previewSetupColors(const QString& layoutId, const QString& themeId, const QVariantMap& colors)
+{
     closeSkinPreview();
-    auto snapshot = skinPairSnapshot(layoutId, themeId);
+    auto snapshot = studioPairSnapshot(layoutId, themeId, colors);
     if (snapshot.isEmpty())
         return createSkinPreview(snapshot);
     const auto source = snapshot.value("layout");

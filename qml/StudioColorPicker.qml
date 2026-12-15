@@ -12,6 +12,7 @@ Item {
     property string roleName: "Color"
     property string resetLabel:"Reset to theme"
     property bool mixedOriginal: false
+    property bool allowExact:true
     property color original: "white"
     property color sample: original
     property real hue: 0
@@ -88,7 +89,7 @@ Item {
             if(dy && ((dy>0 && swatch+4<swatches.length) || (dy<0 && swatch>=4))){swatch+=4*dy;return}
         }
         if(control===2 && dx){updateHsv(hue,saturation,brightness+dx*.05);return}
-        if(dy){control=Math.max(0,Math.min(6,control+dy));return}
+        if(dy){control=Math.max(0,Math.min(allowExact?6:5,control+dy));return}
         if(command!==inputManager.confirm)return
         if(control===1){if(category===3)adjustingWheel=true;else if(swatches[swatch])choose(swatches[swatch].value)}
         else if(control===3){resetChoice=true;queuePreview("",true)}
@@ -199,6 +200,7 @@ Item {
             }
             Button {
                 text:"Exact color…";width:parent.width;height:32*root.unit
+                visible:root.allowExact
                 onClicked:{root.control=6;root.exactRequested(root.hex(root.sample))}
                 background:Rectangle {color:"transparent";radius:5*root.unit;border.width:root.control===6?2:0;border.color:root.appearance.focusColor}
                 contentItem:Text {text:parent.text;color:root.appearance.textColor;font.pixelSize:15*root.unit;verticalAlignment:Text.AlignVCenter}

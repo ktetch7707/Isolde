@@ -21,7 +21,8 @@ bool normalizeAppearance(QVariantMap& values);
 bool readableStudioAppearance(QVariantMap values);
 }
 using namespace HomeLayoutDetail;
-static constexpr qint64 MaxStudioDefaultsBytes = 144 * 1024;
+// Bound the expanded component catalog, including CRLF checkout overhead.
+static constexpr qint64 MaxStudioDefaultsBytes = 160 * 1024;
 
 QVariantMap
 HomeLayout::studioOptions() const

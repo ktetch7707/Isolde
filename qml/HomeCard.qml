@@ -1,4 +1,5 @@
 import QtQuick
+import "ComponentStates.js" as ComponentStates
 
 Item {
     id: root
@@ -24,14 +25,10 @@ Item {
     Timer { id: dwellTimer; interval: 700; repeat: false; running: root.selectTrigger === "dwell" && root.selected === false && mouseArea.containsMouse; onTriggered: { mouseArea.forceActiveFocus(); root.activated() } }
     readonly property var baseStyle:item.presentation || ({})
     readonly property string visualState:item.designState || (item.unavailableReason?"unavailable":mouseArea.pressed?"pressed":item.current?"selected":selected?"focused":"normal")
-    readonly property var stateTokens:Array.from(new Set(["normal",selected?"focused":"",mouseArea.pressed?"pressed":"",mouseArea.containsMouse && !selected?"hovered":"",item.current?"selected":"",item.designState || visualState].filter(Boolean)))
-    readonly property var style:{
-        const result=Object.assign({},baseStyle,(baseStyle.states || {}).normal || {})
-        for(const token of stateTokens)Object.assign(result,(baseStyle.states || {})[token] || {})
-        const composed=stateTokens.slice(1).join("+")
-        if(composed)Object.assign(result,(baseStyle.states || {})[composed] || {})
-        return result
-    }
+    readonly property var stateTokens:Array.from(new Set(["normal",selected?"focused":"",mouseArea.pressed?"pressed":"",
+        mouseArea.containsMouse?"hovered":"",item.current?"selected":"",item.current?"active":"",
+        item.designState || visualState].concat(item.runtimeStates || []).filter(Boolean)))
+    readonly property var style:ComponentStates.resolve(baseStyle,stateTokens)
     readonly property string kind: item.componentType==="shape"?"shape":item.widgetType === "text" ? "text" : style.appIconStyle?"orb":(style.variant || variant) === "launcher" || (style.variant || variant) === "tabs" ? "source" : (style.variant || variant)
     readonly property var primaryAction: item.actions && item.actions.length ? item.actions[0] : (item.action || {})
     readonly property bool launcherArtwork: (kind === "source" || kind === "summary") && primaryAction.type === "launch-app" && !item.customLogo
@@ -60,7 +57,7 @@ Item {
     readonly property var focusFrame:kind==="orb" ? orb.focusFrame : ({x:(surface.x-3*unit)*ellipseScaleX,y:(surface.y-3*unit)*ellipseScaleY,width:(surface.width+6*unit)*ellipseScaleX,height:(surface.height+6*unit)*ellipseScaleY,radius:surface.radius+3*unit,ellipse:ellipse,color:style.focusColor || selColor,lineWidth:Math.max(2,style.focusWidth===undefined?3:style.focusWidth)*unit})
     Accessible.role:interactive?Accessible.Button:Accessible.Graphic
     Accessible.name:(item.accessibility || {}).name || item.name || title
-    Accessible.description:[(item.accessibility || {}).hint || item.unavailableReason || "",root.visualState]
+    Accessible.description:[(item.accessibility || {}).hint || item.unavailableReason || "",root.stateTokens.filter(token=>token!=="normal").join(", ")]
         .filter(value=>!!value).join(" · ")
     signal activated()
     signal selectionChanged(bool selected)
@@ -156,6 +153,20 @@ Item {
         text: root.style.subtitle || ""; color: root.muted; font.family: root.appearance.fontFamily || "DejaVu Sans"; font.pixelSize: 11*root.textScale; elide: Text.ElideRight
     }
     OrbCard { id:orb;anchors.fill: parent;enabled:root.interactive; visible: root.kind === "orb"; item: root.item; style: root.style; appearance: root.appearance; unit: root.unit; selected: root.selected; onActivated: root.activated() }
+    Rectangle {
+        id:mediaBadge
+        readonly property string caption:root.stateTokens.includes("unavailable")?qsTr("Unavailable"):
+            root.stateTokens.includes("buffering")?qsTr("Buffering"):root.stateTokens.includes("paused")?qsTr("Paused"):
+            root.stateTokens.includes("playing")?qsTr("Playing"):root.stateTokens.includes("completed")?qsTr("Watched"):""
+        visible:root.kind==="media" && !!caption && !root.style.hideStatusBadge
+        anchors.top:parent.top;anchors.right:parent.right;anchors.margins:6*root.unit
+        width:Math.min(parent.width*.85,badgeText.implicitWidth+16*root.unit)
+        height:badgeText.implicitHeight+6*root.unit;radius:Math.min(height/2,surface.radius)
+        color:root.style.labelSurfaceColor || root.appearance.surfaceColor || surface.color
+        Text {id:badgeText;anchors.centerIn:parent;width:Math.max(0,parent.width-8*root.unit);elide:Text.ElideRight
+            text:mediaBadge.caption;color:root.style.labelColor || root.ink;horizontalAlignment:Text.AlignHCenter
+            font.pixelSize:(root.style.labelSize || 14)*root.textScale}
+    }
     Rectangle {
         objectName: "resumeTrack"
         visible: root.kind === "media" && root.style.progress !== undefined

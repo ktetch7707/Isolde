@@ -10,8 +10,17 @@ FocusScope {
 
     property string step: "welcome"
     property int selected: 0
-    property int starterIndex: Math.max(0, starters.findIndex(entry => entry.themePreview))
+    property int starterIndex: 0
     property int paletteIndex: 0
+    property var overrides:({})
+    property int editingRole:-1
+    property bool trying:false
+    property int trialPage:0
+    property bool hideSamples:false
+    readonly property var roles:["background","cards","text","accent"]
+    readonly property var roleLabels:[qsTr("Background"),qsTr("Cards"),qsTr("Text"),qsTr("Accent")]
+    readonly property var swatches:Object.assign({},palettes[paletteIndex]?.colors || {},overrides)
+    readonly property var customPalette:Object.keys(overrides).length?Object.assign({},swatches,{highlight:swatches.accent}):({})
     property var preview: null
     property string problem: ""
     property bool changingStep: false
@@ -29,10 +38,10 @@ FocusScope {
         case "layout": return starters.map(entry => entry.name)
         case "colors": return palettes.map(entry => entry.name)
         case "build": return [
-            qsTr("Theme · %1").arg(palettes[paletteIndex]?.name || ""),
             qsTr("Layout · %1").arg(starters[starterIndex]?.name || ""),
-            qsTr("Use this skin")
-        ]
+            qsTr("Theme · %1").arg(palettes[paletteIndex]?.name || ""),
+            qsTr("Use this skin"),qsTr("Try with remote")
+        ].concat(roleLabels)
         case "recovery": return [qsTr("Retry"), qsTr("Start for this session")]
         default: return reviewing ? [qsTr("Done"), qsTr("Check network")] : [qsTr("Continue")]
         }
@@ -82,7 +91,9 @@ FocusScope {
         const layout = starters[step === "layout" ? selected : starterIndex]
         const theme = palettes[step === "colors" ? selected : paletteIndex]
         if (layout && theme)
-            preview = layoutModel.previewSetupSkinPair(layout.id, theme.id)
+            preview = step!=="colors" && Object.keys(overrides).length
+                ? layoutModel.previewSetupColors(layout.id,theme.id,customPalette)
+                : layoutModel.previewSetupSkinPair(layout.id, theme.id)
         if (!preview)
             problem = layoutModel.errorString || qsTr("The preview couldn’t be loaded.")
     }
@@ -108,8 +119,8 @@ FocusScope {
         switch (step) {
         case "welcome": if (reviewing) finish(false); break
         case "network": showStep("welcome", reviewing ? 1 : 0); break
-        case "colors": showStep("build", 0); break
-        case "layout": showStep("build", 1); break
+        case "colors": showStep("build", 1); break
+        case "layout": showStep("build", 0); break
         case "build": showStep("network", 0); break
         }
     }
@@ -122,19 +133,25 @@ FocusScope {
             else showStep("network", 0)
             break
         case "colors":
+            overrides=({})
             paletteIndex = index
-            showStep("build", 0)
+            showStep("build", 1)
             break
         case "layout":
             starterIndex = index
-            showStep("build", 1)
+            showStep("build", 0)
             break
         case "build":
             if (index === 0) {
-                showStep("colors", paletteIndex)
-            } else if (index === 1) {
                 showStep("layout", starterIndex)
-            } else if (preview && layoutModel.applySkinPair(starters[starterIndex].id, palettes[paletteIndex].id)) {
+            } else if (index === 1) {
+                showStep("colors", paletteIndex)
+            } else if(index>=4){
+                editingRole=index-4
+                picker.begin(swatches[roles[editingRole]])
+            } else if(index===3){
+                if(preview){trialPage=0;hideSamples=false;trying=true}
+            } else if (preview && layoutModel.applyStudioPair(starters[starterIndex].id,palettes[paletteIndex].id,customPalette)) {
                 releasePreview()
                 finish(false)
             } else {
@@ -147,6 +164,15 @@ FocusScope {
 
     // Give remote and keyboard commands the same behaviour as activating a button.
     function handleCommand(command) {
+        if(editingRole>=0){picker.handleCommand(command);return}
+        if(trying){
+            if(trial.handleTrial(command))return
+            if(command===inputManager.back || command===inputManager.home){trying=false;focusChoice(3)}
+            else if(command===inputManager.search)hideSamples=!hideSamples
+            else if(command===inputManager.menu)trialPage=(trialPage+1)%Math.max(1,preview.studioPages.length)
+            else trial.navigatePreview(command)
+            return
+        }
         if (networkOpen) {
             network.handleCommand(command)
         } else if (command === inputManager.navigateUp || command === inputManager.navigateLeft) {
@@ -163,8 +189,9 @@ FocusScope {
     }
 
     onVisibleChanged: {
+        trying=false;editingRole=-1;overrides=({})
         if (visible) {
-            starterIndex = Math.max(0, starters.findIndex(entry => entry.themePreview))
+            starterIndex = 0
             paletteIndex = 0
             showStep("welcome", 0)
         } else {
@@ -310,12 +337,18 @@ FocusScope {
                                                          : Math.max(48, 42 * shell.textScale)
                         leftPadding: root.browsingPair ? 15 : 10
                         rightPadding: leftPadding
-                        enabled: !(root.step === "build" && index === 2 && !root.preview)
+                        enabled: !(root.step === "build" && (index===2 || index===3) && !root.preview)
                         highlighted: activeFocus
                         font.family: shell.fontFamily
                         font.pixelSize: 19 * shell.textScale
                         text: modelData
                         contentItem: RowLayout {
+                            Rectangle {
+                                visible:root.step==="build" && fontForChoice.index>=4
+                                Layout.preferredWidth:24;Layout.preferredHeight:24;radius:12
+                                color:root.swatches[root.roles[fontForChoice.index-4]] || shell.surface
+                                border.width:1;border.color:shell.outline
+                            }
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData
@@ -384,6 +417,37 @@ FocusScope {
         }
     }
 
+    Rectangle {
+        anchors.fill:parent;visible:root.trying;z:5;color:shell.surface
+        MouseArea {anchors.fill:parent;onClicked:{root.trying=false;root.focusChoice(3)}}
+        Screensaver {
+            id:trial
+            anchors.fill:parent;anchors.bottomMargin:56*shell.textScale
+            readonly property string pageId:root.trying?root.preview?.studioPages[root.trialPage]?.id || "":""
+            pageModel:!root.trying?null:pageId?root.preview?.pageModel(pageId):root.preview
+            samplePreview:true;setupPreview:true;setupSamples:root.sampleMedia;hideSamples:root.hideSamples
+            artworkResolver:root.preview;reducedMotion:true
+        }
+        Text {
+            anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter
+            width:parent.width-48;height:56*shell.textScale;wrapMode:Text.Wrap
+            horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+            font.pixelSize:18*shell.textScale;color:shell.text
+            text:qsTr("D-pad moves focus · Menu changes page · OK previews · Search toggles samples · Back returns")
+        }
+    }
+    StudioColorPicker {
+        id:picker;anchors.fill:parent;z:6;visible:root.editingRole>=0;allowExact:false
+        appearance:root.layoutModel.homeAppearance;settings:root.layoutModel.studioOptions.colorPicker || ({})
+        roleName:root.roleLabels[root.editingRole] || ""
+        themeColors:root.roles.map((role,index)=>({name:root.roleLabels[index],value:root.swatches[role]}))
+        onCanceled:{root.editingRole=-1;root.focusChoice(root.selected)}
+        onAccepted:(color,reset)=>{
+            const next=Object.assign({},root.overrides),role=root.roles[root.editingRole]
+            if(reset)delete next[role];else next[role]=color
+            root.overrides=next;root.editingRole=-1;root.refreshPreview();root.focusChoice(root.selected)
+        }
+    }
     SetupNetworkPage {
         id: network
         objectName: "setupNetworkPage"

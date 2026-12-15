@@ -184,8 +184,16 @@ class HomeLayout final : public QObject
     Q_INVOKABLE QVariantList skinThemeChoices() const;
     Q_INVOKABLE QVariantList setupPreviewMedia() const;
     Q_INVOKABLE QObject* previewSetupSkinPair(const QString& layoutId, const QString& themeId);
+    // Keep first-run recoloring isolated from artwork reads as well as live profile writes.
+    Q_INVOKABLE QObject* previewSetupColors(const QString& layoutId, const QString& themeId, const QVariantMap& colors);
     Q_INVOKABLE QObject* previewSkinPair(const QString& layoutId, const QString& themeId);
     Q_INVOKABLE bool applySkinPair(const QString& layoutId, const QString& themeId);
+    // Keep Studio palette overrides out of the active profile until final confirmation.
+    Q_INVOKABLE QObject* previewStudioPair(const QString& layoutId, const QString& themeId, const QVariantMap& colors);
+    // Commit a complete Studio draft, including original pairs, with one undo point.
+    Q_INVOKABLE bool applyStudioPair(const QString& layoutId, const QString& themeId, const QVariantMap& colors);
+    // Produce the same validated document for both preview and apply.
+    QJsonObject studioPairSnapshot(const QString& layoutId, const QString& themeId, const QVariantMap& colors) const;
     QJsonObject skinPairSnapshot(const QString& layoutId, const QString& themeId) const;
     Q_INVOKABLE QObject*
     openQuickSetupPreview(const QString& id, const QVariantMap& colors);

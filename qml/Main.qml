@@ -322,9 +322,9 @@ Window {
         if (kodiLibrary.open && !sessionManager.active) { kodiLibrary.handleCommand(command); return }
         if (!sessionManager.active && pageSurface.open) {
             pageSurface.handleCommand(command)
-        } else if (!sessionManager.active && command===inputManager.menu && home.contextualMenuAvailable) {
+        } else if (!sessionManager.active && (home.pageActionsOpen || home.capturingInput || command===inputManager.menu)) {
             home.handleCommand(command)
-        } else if (!sessionManager.active && (command === inputManager.menu || command === inputManager.search)) {
+        } else if (!sessionManager.active && command === inputManager.search) {
             window.openSearchFromPage()
         } else if (command === inputManager.back && sessionManager.active && sessionManager.currentAppType === "settings" && settings.inPage) {
             settings.handleCommand(command)
@@ -442,6 +442,7 @@ Window {
                 sourceWorkflow:({playback:sessionManager.active,setup:setupState.guideOpen,editing:home.editMode})
                 onActionActivated: (action, originId) => { if (!setupState.guideOpen && !home.routePanelAction(action)) actionDispatcher.dispatch(action, originId) }
                 onSettingsRequested: section => actionDispatcher.dispatch({ type: "settings", section: section }, "")
+                onPageBackRequested:home.focusRecoveryHeader()
                 onSearchRequested: window.openSearchFromPage()
                 onAllAppsRequested: origin => window.openAllAppsFromOrigin(origin)
                 onKeepSourceRequested: source => {

@@ -16,6 +16,7 @@ Rectangle {
     property bool fromInspector:false
     property var operationOrigin:({view:"overview",selected:0})
     property bool responsiveReview:false
+    property bool adaptive:false
     onSessionChanged:{copiedId="";copiedPage="";operationOrigin={view:"overview",selected:0}}
     property int selected: 0
     property string message: ""
@@ -38,7 +39,13 @@ Rectangle {
     color: appearance.surfaceColor || systemPalette.window
     border.width: 2
     border.color: appearance.focusColor || systemPalette.highlight
-    onVisibleChanged: if(visible){view="overview";selected=0;message=""}
+    onVisibleChanged: if(visible){
+        view="overview";selected=0;message=""
+        const rule=adaptive && selectedPresentation.responsive || defaults
+        policy=Math.max(0,policies.indexOf(rule.policy || "wrap"))
+        minimumWidth=rule.minimumWidth || 16;minimumHeight=rule.minimumHeight || 16
+        aspectIndex=Math.max(0,aspects.findIndex(ratio=>Math.abs(ratio-rule.aspect)<.001))
+    }
     function labels() {
         if(view==="overview")return ["Saved styles","My components","Copy appearance","Paste appearance","Back"]
         if(view==="styleMenu")return ["Use a saved style","Save this style","Manage styles","Back"]
@@ -52,10 +59,14 @@ Rectangle {
         if(view==="responsive")return ["Policy: "+policies[policy], "Minimum width: "+minimumWidth, "Minimum height: "+minimumHeight, "Card aspect: "+aspects[aspectIndex].toFixed(2), "Preview wide viewport", "Preview square viewport", "Preview tall viewport", "Review rule", "Back"]
         return []
     }
-    function propose(operation, arguments) {
+    // Keep explicit command parameters separate from the JavaScript arguments object.
+    function propose(operation, parameters) {
         responsiveReview=operation==="responsive"
         if(view==="responsive")operationOrigin={view:"responsive",selected:7}
-        summary=session.previewReuse(operation,arguments,pageId)
+        if(adaptive && responsiveReview){
+            const valid=session.previewCommand("patch",{id:selectedId,value:{presentation:{responsive:parameters.rule}}},pageId)
+            summary={valid:valid,changes:[{id:selectedId,name:qsTr("Adaptive layout"),change:parameters.rule.policy}],affected:1}
+        }else summary=session.previewReuse(operation,parameters,pageId)
         if(!summary.valid){message=session.errorString;return}
         message="Review "+(summary.changes || []).length+" affected definitions/instances below. Appearance changes preserve content, sources, layout and placement."
         view="review";selected=1

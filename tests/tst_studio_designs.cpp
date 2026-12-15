@@ -123,7 +123,7 @@ void StudioDesignTests::originalSkinPairsMatchAndThemesCanBeSwapped()
     HomeLayout home(&registry);
     const auto defaultPath = QFINDTESTDATA("../config/default-home-layout.json");
     QVERIFY(home.load(defaultPath, dir.filePath("home.json")));
-    QCOMPARE(home.skinLayoutChoices().size(), 9);
+    QCOMPARE(home.skinLayoutChoices().size(), 12);
     const auto before = home.committedDocument();
     const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     for (const auto& id : {QString("builtin-default"), QString("builtin-lounge"),
@@ -185,7 +185,7 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
                              {"accent", "#cc77aa"},
                              {"highlight", "#88ccff"}};
     const auto layouts = home.quickBuildLayouts();
-    QCOMPARE(layouts.size(), 5);
+    QCOMPARE(layouts.size(), 8);
     const auto themes = home.quickBuildThemes();
     QCOMPARE(themes.size(), 6);
     for (const auto& value : layouts)
@@ -200,6 +200,15 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
             QVERIFY(candidate->pages().size() >= 10);
             QCOMPARE(home.committedDocument(), before);
         }
+    }
+    // Try every starter with a custom palette without touching the active profile.
+    for (const auto& entry : layouts)
+    {
+        const auto id = entry.toMap().value("id").toString();
+        auto* model = qobject_cast<HomeLayout*>(home.previewStudioPair(id, "builtin-default", colors));
+        QVERIFY2(model, qPrintable(id + ": " + home.errorString()));
+        QCOMPARE(model->appearance()["focusColor"].toString(), colors.value("highlight").toString());
+        QCOMPARE(home.committedDocument(), before);
     }
     QVERIFY2(home.applyQuickSetup("layout-sidebar", colors), qPrintable(home.errorString()));
     QVERIFY(home.activeSkinId().startsWith("user-"));

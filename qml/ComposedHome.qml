@@ -135,7 +135,22 @@ Item {
     property string activeWidget: ""
     property string activeGroup: ""
     property var widgets: ({})
-    function registerWidget(id,widget,remove){let entries=Object.assign({},widgets);if(remove){if(entries[id]===widget)delete entries[id]}else entries[id]=widget;widgets=entries}
+    // A virtualized shelf can appear after focus returns. Restore only the current page generation.
+    function registerWidget(id,widget,remove){
+        const entries=Object.assign({},widgets)
+        if(remove){
+            if(entries[id]!==widget)return
+            delete entries[id]
+            if(activeWidget===id)activeWidget=""
+        }else entries[id]=widget
+        widgets=entries
+        const saved=host.appCollectionFocus?.[id],generation=navigationGeneration
+        if(!remove && saved && widget.restoreFocusState)Qt.callLater(()=>{
+            if(generation!==navigationGeneration || widgets[id]!==widget || runtimeContentId!==id)return
+            activeWidget=id
+            widget.restoreFocusState(saved)
+        })
+    }
     readonly property var grid: host.grid || ({})
     readonly property var placements: host.placements || []
     readonly property bool sectionMode: !!root.config.grid && root.grid.mode==="sections"
@@ -333,7 +348,12 @@ Item {
         return { entries: entries, rows: rows, factor: config.fit === false ? 1 : Math.min(1, available / Math.max(1,total)) }
     }
     function focusEntries() {
-        if(activeGroup)return (host.items || []).filter(i=>(i.parentId || "")===activeGroup && !!i.placement && host.focusable(i)).map(i=>({id:i.id,row:i.placement.y,x:i.placement.x+i.placement.width/2,placement:i.placement}))
+        if(activeGroup){
+            const surface=host.groupSurface(activeGroup)
+            const children=surface?.item?.items || (host.items || []).filter(i=>i.parentId===activeGroup && i.placement).map(i=>({item:i,placement:i.placement}))
+            return children.filter(row=>host.focusable(row.item) && !row.item.hidden).map(row=>({id:row.item.id,
+                row:row.placement.y,x:row.placement.x+row.placement.width/2,placement:row.placement}))
+        }
         if (placementMode && !sectionMode) {
             const tab=tabs[activeTab]
             return placedItems.filter(e=>host.focusable(e.item) && (!tab || !tab.sections || tab.sections.indexOf(e.item.categoryId || "")>=0)).map(e=>({id:e.item.id,row:e.placement.y,x:e.placement.x+e.placement.width/2,placement:e.placement}))
@@ -381,7 +401,10 @@ Item {
         const saved=(root.host.appCollectionFocus || {})[id]
         previousFocusMove = null
         if (root.activeWidget === id && widget && widget.retainEngagedFocus) return
-        activeWidget = ""
+        // Keep an engaged gallery's origin while its delegate remounts. A second
+        // shell return must not redirect focus before the saved gallery is ready.
+        const returningGallery=activeWidget===id && saved?.galleryOpen && host.items.some(item=>item.id===id)
+        activeWidget = returningGallery?id:""
         if (widget && saved && widget.restoreFocusState) {
             root.activeWidget = id
             Qt.callLater(() => {
@@ -389,7 +412,7 @@ Item {
                     widget.restoreFocusState(saved)
             })
         }
-        else if(!widget && entries.length){
+        else if(!widget && !original && !host.items.some(item=>item.id===id) && entries.length){
             // The focused item disappeared after a navigation generation. Fall back to
             // the nearest surviving row on the same horizontal band, then the parent
             // control, then the first focusable entry (safe header).
@@ -397,7 +420,7 @@ Item {
             if(!target){const sameRow=entries.filter(e=>e.row===original?.row);target=sameRow.length?sameRow[0]:null}
             if(!target){const idx=entries.indexOf(original||{id:""});target=idx>=0?entries[Math.min(idx,entries.length-1)]:null}
             if(!target)target=entries[0]
-            if(target && target.id!==id){focusEntry(target);root.activeWidget=target.id}
+            if(target && target.id!==id)focusEntry(target)
         }
         if(scrollingPage)Qt.callLater(()=>{if(root && generation===root.navigationGeneration)revealFocusedPlacement()})
         const component=(host.items || []).find(i=>i.id===id);activeGroup=component?component.parentId || "":""
@@ -509,7 +532,7 @@ Item {
         if (activeWidget) {
             const widget = widgets[activeWidget]
             if (widget && widget.handleCommand(command)) return
-            activeWidget = ""
+            if(activeWidget && widgets[activeWidget]===widget)activeWidget = ""
             if (command === inputManager.back) return
         }
         if(activeGroup && command===inputManager.back){const group=(host.items || []).find(i=>i.id===activeGroup);if(group){host.focusedIndex=host.itemIndex(group.id);activeGroup=group.parentId || ""}else activeGroup="";return}
@@ -538,12 +561,23 @@ Item {
         const entries = focusEntries(), current = currentFocusEntry(entries)
         if (!current) { focusHeaderAtEdge(bottomNavigation); return }
         const focusedItem=(host.items || []).find(i=>i.id===current.id)
+        // Panels consume their own controls before spatial navigation. A closed dialog only accepts Confirm.
+        const panel=widgets[current.id]
+        if(panel && panel.modal!==undefined && !wasEngaged){
+            if(panel.modal){
+                if(command===inputManager.confirm){panel.engage();return}
+            }else if(command===inputManager.confirm || direction){
+                activeWidget=current.id
+                if(panel.handleCommand(command))return
+                activeWidget=""
+            }
+        }
         const pageMenu=focusedItem && focusedItem.family==="page-menu"
         const shelfMenu=focusedItem && focusedItem.componentType==="library" && (focusedItem.presentation || {}).libraryMenuActions===true
         // A shelf revealed by scrolling may mount after focus moves. Let its first Down reach its rows.
         const verticalMusic=widgets[current.id] && widgets[current.id].verticalMusicList
-        if(!wasEngaged && (current.widget || focusedItem && (focusedItem.componentType==="library" || focusedItem.appCollection || ["page-menu","carousel","detected-sources","source-notice"].indexOf(focusedItem.family)>=0)) && widgets[current.id]
-            && (command===inputManager.navigateLeft || command===inputManager.navigateRight || command===inputManager.confirm || (shelfMenu || focusedItem && ["detected-sources","source-notice"].indexOf(focusedItem.family)>=0) && command===inputManager.menu || (pageMenu || verticalMusic) && (command===inputManager.navigateUp || command===inputManager.navigateDown))) {
+        if(!wasEngaged && panel?.modal===undefined && (current.widget || focusedItem && (focusedItem.componentType==="library" || focusedItem.appCollection || ["page-menu","carousel","detected-sources","source-notice"].indexOf(focusedItem.family)>=0)) && widgets[current.id]
+            && (command===inputManager.navigateLeft || command===inputManager.navigateRight || command===inputManager.confirm || (shelfMenu || focusedItem && ["detected-sources","source-notice"].indexOf(focusedItem.family)>=0) && command===inputManager.menu || (pageMenu || verticalMusic || widgets[current.id].searchSurface) && (command===inputManager.navigateUp || command===inputManager.navigateDown))) {
             activeWidget=current.id
             const handled=widgets[current.id].handleCommand(command)
             if(handled || !direction && !pageMenu)return

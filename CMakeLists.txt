@@ -249,6 +249,7 @@ qt_add_qml_module(isolde
         qml/CustomizeHomeView.qml
         qml/ComposedHome.qml
         qml/FocusNavigation.js
+        qml/ComponentStates.js
         qml/HomeCard.qml
         qml/LineIcon.qml
         qml/SkinLibrary.qml
@@ -274,6 +275,7 @@ qt_add_qml_module(isolde
         qml/StudioMediaPicker.qml
     qml/StudioCatalog.qml
         qml/PlacedComponents.qml
+        qml/StudioPanel.qml
         qml/PageLibraryWidget.qml
         qml/GamesLibraryWidget.qml
         qml/PageAppCarousel.qml

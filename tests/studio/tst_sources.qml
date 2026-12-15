@@ -29,7 +29,11 @@ Item {
             home.recoveryFocused=false;home.editMode=true;verify(!home.contextualMenuAvailable)
             home.editMode=false;verify(home.contextualMenuAvailable)
             const before=studioFixture.disk();homeLaunchSpy.target=home
-            press(Qt.Key_Menu);compare(homeLaunchSpy.count,1)
+            press(Qt.Key_Menu);compare(homeLaunchSpy.count,0)
+            verify(home.pageActionsOpen)
+            compare(home.pageActions[home.pageActionIndex].id,"options")
+            press(Qt.Key_Return);compare(homeLaunchSpy.count,1)
+            verify(!home.pageActionsOpen)
             compare(homeLaunchSpy.signalArguments[0][0].type,"settings");compare(homeLaunchSpy.signalArguments[0][0].section,2)
             verify(studioFixture.sources.requestedSourceId.length>0);compare(studioFixture.disk(),before)
         }

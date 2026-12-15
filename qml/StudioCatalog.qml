@@ -56,6 +56,8 @@ Item {
         else if(family==="library")view="media"
         else if(family==="recently-viewed" || family==="music-library" || family==="tv-guide" || family==="page-menu")finish(family)
         else if(family==="carousel")view="carousel"
+        // A self-contained preset supplies its own initial data and can go directly to placement.
+        else if(options.componentPresets?.[family])finish(family)
         else view="widgets"
     }
     function finish(type){const prototype=session.componentPrototype(type,configuration);if(!prototype.root){message=session.errorString;return}picked(type,configuration)}

@@ -269,6 +269,7 @@ void
 PageData::invalidate(const QString& reason)
 {
     m_valid = false;
+    emit changed();
     m_openings.clear();
     m_pendingOpening.clear();
     m_pendingOpeningTime = {};

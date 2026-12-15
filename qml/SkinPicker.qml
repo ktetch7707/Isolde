@@ -18,6 +18,17 @@ Rectangle {
     property int quickPalette: 0
     property string quickStep: "layout"
     property int quickAppliedChoice:0
+    property int buildIndex:0
+    property int previewPage:0
+    property bool showEmpty:false
+    property bool editingSwatch:false
+    property var customColors:({})
+    readonly property var roles:["background","cards","text","accent","highlight"]
+    readonly property var roleNames:[qsTr("Background"),qsTr("Cards"),qsTr("Text"),qsTr("Accent"),qsTr("Advanced · Highlight")]
+    readonly property var quickRows:quickStep==="layout"?quickStarters:quickStep==="palette"?quickSchemes:
+        [{name:qsTr("Try with remote")}].concat(roleNames.map((name,i)=>({name:name,swatch:quickColors[roles[i]]})),[{name:qsTr("Apply design")}])
+    readonly property int quickIndex:quickStep==="layout"?quickStarter:quickStep==="palette"?quickPalette:buildIndex
+    readonly property var previewPageEntry:quickStep==="try" && previewModel?previewModel.studioPages[previewPage]:null
     property string mode: "list"
     property string message: ""
     property var previewModel: null
@@ -27,7 +38,7 @@ Rectangle {
     readonly property bool detailsVisible: mode==="actions" || confirmingDelete
     readonly property bool screensaverPreview: detailsVisible && actions[operation]?.id==="screensaver"
     readonly property var previewHome: previewModel
-        ? (previewModel.homePageId ? previewModel.pageModel(previewModel.homePageId) || previewModel : previewModel)
+        ? (previewPageEntry ? (previewPageEntry.id?previewModel.pageModel(previewPageEntry.id):previewModel) : previewModel.homePageId ? previewModel.pageModel(previewModel.homePageId) || previewModel : previewModel)
         : null
     onVisibleChanged: if (!visible && (previewModel || previewAmbient)) {
         clearPreview()
@@ -56,7 +67,7 @@ Rectangle {
     readonly property var quickSchemes: layoutModel.skinThemeChoices()
     readonly property var quickScheme: quickSchemes[quickPalette] || ({colors:{}})
     readonly property var quickColors: Object.assign({}, quickScheme.colors || {},
-        {highlight:(quickScheme.colors || {}).highlight || (quickScheme.colors || {}).accent})
+        {highlight:customColors.accent || (quickScheme.colors || {}).highlight || (quickScheme.colors || {}).accent},customColors)
     readonly property var displayedActions: [{name:qsTr("Cancel")}].concat(choosingReplacement
         ? (replacements.length ? [
             {name:replacementSkin?qsTr("Switch to: %1 ▾").arg(replacementSkin.name):qsTr("Switch to ▾")},
@@ -75,6 +86,7 @@ Rectangle {
         clearPreview()
         quickStarter=Math.max(0,Math.min(quickStarters.length-1,quickStarter))
         quickPalette=Math.max(0,Math.min(quickSchemes.length-1,quickPalette))
+        customColors=({});editingSwatch=false;previewPage=0;showEmpty=false
         quickStep="layout";mode="quick";message=qsTr("Choose a layout. Nothing changes until Apply.")
         refreshQuickPreview()
     }
@@ -82,14 +94,14 @@ Rectangle {
     function refreshQuickPreview() {
         const starter=quickStarters[quickStarter]
         if(!starter || !quickScheme || mode!=="quick")return
-        previewModel=layoutModel.previewSkinPair(starter.id,quickScheme.id)
-        if(!previewModel)message=layoutModel.errorString
+        previewModel=layoutModel.previewStudioPair(starter.id,quickScheme.id,Object.keys(customColors).length?quickColors:{})
+        message=previewModel?"":layoutModel.errorString || qsTr("Choose another layout or palette.")
     }
     // Publish layout and palette through one atomic setup operation.
     function applyQuick() {
         const starter=quickStarters[quickStarter]
         if(!starter)return
-        if(layoutModel.applySkinPair(starter.id,quickScheme.id)){
+        if(previewModel && layoutModel.applyStudioPair(starter.id,quickScheme.id,Object.keys(customColors).length?quickColors:{})){
             clearPreview();mode="quickApplied";quickAppliedChoice=0
             message=qsTr("Your new skin is active. You can switch back to the previous skin.")
         } else message=layoutModel.errorString
@@ -171,27 +183,47 @@ Rectangle {
             if(command===inputManager.navigateUp || command===inputManager.navigateDown)
                 quickAppliedChoice=quickAppliedChoice===0?1:0
             else if(command===inputManager.confirm || command===inputManager.navigateRight){
-                if(quickAppliedChoice===0 && layoutModel.undoQuickSetup()){mode="list";message=qsTr("Quick setup undone.")}
+                if(quickAppliedChoice===0){
+                    if(!layoutModel.undoQuickSetup()){message=layoutModel.errorString;return}
+                    mode="list";message=qsTr("Quick setup undone.")
+                }
                 else {mode="list";message=qsTr("Quick setup kept.")}
             }
             return
         }
         if(mode==="quick"){
+            if(editingSwatch){palettePicker.handleCommand(command);return}
+            if(quickStep==="try"){
+                if(previewLoader.item?.handleTrial(command))return
+                if(command===inputManager.back){quickStep="build";message="";return}
+                if(command===inputManager.menu){
+                    const pages=previewModel.studioPages || []
+                    if(pages.length)previewPage=(previewPage+1)%pages.length
+                }else if(command===inputManager.search)showEmpty=!showEmpty
+                else if(previewLoader.item)previewLoader.item.navigatePreview(command)
+                return
+            }
             if(command===inputManager.back){
-                if(quickStep==="palette" || quickStep==="build"){quickStep=quickStep==="build"?"palette":"layout";return}
+                if(quickStep==="build" || quickStep==="palette"){quickStep=quickStep==="build"?"palette":"layout";return}
                 clearPreview();mode="list";message="";return
             }
-            if(command===inputManager.navigateUp || command===inputManager.navigateDown){
-                const delta=command===inputManager.navigateUp?-1:1
-                if(quickStep==="layout")quickStarter=Math.max(0,Math.min(quickStarters.length-1,quickStarter+delta))
-                else if(quickStep==="palette")quickPalette=Math.max(0,Math.min(quickSchemes.length-1,quickPalette+delta))
+            const delta=command===inputManager.navigateUp?-1:command===inputManager.navigateDown?1:0
+            if(delta){
+                const index=Math.max(0,Math.min(quickRows.length-1,quickIndex+delta))
+                if(quickStep==="build"){buildIndex=index;return}
+                if(quickStep==="layout")quickStarter=index
+                else {quickPalette=index;customColors=({})}
                 refreshQuickPreview();return
             }
-            if(command===inputManager.confirm || command===inputManager.navigateRight){
-                if(quickStep==="layout"){quickStep="palette";return}
-                if(quickStep==="palette"){quickStep="build";return}
-                applyQuick();return
-            }
+            if(command!==inputManager.confirm && command!==inputManager.navigateRight)return
+            if(quickStep==="layout"){quickStep="palette";return}
+            if(quickStep==="palette"){quickStep="build";buildIndex=0;message="";return}
+            if(buildIndex===0){
+                if(!previewModel)return
+                quickStep="try";previewPage=0;showEmpty=false
+                message=qsTr("D-pad moves focus · Menu changes page · OK previews · Search toggles samples · Back returns")
+            }else if(buildIndex===quickRows.length-1)applyQuick()
+            else {editingSwatch=true;palettePicker.begin(quickColors[roles[buildIndex-1]])}
             return
         }
         if(mode==="create" || mode==="duplicate"){keyboard.handleCommand(command);return}
@@ -214,6 +246,40 @@ Rectangle {
         else if(confirmingDelete)deleteChoice=Math.max(0,Math.min(displayedActions.length-1-(choosingReplacement && replacements.length && !replacementSkin?1:0),deleteChoice+change))
     }
 
+    StudioColorPicker {
+        id:palettePicker;anchors.fill:parent;z:30;visible:root.editingSwatch && root.mode==="quick";allowExact:false
+        appearance:skinTheme.tokens;settings:root.layoutModel.studioOptions.colorPicker || ({})
+        roleName:root.roleNames[root.buildIndex-1] || ""
+        themeColors:root.roles.map((key,i)=>({name:root.roleNames[i],value:root.quickColors[key]}))
+        resetLabel:qsTr("Use theme color")
+        onCanceled:root.editingSwatch=false
+        onAccepted:(value,reset)=>{
+            const draft=Object.assign({},root.customColors),key=root.roles[root.buildIndex-1]
+            if(reset)delete draft[key];else draft[key]=value
+            root.customColors=draft;root.editingSwatch=false;root.refreshQuickPreview()
+        }
+    }
+    Rectangle {
+        objectName:"quickSetupApplied"
+        anchors.centerIn:parent;width:Math.min(parent.width-80,640);height:220;z:21
+        visible:root.mode==="quickApplied";radius:skinTheme.radius;color:skinTheme.elevated
+        Column {
+            anchors.fill:parent;anchors.margins:24;spacing:12
+            Text {text:qsTr("Quick setup applied");color:skinTheme.elevatedText;font.pixelSize:26*skinTheme.textScale}
+            Text {width:parent.width;wrapMode:Text.WordWrap;text:root.message;color:skinTheme.elevatedMuted;font.pixelSize:17*skinTheme.textScale}
+            Repeater {
+                model:[qsTr("Undo and restore the previous design"),qsTr("Keep this design")]
+                delegate:Rectangle {
+                    required property int index
+                    required property string modelData
+                    width:parent.width;height:48;radius:8;color:index===root.quickAppliedChoice?skinTheme.selected:skinTheme.surface
+                    border.width:index===root.quickAppliedChoice?2:0;border.color:skinTheme.selectedFocus
+                    Text {anchors.fill:parent;anchors.margins:10;verticalAlignment:Text.AlignVCenter;text:modelData;color:parent.border.width?skinTheme.selectedText:skinTheme.text;font.pixelSize:18*skinTheme.textScale}
+                }
+            }
+        }
+    }
+
     MouseArea { anchors.fill:parent }
     Rectangle {
         objectName:"quickSetup"
@@ -224,55 +290,41 @@ Rectangle {
             Text {width:parent.width;text:root.quickStep==="layout"?qsTr("Choose a layout"):root.quickStep==="palette"?qsTr("Choose a theme"):qsTr("Preview your skin");color:skinTheme.elevatedMuted;font.pixelSize:18*skinTheme.textScale;font.family:skinTheme.fontFamily;wrapMode:Text.WordWrap}
             Row {
                 width:parent.width;height:Math.max(240,parent.height-y-92);spacing:18
-                Column {
-                    width:parent.width*0.32;height:parent.height;spacing:8
-                    Repeater {
-                        model:root.quickStep==="layout"?root.quickStarters:root.quickStep==="palette"?root.quickSchemes:[{name:qsTr("Build")}]
-                        delegate:Rectangle {
-                            required property int index
-                            required property var modelData
-                            width:parent.width;height:48;radius:skinTheme.radius
-                            property bool focused:index===(root.quickStep==="layout"?root.quickStarter:root.quickStep==="palette"?root.quickPalette:0)
-                            color:focused?skinTheme.selected:skinTheme.surface
-                            border.width:focused?2:0;border.color:skinTheme.selectedFocus
-                            Text {anchors.fill:parent;anchors.margins:10;verticalAlignment:Text.AlignVCenter;text:modelData.name;color:parent.focused?skinTheme.selectedText:skinTheme.text;font.pixelSize:18*skinTheme.textScale;elide:Text.ElideRight}
-                        }
-                        Rectangle {
-                            objectName:"quickSetupApplied"
-                            anchors.centerIn:parent;width:Math.min(parent.width-80,640);height:220;z:21
-                            visible:root.mode==="quickApplied";radius:skinTheme.radius;color:skinTheme.elevated
-                            Column {
-                                anchors.fill:parent;anchors.margins:24;spacing:12
-                                Text {text:qsTr("Quick setup applied");color:skinTheme.elevatedText;font.pixelSize:26*skinTheme.textScale}
-                                Text {width:parent.width;wrapMode:Text.WordWrap;text:root.message;color:skinTheme.elevatedMuted;font.pixelSize:17*skinTheme.textScale}
-                                Repeater {
-                                    model:[qsTr("Undo and restore the previous design"),qsTr("Keep this design")]
-                                    delegate:Rectangle {
-                                        required property int index
-                                        required property string modelData
-                                        width:parent.width;height:48;radius:8;color:index===root.quickAppliedChoice?skinTheme.selected:skinTheme.surface
-                                        border.width:index===root.quickAppliedChoice?2:0;border.color:skinTheme.selectedFocus
-                                        Text {anchors.fill:parent;anchors.margins:10;verticalAlignment:Text.AlignVCenter;text:modelData;color:parent.border.width?skinTheme.selectedText:skinTheme.text;font.pixelSize:18*skinTheme.textScale}
-                                    }
+                ListView {
+                    width:root.quickStep==="try"?0:parent.width*0.32;height:parent.height;spacing:8;clip:true
+                    model:root.quickRows;currentIndex:root.quickIndex
+                    delegate:Rectangle {
+                        required property int index
+                        required property var modelData
+                        width:ListView.view.width;height:52*skinTheme.textScale;radius:skinTheme.radius
+                        property bool focused:index===root.quickIndex
+                        color:focused?skinTheme.selected:skinTheme.surface
+                        border.width:focused?2:0;border.color:skinTheme.selectedFocus
+                        MouseArea {
+                            anchors.fill:parent;hoverEnabled:true
+                            onClicked:{
+                                if(root.quickStep==="build")root.buildIndex=parent.index
+                                else {
+                                    if(root.quickStep==="layout")root.quickStarter=parent.index
+                                    else {root.quickPalette=parent.index;root.customColors=({})}
+                                    root.refreshQuickPreview()
                                 }
+                                root.handleCommand(inputManager.confirm)
                             }
                         }
-                    }
-                    Row {
-                        visible:root.quickStep!=="layout";spacing:8
-                        Repeater {
-                            model:["background","cards","text","accent"]
-                            delegate:Rectangle {required property var modelData;width:48;height:48;radius:8;color:root.quickColors[modelData] || "transparent";border.width:2;border.color:skinTheme.elevatedText}
-                        }
+                        Rectangle {id:chip;visible:!!modelData.swatch;color:modelData.swatch || "transparent";width:visible?28:0;height:width;radius:width/2;anchors.left:parent.left;anchors.leftMargin:10;anchors.verticalCenter:parent.verticalCenter;border.width:1;border.color:skinTheme.text}
+                        Text {anchors.left:chip.right;anchors.right:parent.right;anchors.margins:10;anchors.verticalCenter:parent.verticalCenter;text:modelData.name;color:parent.focused?skinTheme.selectedText:skinTheme.text;font.pixelSize:18*skinTheme.textScale;elide:Text.ElideRight}
                     }
                 }
                 Item {
                     width:Math.max(0,parent.width-parent.children[0].width-parent.spacing);height:parent.height;clip:true
                     Loader {
-                        anchors.fill:parent;active:!!root.previewHome;sourceComponent:Screensaver {
+                        id:previewLoader;anchors.fill:parent;active:!!root.previewHome;sourceComponent:Screensaver {
+                            hideSamples:root.quickStep==="try" && root.showEmpty
                             pageModel:root.previewHome;artworkResolver:root.previewModel;reducedMotion:true;samplePreview:true
                         }
                     }
+                    MouseArea {anchors.fill:parent;enabled:root.quickStep==="try";onClicked:root.handleCommand(inputManager.back)}
                     Rectangle {anchors.fill:parent;visible:!root.previewHome;color:skinTheme.surface;Text{anchors.centerIn:parent;width:parent.width-40;wrapMode:Text.WordWrap;text:qsTr("Preview unavailable");color:skinTheme.muted}}
                 }
             }

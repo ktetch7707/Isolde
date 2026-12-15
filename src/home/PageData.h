@@ -18,6 +18,7 @@ class PageData final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int revision READ revision NOTIFY changed)
+    Q_PROPERTY(bool profileActive READ profileActive NOTIFY changed)
   public:
     // @param profile active profile id (isolates caches from other profiles)
     // @param player playback client used for activate(); not owned here
@@ -30,6 +31,8 @@ class PageData final : public QObject
     client(const QString& key, const QVariantMap& source);
     Q_INVOKABLE QObject*
     playlistCatalog();
+    // Drop display-only refresh snapshots as soon as their owning profile retires.
+    bool profileActive() const { return m_valid; }
     // Expose only the active profile's shared player to authored transport surfaces.
     Q_INVOKABLE QObject* audioPlayer() const;
     // Returns a cached KodiArtwork loader for media item id of kind. Returns

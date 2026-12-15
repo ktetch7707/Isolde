@@ -6,9 +6,26 @@ Item {
     id: root
     required property var items
     property bool embeddedPage: false
+    property string overlayOrigin:""
+    readonly property var openOverlay:composed.widgets[composed.activeWidget]?.modal?composed.widgets[composed.activeWidget]:null
+    // Eat pointer input outside a modal while the same panel owns remote focus.
+    Rectangle {
+        anchors.fill:parent;z:900;visible:!!root.openOverlay
+        color:root.backgroundStart;opacity:0.76
+        MouseArea {anchors.fill:parent;onClicked:if(root.openOverlay)root.openOverlay.closePanel()}
+    }
     // Panel actions are local to the current host page and never navigate the shell.
     function routePanelAction(action) {
         const link = action && action.actions ? (action.actions.length === 1 ? action.actions[0] : null) : action
+        if(link?.type==="open-overlay"){
+            const target=composed.widgets[link.panelId]
+            if(!editMode && !previewOnly && !freezeData && target?.modal && !openOverlay){
+                overlayOrigin=focusedItemId
+                composed.navigationFocused=false;recoveryFocused=false
+                composed.activeWidget=link.panelId
+            }
+            return true
+        }
         if (!link || link.type !== "show-page-in-panel") return false
         const panel = composed.widgets[link.panelId]
         if (!embeddedPage && panel && panel.showPage) panel.showPage(link.pageId)
@@ -93,26 +110,70 @@ Item {
         }
         return {}
     }
-    // Cycle a bound filter without writing or changing provider-owned data.
+    onPageKeyChanged:{componentFilters=({});componentContexts=({})}
+    // Resolve groups to their live shelves before touching any provider. Unsupported groups stay unchanged.
+    function filterShelves(owner){
+        const binding=(owner.bindings || {}).appliedFilters
+        const ids=Array.isArray(binding)?binding:[binding]
+        return items.filter(item=>{
+            if(item.componentType!=="library" || !["movies","shows","songs"].includes(item.presentation?.libraryKind))return false
+            let node=item
+            for(let depth=0;node && depth<9;depth++){
+                if(ids.includes(node.id))return true
+                node=node.parentId?items.find(parent=>parent.id===node.parentId):null
+            }
+            return false
+        })
+    }
+    // A shared sort can combine with a view. Clear resets both and retains focus on the filter.
     function applyComponentFilter(owner,value) {
-        const binding=((owner.bindings || {}).appliedFilters || "")
-        const targets=Array.isArray(binding)?binding:[binding]
-        if(!targets.filter(Boolean).length)return false
+        if(editMode || previewOnly || freezeData)return qsTr("Leave preview to apply filters.")
+        const shelves=filterShelves(owner)
+        if(!shelves.length)return qsTr("Choose a shelf in Item bindings.")
         const next=Object.assign({},componentFilters)
-        for(const target of targets.filter(Boolean))
-            next[target]=Object.assign({},next[target] || {},{libraryView:value})
+        for(const item of shelves){
+            const widget=pageWidget(item.id)
+            if(!widget || !widget.client || widget.client.busy)return qsTr("Wait for the shelves to load and retry.")
+            if(value==="continue" && item.presentation.libraryKind==="songs")return qsTr("Continue is unavailable for songs.")
+            const filter=Object.assign({libraryView:"all",order:""},next[item.id] || {})
+            if(value==="ascending" || value==="descending")filter.order=filter.order===value?"":value
+            else if(value==="watched" && item.presentation.libraryKind==="movies" && owner.presentation?.combineWatched){
+                filter.watchedOnly=!filter.watchedOnly
+            }else {
+                filter.libraryView=value
+                if(value==="all"){filter.order="";filter.watchedOnly=false}
+            }
+            next[item.id]=filter
+        }
+        for(const item of shelves){
+            const widget=pageWidget(item.id),filter=next[item.id]
+            widget.rememberSelection()
+            widget.client.setWatchFilter(!!filter.watchedOnly)
+            widget.client.setSort(filter.order?"title":"",filter.order)
+            widget.client.openView(item.presentation.libraryKind,filter.libraryView,"")
+        }
         componentFilters=next
-        updateComponentContext(owner.id,null,{filters:next[targets.filter(Boolean)[0]]})
-        return true
+        return ""
+    }
+    // Reflect local recovery in any linked strip without changing its other shelves.
+    function clearShelfFilter(id){
+        const next=Object.assign({},componentFilters)
+        next[id]={libraryView:"all",order:"",watchedOnly:false}
+        componentFilters=next
     }
     // Publish provider-confirmed selection state for independently placed consumers.
     function updateComponentContext(id,item,context) {
+        if(!id || !context)return
+        const value=Object.assign({},context,{item:item || null})
+        // Ignore identical reports so a consumer changing appearance cannot retrigger its source.
+        if(componentContexts[id] && JSON.stringify(componentContexts[id])===JSON.stringify(value))return
         const next=Object.assign({},componentContexts)
-        next[id]=Object.assign({},context || {},{item:item || null})
+        next[id]=value
         componentContexts=next
     }
     // Drop stale bound state when the source component unmounts.
     function clearComponentContext(id) {
+        if(!componentContexts[id])return
         const next=Object.assign({},componentContexts);delete next[id];componentContexts=next
     }
     // Resolve stable authored identities while keeping broken bindings visibly empty.
@@ -123,6 +184,7 @@ Item {
             result[key]=Array.isArray(bindings[key])
                 ? bindings[key].map(id=>componentContexts[id] || null)
                 : bindings[key]?(componentContexts[bindings[key]] || null):null
+        if(result.selectedItem)result.selectedItem=Object.assign({},result.selectedItem,{item:result.selectedItem.selected || result.selectedItem.item})
         return result
     }
     property var composition: ({})
@@ -171,8 +233,13 @@ Item {
     // Snapshot the visible target independently of the remembered content row.
     function navigationState(origin) {
         const controls=composition.enabled?composed.headerControls:legacyHeaderControls
+        const collections=Object.assign({},appCollectionFocus)
+        for(const id of Object.keys(composed.widgets)){
+            const widget=composed.widgets[id]
+            if(widget && widget.focusState)collections[id]=widget.focusState()
+        }
         return {focus:origin || composed.navigationOrigin() || focusedItemId, viewport:editorViewport(),
-            collections:JSON.parse(JSON.stringify(appCollectionFocus)),
+            collections:JSON.parse(JSON.stringify(collections)),
             recoveryFocused:recoveryFocused, recoveryIndex:recoveryIndex,
             recoveryControl:controls[recoveryIndex] || "",
             legacyMenuFocused:legacyMenuFocused || origin==="legacy-page-menu",
@@ -283,6 +350,46 @@ Item {
         actionActivated(page.id?{type:"open-page",pageId:page.id}:{type:"root-page"},"legacy-page-menu")
     }
     property string editLabel: "Edit Home"
+    property bool pageActionsOpen:false
+    property int pageActionIndex:0
+    readonly property var pageActions:(contextualMenuAvailable?[{id:"options",name:qsTr("Item options")}]:[])
+        .concat(typeof profileManager==="undefined" || profileManager.editingAllowed?
+            [{id:"edit",name:qsTr("Edit this page")}]:[],[{id:"search",name:qsTr("Search")}])
+    // Preserve the focused component while the author chooses between page and item operations.
+    function choosePageAction(index){
+        const row=pageActions[index]
+        pageActionsOpen=false
+        if(!row)return
+        if(row.id==="edit")settingsRequested(1)
+        else if(row.id==="options")composed.handleCommand(inputManager.menu)
+        else searchRequested()
+    }
+    onVisibleChanged:if(!visible)pageActionsOpen=false
+    Rectangle {
+        visible:root.pageActionsOpen;anchors.fill:parent;z:920
+        color:Qt.rgba(root.backgroundStart.r,root.backgroundStart.g,root.backgroundStart.b,.78)
+        SurfacePalette {id:menuPalette;appearance:root.appearance}
+        MouseArea {anchors.fill:parent;onClicked:root.pageActionsOpen=false}
+        Column {
+            width:Math.min(parent.width*.8,480*menuPalette.textScale)
+            anchors.centerIn:parent;spacing:8*menuPalette.gapScale
+            Repeater {
+                model:root.pageActions
+                delegate:Rectangle {
+                    required property int index
+                    required property var modelData
+                    width:parent.width;height:60*menuPalette.textScale;radius:menuPalette.radius
+                    readonly property bool chosen:index===root.pageActionIndex
+                    color:chosen?menuPalette.selected:menuPalette.surface
+                    border.color:menuPalette.selectedFocus;border.width:chosen?3:0
+                    Accessible.role:Accessible.Button;Accessible.name:modelData.name;Accessible.focused:chosen
+                    Accessible.onPressAction:root.choosePageAction(index)
+                    Text {anchors.centerIn:parent;text:modelData.name;color:parent.chosen?menuPalette.selectedText:menuPalette.text;font.pixelSize:20*menuPalette.textScale}
+                    MouseArea {anchors.fill:parent;onClicked:root.choosePageAction(index)}
+                }
+            }
+        }
+    }
     property bool showEditHeaderControl: true
     function visibleHeaderControls(controls){return (controls || []).filter(control=>(showEditHeaderControl || control!=="edit")
         && (!control.startsWith("button:") || headerPageButton(control))
@@ -297,10 +404,13 @@ Item {
     property string selectTrigger: "click"
     property string selectAction: "navigate"
     property string selectionColor: ""
+    readonly property bool capturingInput:!!openOverlay || !!composed.widgets[composed.activeWidget]?.enteringSearch
     readonly property bool widgetActive: composed.activeWidget !== ""
     readonly property string activeMediaWidgetId:composed.activeWidget
     readonly property bool groupActive: composed.activeGroup !== ""
-    readonly property bool contextualMenuAvailable:widgetActive || groupActive || (!!composition.enabled && !editMode && !recoveryFocused && ["detected-sources","source-notice"].indexOf((items[focusedIndex] || {}).family)>=0)
+    readonly property bool contextualMenuAvailable:!!composition.enabled && !editMode && !recoveryFocused &&
+        (!!pageWidget(activeMediaWidgetId || focusedItemId)?.ownsItemOptions ||
+         ["detected-sources","source-notice"].includes((items[focusedIndex] || {}).family))
     property string wallpaperSource: ""
     property var wallpaperItem: null
     readonly property var backdropItem: wallpaperItem || localWallpaper
@@ -312,6 +422,24 @@ Item {
     required property bool hasContextualSources
     signal actionActivated(var action, string originId)
     signal settingsRequested(int section)
+    signal pageBackRequested()
+    // Let page menus focus a visible section without invoking its trailing action.
+    function focusShelfSection(id){
+        const entry=composed.focusEntries().find(row=>row.sectionId===id || items[itemIndex(row.id)]?.categoryId===id)
+        if(!entry)return false
+        composed.activeWidget="";composed.navigationFocused=false;recoveryFocused=false
+        composed.focusEntry(entry);composed.revealFocusedPlacement()
+        return true
+    }
+    // Use the widget registered on this page so bound actions cannot cross page or profile boundaries.
+    function pageWidget(id){return composed.widgets[id] || null}
+    // Keep the originating tile selected when an inline dialog releases its remote scope.
+    function releasePanel(id){
+        if(composed.activeWidget!==id)return
+        const origin=overlayOrigin
+        overlayOrigin="";composed.activeWidget=""
+        if(origin)restoreFocus(origin)
+    }
     // Dispatch through the existing media folder route with the shelf as the return target.
     function addMediaFromShelf(origin) {
         actionActivated({type:"settings",section:9},origin)
@@ -437,6 +565,22 @@ Item {
 
     // Route classic Home keys through its rendered rows and the configured edge policy.
     function handleCommand(command) {
+        if(capturingInput){composed.handleCommand(command);return}
+        if(pageActionsOpen){
+            if(command===inputManager.navigateUp)pageActionIndex=Math.max(0,pageActionIndex-1)
+            else if(command===inputManager.navigateDown)pageActionIndex=Math.min(pageActions.length-1,pageActionIndex+1)
+            else if(command===inputManager.confirm)choosePageAction(pageActionIndex)
+            else if(command===inputManager.back || command===inputManager.menu)pageActionsOpen=false
+            return
+        }
+        if(command===inputManager.menu && !editMode && !previewOnly && !openOverlay && !embeddedPage){
+            const widget=pageWidget(activeMediaWidgetId)
+            if(!widget?.ownsMenu){
+                pageActionIndex=0
+                pageActionsOpen=true
+                return
+            }
+        }
         if(legacyMenuEnabled && !editMode) {
             if(legacyMenuFocused) {
                 const horizontal=composition.pageNavigation==="top"

@@ -3,14 +3,20 @@ import QtQuick
 Item {
     id:root
     property var pages:[]
+    property var sections:[]
+    signal sectionRequested(string id)
+    signal backRequested()
+    readonly property var destinations:pages.slice().concat([{id:":back",name:qsTr("Back")}],
+        sections.map(section=>({id:":section:"+section.id,name:section.name || section.id})))
     // Track live page names and skip deleted destinations without rewriting the saved menu.
     readonly property var entries:style.pageMenuPages===undefined?pages:
-        style.pageMenuPages.map(id=>pages.find(page=>page.id===id)).filter(Boolean)
+        style.pageMenuPages.map(id=>destinations.find(page=>page.id===id)).filter(Boolean)
     property string activeId:""
     property var style:({})
     property var appearance:({})
     property real unit:1
     property bool readOnly:false
+    property bool trialNavigation:false
     property bool engaged:false
     property bool highlighted:false
     property int selected:Math.max(0,entries.findIndex(p=>p.id===activeId))
@@ -38,17 +44,19 @@ Item {
         if(readOnly || !validGeometry || !entries[index])return
         selectEntry(index)
         const page=entries[index]
+        if(page.id===":back"){backRequested();return}
+        if(page.id && page.id.startsWith(":section:")){sectionRequested(page.id.slice(9));return}
         launch(page.id?{type:"open-page",pageId:page.id}:{type:"root-page"})
     }
     function handleCommand(command){
-        if(readOnly || !validGeometry || !entries.length)return false
+        if((readOnly && !trialNavigation) || !validGeometry || !entries.length)return false
         if(command===inputManager.back)return false
         if(command===inputManager.confirm){activate(selected);return true}
         const previous=horizontal?inputManager.navigateLeft:inputManager.navigateUp
         const next=horizontal?inputManager.navigateRight:inputManager.navigateDown
         if(command!==previous && command!==next)return false
         let index=selected+(command===previous?-1:1)
-        if(horizontal && layout.wrap===true && entries.length>1)index=(index+entries.length)%entries.length
+        if(layout.wrap===true && entries.length>1)index=(index+entries.length)%entries.length
         if(index<0 || index>=entries.length)return false
         selectEntry(index);return true
     }

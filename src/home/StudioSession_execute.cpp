@@ -699,7 +699,8 @@ StudioSession::remapComponentReferences(QJsonArray& components,
     // A copied switch must address its copied panel while retaining the original embedded page.
     const auto remapPanelAction = [&copiedIds](QJsonObject action) {
         const auto panel = action.value("panelId").toString();
-        if (action.value("type") == "show-page-in-panel" && copiedIds.contains(panel))
+        if ((action.value("type") == "show-page-in-panel" || action.value("type") == "open-overlay") &&
+            copiedIds.contains(panel))
             action["panelId"] = copiedIds.value(panel);
         return action;
     };
@@ -714,6 +715,39 @@ StudioSession::remapComponentReferences(QJsonArray& components,
         }
         if (item.contains("action"))
             item["action"] = remapPanelAction(item["action"].toObject());
+        // A duplicated page must be self-contained even for arrays of shared filter targets.
+        for (const auto& key : QStringList{"focusTargets", "bindings"})
+        {
+            auto links = item.value(key).toObject();
+            for (auto link = links.begin(); link != links.end(); ++link)
+            {
+                const bool array = link.value().isArray();
+                auto ids = array ? link.value().toArray() : QJsonArray{link.value()};
+                for (int j = 0; j < ids.size(); ++j)
+                    if (copiedIds.contains(ids.at(j).toString()))
+                        ids[j] = copiedIds.value(ids.at(j).toString());
+                link.value() = array ? QJsonValue(ids) : ids.at(0);
+            }
+            if (!links.isEmpty())
+                item[key] = links;
+        }
+        auto style = item.value("presentation").toObject();
+        for (const auto& key : QStringList{"panelControls", "pageMenuPages"})
+        {
+            auto controls = style.value(key).toArray();
+            const QString prefix = key == "panelControls" ? "button:" : ":section:";
+            for (int j = 0; j < controls.size(); ++j)
+            {
+                const auto target = controls.at(j).toString();
+                const auto id = target.mid(prefix.size());
+                if (target.startsWith(prefix) && copiedIds.contains(id))
+                    controls[j] = prefix + copiedIds.value(id);
+            }
+            if (!controls.isEmpty())
+                style[key] = controls;
+        }
+        if (!style.isEmpty())
+            item["presentation"] = style;
         if (item.contains("actions"))
         {
             auto actions = item["actions"].toArray();
@@ -1422,6 +1456,39 @@ StudioSession::executePagePatchComponent(const QVariantMap& a, QJsonObject& docu
             setError(error);
             return false;
         }
+        // Resolve links against this draft page only. Stale imported links remain repairable.
+        for (const QString& key : {QStringLiteral("bindings"), QStringLiteral("focusTargets")})
+        {
+            if (!values.contains(key))
+                continue;
+            const auto links = item.value(key).toObject();
+            for (auto link = links.begin(); link != links.end(); ++link)
+            {
+                const auto ids = link.value().isArray() ? link.value().toArray() : QJsonArray{link.value()};
+                QSet<QString> seen;
+                for (const auto& value : ids)
+                {
+                    const auto id = value.toString();
+                    QJsonObject target;
+                    for (const auto& candidate : entries)
+                        if (candidate.toObject().value("id").toString() == id)
+                            target = candidate.toObject();
+                    const bool focus = key == "focusTargets";
+                    const auto family = target.value("family").toString();
+                    if (target.isEmpty() || seen.contains(id) || id == item.value("id").toString() ||
+                        (focus && target.value("parentId").toString() != item.value("parentId").toString()) ||
+                        (!focus && link.key() != "activeDestination" && target.value("componentType") != "library" &&
+                         !(link.key() == "appliedFilters" && target.value("componentType") == "container")) ||
+                        (link.key() == "activeDestination" && family != "page-menu" && family != "detected-sources" &&
+                         family != "quick-settings" && family != "device-controls"))
+                    {
+                        setError(tr("Choose a compatible target on this page for %1.").arg(link.key()));
+                        return false;
+                    }
+                    seen.insert(id);
+                }
+            }
+        }
         if ((values.contains("action") || values.contains("actions")) &&
             (item["componentType"] == "launcher" || item["componentType"] == "media-shelf"))
         {
@@ -1494,6 +1561,8 @@ StudioSession::validatePatchValues(const QVariantMap& values)
                          "actions",
                          "customLogo",
                          "presentation",
+                         "bindings",
+                         "focusTargets",
                          "accessibility",
                          "size"}
                  .contains(it.key()))

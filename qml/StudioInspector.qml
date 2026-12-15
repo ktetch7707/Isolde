@@ -65,8 +65,24 @@ Item {
         return composition.headerControls || (composition.headerMode==="identity"?["search","settings"]:["settings","edit"])
     }
     property var buttonDraft: []
-    readonly property var buttonCatalog: activeField.key==="pageMenuPages"
+    // Offer only supported operations and live page button identities for each placed control strip.
+    function panelChoices(){
+        const family=current?.family
+        const labels={"back":qsTr("Back"),"search":qsTr("Search"),"settings":qsTr("Settings"),"sources":qsTr("Sources"),
+            "inputs":qsTr("Available inputs"),"volume-up":qsTr("Volume up"),"volume-down":qsTr("Volume down"),"mute":qsTr("Mute"),"profiles":qsTr("Profiles"),
+            "all":qsTr("Clear filters"),"recent":qsTr("Recent"),"watched":qsTr("Watched"),"continue":qsTr("Continue"),
+            "ascending":qsTr("Title A–Z"),"descending":qsTr("Title Z–A"),"play":qsTr("Play or resume"),
+            "start":qsTr("Play from start"),"queue":qsTr("Add to queue"),"close":qsTr("Close")}
+        const ids=family==="filter-bar"?["all","recent","watched","continue","ascending","descending"]:
+            ["back","search","settings","sources","inputs","profiles","volume-down","mute","volume-up"].concat(
+            ["dialog","drawer"].includes(family)?["play","start","queue","close"]:["details-panel","featured-panel"].includes(family)?["play","start","queue"]:[])
+        const buttons=family==="filter-bar"?[]:(page?.items || []).filter(item=>item.componentType==="button" && item.actions?.length)
+            .map(item=>({id:"button:"+item.id,label:item.name}))
+        return ids.map(id=>({id:id,label:labels[id]})).concat(buttons)
+    }
+    readonly property var buttonCatalog: activeField.key==="panelControls"?panelChoices():activeField.key==="pageMenuPages"
         ? ((session && session.model && session.model.studioPages) || []).map(entry=>({id:entry.id,label:entry.name}))
+            .concat([{id:":back",label:qsTr("Back")}],(page?.sections || []).map(section=>({id:":section:"+section.id,label:qsTr("Section · %1").arg(section.name)})))
         : activeField.scope==="composition"
         ? (options.headerButtonChoices || []).concat((page?.items || [])
             .filter(item=>item.componentType==="button" && item.actions && item.actions.length)
@@ -78,10 +94,10 @@ Item {
     // Edit a private list so Back cancels the entire change and Apply produces one undo entry.
     function beginButtonList() {
         const currentIds=pageMode ? headerControlIds() : local(current,activeField)
-        const aliases=pageMode || activeField.key==="pageMenuPages" ? {} : (options.guide || {}).toolbarAliases || {}
+        const aliases=pageMode || ["pageMenuPages","panelControls"].includes(activeField.key) ? {} : (options.guide || {}).toolbarAliases || {}
         buttonDraft=Array.isArray(currentIds)
             ? Array.from(new Set(currentIds.map(id=>aliases[id] || id)))
-            : buttonCatalog.map(button=>button.id)
+            : buttonCatalog.map(button=>button.id).filter(id=>activeField.key!=="pageMenuPages" || !id.startsWith(":"))
         view="buttonList"
         selected=0
         message=""
@@ -168,6 +184,7 @@ Item {
     readonly property var panelPages:((session || {}).document || {}).pages
         ? session.document.pages.filter(entry=>entry.id!==pageId) : []
     readonly property var localPanels:(page && page.items || []).filter(item=>item.family==="page-panel")
+    readonly property var localOverlays:(page?.items || []).filter(item=>!item.hidden && ["dialog","drawer"].includes(item.family))
     readonly property var allApps:actions.filter(a=>a.action && a.action.type==="launch-app" && (a.appType==="web" || a.appType==="desktop" || a.appType==="android"))
     readonly property var apps:allApps.filter(a=>!current || !current.appCollection || !current.appCollection.section || a.appSection===current.appCollection.section)
     readonly property var fields:((options.inspector || {})[editorMode?"studioFields":pageMode?"pageFields":"fields"] || []).filter(f=>f.tab===tabs[tab] && (!f.surface || f.surface===shellSurface) && (advanced || !pageMode && current && current.componentType==="library" && ["borderWidth","borderColor"].includes(f.key) || !f.advanced && (pageMode?(f.tab!=="Header" || (simpleSettings.basicHeader || []).indexOf(f.key)>=0) && (f.tab!=="Layout" || (simpleSettings.basicPageLayout || []).indexOf(f.key)>=0):f.tab!=="Appearance" || (simpleSettings.basicAppearance || []).indexOf(f.key)>=0)) && (!f.needsNamedPage || !!pageId) && (!f.needsComposition || page && page.composition.enabled) && (structureType!=="navigation" || f.key==="name" || f.key==="action") && (editingState==="base" || tabs[tab]!=="Appearance" || f.scope==="presentation" && ["surfaceColor","surfaceOpacity","labelColor","iconColor","focusColor","borderColor","borderWidth","focusWidth","radius","labelSize","labelBold","labelSurfaceColor"].indexOf(f.key)>=0) && (editorMode || pageMode || targets.length && targets.every(i=>shelfFieldVisible(i,f) && (!f.types || f.types.indexOf(i.componentType)>=0) && (!f.excludeTypes || f.excludeTypes.indexOf(i.componentType)<0 || (f.includeFamilies || []).indexOf(i.family)>=0) && (!f.families || f.families.indexOf(i.family)>=0) && (!f.excludeFamilies || f.excludeFamilies.indexOf(i.family)<0))))
@@ -226,9 +243,11 @@ Item {
     function summary(f){
         if(mixed(f))return "Mixed"
         const value=effective(current,f)
+        if(f.key==="fixedMedia")return value?.type?qsTr("Pinned · %1").arg(current.name):qsTr("Follow binding or query")
         if(f.type==="panelPage"){const chosen=panelPages.find(entry=>entry.id===value);return chosen?chosen.name:qsTr("Choose a page")}
         if(f.type==="action"){
             const link=Array.isArray(value)?value[0]:value
+            if(link?.type==="open-overlay")return localOverlays.find(item=>item.id===link.panelId)?.name || qsTr("Missing overlay")
             if(link && link.type==="show-page-in-panel"){
                 const panel=localPanels.find(entry=>entry.id===link.panelId)
                 const page=panelPages.find(entry=>entry.id===link.pageId)
@@ -377,6 +396,15 @@ Item {
         if(f.scope==="presentation" || f.scope==="accessibility")patch[f.scope]={[f.key]:reset?null:value};else patch[f.key]=reset?null:value
         return run("patch",{ids:selectedIds,value:patch})
     }
+    // Store only the typed action and editable caption, leaving provider metadata in Kodi.
+    function saveMediaChoice(action){
+        let saved=false
+        if(activeField.key==="fixedMedia"){
+            const title=String(media.labels[media.selected] || current.name).trim().slice(0,80)
+            saved=run("patch",{ids:selectedIds,value:{name:title,presentation:{fixedMedia:Object.assign({schemaVersion:1},action)}}})
+        }else saved=set(activeField,action,false)
+        if(saved){view=fieldReturnView;selected=returnSelection}
+    }
     function reset(f){if(["geometry","layout","apps","children","order","crop","grid","header"].indexOf(f.type)>=0){message="This operation has explicit controls; Back returns.";return}set(f,null,true)}
     function adjust(f,direction){
         if(f.type==="number"){const value=Number(effective(current,f)),number=Math.round((value+direction*f.step)*1000)/1000;if(!Number.isFinite(number) || number<f.min || number>f.max){message="Choose "+f.min+"–"+f.max+" for "+f.label+".";return}set(f,number,false)}
@@ -443,6 +471,11 @@ Item {
         if(f.type==="toggle"){adjust(f,1);return}
         if(f.type==="choice"){openChoices(f.choices.filter(value=>f.scope!=="surfaceTheme" || f.key!=="mode" || shellSurface!=="settings" || value.value!=="origin").map(value=>value && typeof value==="object"?value:({name:value,value:value})));return}
         if(f.type==="color"){beginColor();return}
+        if(f.key==="fixedMedia"){
+            if(!media.collections.length){message=qsTr("Choose a Kodi collection first, or link a shelf in Item bindings.");return}
+            media.libraryKind=current.presentation?.libraryKind==="shows"?"shows":"movies"
+            media.selected=0;view="mediaAction";return
+        }
         if(f.type==="action"){view="actionPicker";return}
         if(f.type==="typography"){openChoices((options.inspector.typePresets || []).map(p=>({name:p.name,value:p.value,kind:"typography"})));return}
         if(f.type==="artwork"){assets=session.artworkChoices();view="artwork";selected=0;return}
@@ -483,7 +516,7 @@ Item {
     function labels(){
         if(view==="headerGroups")return headerGroups.map(group=>group.label)
         if(view==="headerFields")return headerFields().map(field=>field.label+": "+summary(field)).concat(["Back to header groups"])
-        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"].concat(pageHasSlots?[qsTr("Content slots")]:[]):simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[])
+        if(view==="simple")return pageMode?["Theme colors","Background","Header","Page layout","Advanced page settings","More folder"].concat(pageHasSlots?[qsTr("Content slots")]:[]):simpleFields.map(f=>f.label+": "+summary(f)).concat(["Style","Size & layout","Advanced component settings"],current && current.appCollection?["Folder appearance"]:[],["Focus directions","Item bindings"])
         if(view==="theme")return themeGroups.map(g=>g.label+(themeOverrides(g)?" · "+themeOverrides(g)+" custom colors":" · Linked")).concat(["Color schemes","Advanced colors","Back"])
         if(view==="themeRoles")return themeGroup.roles.map(r=>r.label+" · "+((rawPage.theme || {})[r.key]===undefined?"Uses "+themeGroup.label:"Custom")).concat(["Use theme color for this group","Back"])
         if(view==="schemes")return (simpleSettings.schemes || []).map(s=>s.name).concat(["Cancel"])
@@ -511,7 +544,8 @@ if(view==="colorWheel")return ["Back"]
         if(view==="apps")return ["All installed apps","Use "+appSelection.length+" selected apps"].concat(apps.map(a=>(appSelection.indexOf(a.action.appId)>=0?"✓ ":"□ ")+a.name))
         if(view==="states")return ["Default","Normal","Focused","Selected","Pressed","Disabled","Unavailable",
             "Active / current","Loading","Empty","Error","Open / expanded","Pending","Succeeded","Playing","Paused",
-            "Buffering","Ended","In progress","Completed","Checked","Indeterminate","Offline","Stale","Hovered"]
+            "Buffering","Ended","In progress","Completed","Checked","Indeterminate","Offline","Stale","Hovered",
+            "Focused and selected","Refreshing with focus","Focused and active","Focused and checked","Focused current paused item","Loading with stale content"]
         return []
     }
     function activate(){
@@ -558,6 +592,8 @@ if(view==="colorWheel")return ["Back"]
             if(selected===simpleFields.length){view="stylePresets";selected=0;return}
             if(selected===simpleFields.length+1){operation("geometry");return}
             if(selected===simpleFields.length+3 && current && current.appCollection){openBasicTab("Folder");return}
+            const firstLink=simpleFields.length+(current?.appCollection?4:3)
+            if(selected>=firstLink){operation(selected===firstLink?"focusDirections":"dataBindings");return}
             showDetails();return
         }
         if(view==="theme"){
@@ -597,7 +633,8 @@ if(view==="colorWheel")return ["Back"]
         }
         if(view==="states"){editingState=["base","normal","focused","selected","pressed","disabled","unavailable",
             "active","loading","empty","error","open","pending","succeeded","playing","paused","buffering","ended",
-            "in-progress","completed","checked","indeterminate","offline","stale","hovered"][selected];view="fields";selected=0;return}
+            "in-progress","completed","checked","indeterminate","offline","stale","hovered",
+            "focused+selected","focused+loading","focused+active","focused+checked","focused+active+paused","loading+stale"][selected];view="fields";selected=0;return}
 if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         if(view==="choices"){
             const entry=choices[selected];if(!entry)return
@@ -908,7 +945,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
         id:actionLoader;anchors.fill:parent;visible:root.view==="actionPicker";active:root.visible && root.activeField.type==="action" && ["actionPicker","mediaAction","keyboard"].indexOf(root.view)>=0
         sourceComponent:Component {StudioActionPicker {
             anchors.fill:parent;actions:[{name:"None · clear link",action:{}}].concat(root.actions,[{name:"Play a Kodi movie…",needsMedia:"movies"},{name:"Open a Kodi show…",needsMedia:"shows"}]);appearance:root.appearance;categories:root.options.actionCategories || []
-            intents:(root.simpleSettings.actionIntents || []).concat(root.localPanels.length && root.panelPages.length
+            intents:(root.simpleSettings.actionIntents || []).concat(root.localOverlays.map(item=>({name:qsTr("Open %1").arg(item.name),action:{type:"open-overlay",panelId:item.id}})),root.localPanels.length && root.panelPages.length
                 ? [{name:qsTr("Show page in panel"),localPanel:true}] : [])
             onCanceled:{root.view=root.fieldReturnView;root.selected=root.returnSelection}
             onPicked:entry=>root.chooseAction(entry)
@@ -933,7 +970,7 @@ if(view==="colorWheel"){view=fieldReturnView;selected=returnSelection;return}
             onAdvancedPath:root.beginKeyboard("import","")
         }
     }
-    StudioMediaPicker {id:media;collections:root.actions.filter(a=>a.action && a.action.type==="open-collection");anchors.fill:parent;visible:root.view==="mediaAction";provider:root.provider;appearance:root.appearance;onCanceled:root.view="actionPicker";onPicked:action=>{if(root.set(root.activeField,action,false)){root.view=root.fieldReturnView;root.selected=root.returnSelection}}}
+    StudioMediaPicker {id:media;collections:root.actions.filter(a=>a.action && a.action.type==="open-collection");anchors.fill:parent;visible:root.view==="mediaAction";provider:root.provider;appearance:root.appearance;onCanceled:root.view=root.activeField.key==="fixedMedia"?root.fieldReturnView:"actionPicker";onPicked:action=>root.saveMediaChoice(action)}
     Loader {
         id:appPickerLoader;anchors.fill:parent;active:root.visible && (root.view==="apps" || root.view==="historyApps")
         onLoaded:item.begin(root.appSelection,root.view==="historyApps"?"selected":root.current && root.current.appCollection?root.current.appCollection.mode || "selected":"selected")

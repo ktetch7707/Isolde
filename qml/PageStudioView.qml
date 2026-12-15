@@ -175,6 +175,15 @@ Item {
     readonly property var contextActions: ["Move", "Resize", "Rename", "Duplicate", "Remove", "Text", "Surface opacity", "Corners", "Position and size","Hide / show","Lock / unlock",gridMode?"Reading order before…":"Move before…",gridMode?"Reading order after…":"Move after…","Move to section…","Edit group contents","Ungroup","Move to group…","Select / deselect for grouping","Group internal layout…","Focus directions…","Item bindings…"]
     property int focusDirection:0
     property int bindingIndex:0
+    property var filterDraft:[]
+    readonly property var directionCandidates:scopedItems.filter(item=>!item.hidden &&
+        !["shape","text"].includes(item.componentType) &&
+        (item.componentType!=="image" || item.action || (item.actions || []).length))
+    readonly property var bindingCandidates:items.filter(item=>item.id!==selectedId && !item.hidden &&
+        (bindingIndex===2?["page-menu","detected-sources","quick-settings","device-controls"].includes(item.family):
+         bindingIndex===3 && current?.family==="action-bar"?item.family==="search-results":
+         bindingIndex===3?["movies","shows","songs"].includes((item.presentation || {}).libraryKind)
+            || ["group","adaptive-container"].includes(item.family):item.componentType==="library"))
     readonly property var names: ["Clock", "Text", "Group", "Input slots (4 × 2)"]
     readonly property var current: items.find(i=>i.id===selectedId) || null
     readonly property var tileLayerItems: current && (current.componentType==="container" || current.componentType==="carousel") ? items.filter(i=>(i.parentId || "")===current.id && i.placement) : []
@@ -328,20 +337,35 @@ Item {
     property var navigationReport:[]
     // Describe every authored D-pad edge and flag unreachable controls before Apply.
     function collectNavigationReport(){
-        const entries=scopedItems.filter(item=>item.placement).map(item=>({id:item.id,placement:item.placement}))
+        const entries=directionCandidates.map((item,index)=>({id:item.id,placement:item.placement,
+            row:item.placement?item.placement.y:0,x:item.placement?item.placement.x+item.placement.width/2:index,
+            focusTargets:item.focusTargets || {},name:item.name || item.id}))
         const result=[]
-        for(const item of scopedItems.filter(item=>item.placement)){
-            const current=entries.find(entry=>entry.id===item.id)
+        for(const current of entries){
             const targets={}
             for(const direction of ["up","down","left","right"]){
-                const target=FocusNavigation.target(entries,Object.assign({},current,{focusTargets:item.focusTargets || {}}),direction,null,false)
-                targets[direction]=target?target.id:"edge"
+                const target=FocusNavigation.target(entries.filter(entry=>!!entry.placement===!!current.placement),
+                    current,direction,null,!!(page && page.composition.navigationWrap))
+                targets[direction]=target?target.id:null
             }
-            const unreachable=Object.values(targets).every(target=>target==="edge")
-            result.push({componentId:item.id,name:item.name || item.id,targets:targets,unreachable:unreachable})
+            result.push({componentId:current.id,name:current.name,targets:targets})
+        }
+        // Follow directed edges from the entry point. A disconnected cycle can have four exits per node.
+        const byId=new Map(result.map(row=>[row.componentId,row]))
+        const pending=result.length?[result[0].componentId]:[],visited=new Set()
+        while(pending.length){
+            const id=pending.pop()
+            if(visited.has(id) || !byId.has(id))continue
+            visited.add(id)
+            for(const target of Object.values(byId.get(id).targets))if(target)pending.push(target)
+        }
+        for(const row of result){
+            row.unreachable=!visited.has(row.componentId)
+            for(const key of Object.keys(row.targets))if(!row.targets[key])row.targets[key]="edge"
         }
         navigationReport=result
-        message=navigationReport.some(row=>row.unreachable)?"Unreachable control found. Review before Apply.":"Every component has at least one reachable direction."
+        message=!result.length?"No interactive components in this scope.":result.some(row=>row.unreachable)?
+            "Unreachable control found. Review before Apply.":"All controls are reachable from "+result[0].name+"."
     }
     visible: open
     z: 100
@@ -456,7 +480,7 @@ Item {
         if(name==="order"){mode="navigationOrder";choice=0;inspectorReturn=true;return}
         if(name==="navigation" && !page.composition.enabled){beginGrid();inspectorReturn=true;message="Preview an explicit composed layout before adding navigation tabs.";return}
         if(name==="navigation" || name==="sections" || name==="moviePage" || name==="showsPage"){mode=name;choice=0;return}
-        const index=({duplicate:3,remove:4,orderBefore:11,orderAfter:12,destination:13,contents:14,groupDestination:16,selectGroup:17})[name]
+        const index=({duplicate:3,remove:4,orderBefore:11,orderAfter:12,destination:13,contents:14,groupDestination:16,selectGroup:17,focusDirections:19,dataBindings:20})[name]
         if(index!==undefined){context(index);if(mode!=="canvas")inspectorReturn=true}
     }
     function position(item) { return item && item.placement ? Object.assign({},item.placement) : ({x:0,y:0,width:1,height:1}) }
@@ -898,12 +922,13 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
             const targets=(current && current.focusTargets) || ({}),directions=["up","down","left","right"]
             return directions.map(direction=>direction.toUpperCase()+": "+(targets[direction] || "Spatial default")).concat(["Clear all overrides","Done"])
         }
-        if(mode==="focusTarget")return ["Spatial default"].concat(scopedItems.filter(item=>item.id!==selectedId).map(item=>item.name || item.id))
+        if(mode==="focusTarget")return ["Spatial default"].concat(directionCandidates.filter(item=>item.id!==selectedId).map(item=>item.name || item.id))
         if(mode==="dataBindings"){
             const fields=["focusedItem","selectedItem","activeDestination","appliedFilters"],bindings=(current && current.bindings) || ({})
-            return fields.map(field=>field+": "+(bindings[field] || "None")).concat(["Done"])
+            return fields.map(field=>(field==="appliedFilters" && current?.family==="action-bar"?qsTr("Search results"):field)+": "+(bindings[field] || "None")).concat(["Done"])
         }
-        if(mode==="bindingTarget")return ["None"].concat(scopedItems.filter(item=>item.id!==selectedId).map(item=>item.name || item.id))
+        if(mode==="bindingTarget")return [bindingIndex===3?"Clear all":"None"].concat(bindingCandidates.map(item=>
+            (bindingIndex===3 && filterDraft.includes(item.id)?"✓ ":"")+(item.name || item.id))).concat(bindingIndex===3?["Apply shelf selection"]:[])
         if(mode==="layers") return layerRows.map(row=>"  ".repeat(row.depth)+(row.item.componentType==="container"?(expandedGroups[row.item.id]?"▾ ":"▸ "):"  ")+(multiSelection.indexOf(row.item.id)>=0?"✓ ":"")+(row.item.name || row.item.widgetType || row.item.id)+(row.item.hidden?" · Hidden":"")+(row.item.locked?" · Locked":"")).concat(multiSelection.length>=2?["Group "+multiSelection.length+" selected components","Align / distribute selected…"]:[]).concat([selectingMultiple?"Finish selecting":"Select multiple","Advanced navigation","Header"])
         if(mode==="headerContext")return ["Edit header","Title and logo","Clock and date","Search and Settings","Header layout"]
         if(mode==="view")return ["Zoom · "+Math.round(camera.zoom*100)+"%","Fit / reset view","Pan left","Pan right","Pan up","Pan down","100%"]
@@ -1103,23 +1128,47 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
         if(mode==="focusTarget"){
             const targets=Object.assign({},current?current.focusTargets || {}:{})
             const direction=["up","down","left","right"][focusDirection]
-            const available=scopedItems.filter(item=>item.id!==selectedId)
+            const available=directionCandidates.filter(item=>item.id!==selectedId)
             if(choice===0)delete targets[direction]
             else targets[direction]=available[choice-1]?available[choice-1].id:""
             if(command("patch",{id:selectedId,value:{focusTargets:targets}})){mode="focusDirections";choice=focusDirection}
             return
         }
         if(mode==="dataBindings"){
-            if(choice<4){bindingIndex=choice;mode="bindingTarget";choice=0;return}
+            if(choice<4){
+                bindingIndex=choice
+                const saved=(current.bindings || {}).appliedFilters
+                filterDraft=Array.isArray(saved)?saved.slice():saved?[saved]:[]
+                mode="bindingTarget";choice=0;return
+            }
             mode="context";return
         }
         if(mode==="bindingTarget"){
             const keys=["focusedItem","selectedItem","activeDestination","appliedFilters"]
             const bindings=Object.assign({},current?current.bindings || {}:{})
-            const available=scopedItems.filter(item=>item.id!==selectedId)
-            if(choice===0)delete bindings[keys[bindingIndex]]
-            else bindings[keys[bindingIndex]]=available[choice-1]?available[choice-1].id:""
-            if(command("patch",{id:selectedId,value:{bindings:bindings}})){mode="dataBindings";choice=bindingIndex}
+            const available=bindingCandidates
+            if(bindingIndex===3){
+                if(choice===0){filterDraft=[];return}
+                if(available[choice-1]){
+                    const id=available[choice-1].id
+                    if(filterDraft.includes(id))filterDraft=filterDraft.filter(value=>value!==id)
+                    else if(current?.family==="action-bar")filterDraft=[id]
+                    else if(filterDraft.length<8)filterDraft=filterDraft.concat([id])
+                    else message=qsTr("Choose up to eight filter targets.")
+                    return
+                }
+                if(filterDraft.length)bindings.appliedFilters=filterDraft
+                else delete bindings.appliedFilters
+            }else if(choice===0)delete bindings[keys[bindingIndex]]
+            else if(available[choice-1]){
+                if(bindingIndex===0)delete bindings.selectedItem
+                if(bindingIndex===1)delete bindings.focusedItem
+                bindings[keys[bindingIndex]]=available[choice-1].id
+            }
+            else return
+            const patch={bindings:bindings}
+            if(bindingIndex<2 && choice>0 && current.presentation?.fixedMedia)patch.presentation={fixedMedia:null}
+            if(command("patch",{id:selectedId,value:patch})){mode="dataBindings";choice=bindingIndex}
             return
         }
         if(mode==="flowMove"){if(choice<2)beginRelative(choice===0);else if(choice===2)beginGrid();else mode="canvas";return}
@@ -2032,6 +2081,7 @@ if(mode==="canvas" && !selectedId)return ["Add component","Page appearance","Tem
     }
     StudioReusePanel {
         id:reuseTools;fromInspector:studio.reuseFromInspector;viewportScale:studio.viewportScale;visible:studio.open && studio.mode==="reuseTools";z:8
+        adaptive:studio.reuseFromInspector && !inspector.pageMode && studio.current?.family==="adaptive-container"
         defaults:studio.layoutModel?studio.layoutModel.studioOptions.responsiveDefaults || {}:({})
         anchors.right:parent.right;anchors.top:parent.top;anchors.bottom:parent.bottom
         width:Math.min(studio.width-2*studio.spacing,studio.layoutModel?studio.layoutModel.studioOptions.menuWidth*1.5*studio.viewportScale:480*studio.viewportScale)

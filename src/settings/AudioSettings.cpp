@@ -498,6 +498,7 @@ AudioSettings::submit(int volume, bool muted)
     m_pending = true;
     if (!m_active && m_process.state() == QProcess::NotRunning)
         runNext();
+    emit changed();
 }
 
 void
@@ -598,7 +599,10 @@ AudioSettings::runNext()
     }
     if (m_commands.isEmpty())
     {
+        const bool wasActive = m_active;
         m_active = false;
+        if (wasActive)
+            emit changed();
         return;
     }
     m_active = true;

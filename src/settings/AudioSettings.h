@@ -21,6 +21,7 @@ class AudioSettings final : public QObject
     Q_PROPERTY(QString volumeMode READ volumeMode NOTIFY changed)
     Q_PROPERTY(int tvReferenceVolume READ tvReferenceVolume NOTIFY changed)
     Q_PROPERTY(bool mixerAvailable READ mixerAvailable NOTIFY changed)
+    Q_PROPERTY(bool mixerBusy READ mixerBusy NOTIFY changed)
     Q_PROPERTY(QString backendStatus READ backendStatus NOTIFY changed)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY changed)
     Q_PROPERTY(QString outputStatus READ outputStatus NOTIFY changed)
@@ -109,6 +110,9 @@ class AudioSettings final : public QObject
 
     void
     setMixerEnabledForTests(bool enabled);
+
+    // Keep quick controls pending until the adapter finishes its confirmation read.
+    bool mixerBusy() const { return m_active || m_pending; }
 
   signals:
     void

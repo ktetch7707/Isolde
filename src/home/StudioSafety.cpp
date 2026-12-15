@@ -192,7 +192,7 @@ StudioSession::inspectPageComponents(const QJsonObject& page, const QString& pag
         if (isComponentVisible(item, nodes) &&
             (!actionVal.isEmpty() || item["kind"] == "app" || type == "library" || type == "carousel"))
             ++reachable;
-        inspectComponentItem(item, pageId, findings, actionVal, pageIds);
+        inspectComponentItem(item, pageId, findings, actionVal, pageIds, nodes);
     }
     if (!reachable)
         addHealthFinding(findings, pageId, {}, "navigation",
@@ -201,7 +201,8 @@ StudioSession::inspectPageComponents(const QJsonObject& page, const QString& pag
 
 void
 StudioSession::inspectComponentItem(const QJsonObject& item, const QString& pageId, QVariantList& findings,
-                                    const QJsonObject& actionVal, const QSet<QString>& pageIds) const
+                                    const QJsonObject& actionVal, const QSet<QString>& pageIds,
+                                    const QHash<QString, QJsonObject>& nodes) const
 {
     const auto id = item["id"].toString();
     if (actionVal["type"] == "open-page" && !pageIds.contains(actionVal["pageId"].toString()))
@@ -224,13 +225,17 @@ StudioSession::inspectComponentItem(const QJsonObject& item, const QString& page
     const auto type = item["componentType"].toString();
     const auto presentation = item["presentation"].toObject();
     const auto focusTargets = item["focusTargets"].toObject();
+    if (actionVal.value("type") == "open-overlay")
+    {
+        const auto panel = nodes.value(actionVal.value("panelId").toString());
+        if ((panel.value("family") != "dialog" && panel.value("family") != "drawer") ||
+            !isComponentVisible(panel, nodes))
+            addHealthFinding(findings, pageId, id, "action", tr("Choose a visible dialog or drawer on this page."));
+    }
     for (auto it = focusTargets.begin(); it != focusTargets.end(); ++it)
     {
         const auto target = it.value().toString();
-        if (!std::any_of(m_model->components().cbegin(), m_model->components().cend(),
-                         [&](const QVariant& candidate) {
-                             return candidate.toMap().value("id").toString() == target;
-                         }))
+        if (!nodes.contains(target) || nodes.value(target)["parentId"].toString() != item["parentId"].toString())
             addHealthFinding(findings, pageId, id, "focusTargets",
                              tr("The %1 focus override points to a missing component. Remove it to use spatial navigation.")
                                  .arg(it.key()));
@@ -238,14 +243,12 @@ StudioSession::inspectComponentItem(const QJsonObject& item, const QString& page
     const auto bindings = item["bindings"].toObject();
     for (auto it = bindings.begin(); it != bindings.end(); ++it)
     {
-        const auto target = it.value().toString();
-        if (!std::any_of(m_model->components().cbegin(), m_model->components().cend(),
-                         [&](const QVariant& candidate) {
-                             return candidate.toMap().value("id").toString() == target;
-                         }))
-            addHealthFinding(findings, pageId, id, "bindings",
-                             tr("The %1 binding points to a missing component. Choose a valid source.")
-                                 .arg(it.key()));
+        const auto targets = it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()};
+        for (const auto& target : targets)
+            if (!nodes.contains(target.toString()))
+                addHealthFinding(findings, pageId, id, "bindings",
+                                 tr("The %1 binding points to missing component %2. Choose a valid source.")
+                                     .arg(it.key(), target.toString()));
     }
     if ((type == "button" || type == "image") && actionVal.isEmpty())
         addHealthFinding(findings, pageId, id, "action",

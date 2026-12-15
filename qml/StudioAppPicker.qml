@@ -75,7 +75,7 @@ Item {
         color:root.appearance.surfaceColor;radius:root.settings.radius*root.unit;border.width:2;border.color:root.appearance.focusColor
         Column {
             anchors.fill:parent;anchors.margins:root.settings.margin*root.unit;spacing:root.settings.gap*root.unit
-            Text {width:parent.width;text:(root.heading || (root.contentMode==="all"?"All installed apps":root.selectedView?"Selected order":"Choose apps"))+" · "+root.selection.length+" selected";textFormat:Text.PlainText;color:root.appearance.textColor;font.family:root.appearance.fontFamily || "DejaVu Sans";font.pixelSize:root.settings.labelSize*root.unit*1.3}
+            Text {width:parent.width;text:(root.heading || (root.contentMode==="all"?"All installed apps":root.selectedView?"Selected order":"Choose apps"))+" · "+root.selection.length+" selected";textFormat:Text.PlainText;color:root.appearance.textColor;font.family:root.appearance.fontFamily || "DejaVu Sans";font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit*1.3))}
             Row {
                 width:parent.width;spacing:root.settings.gap*root.unit/2
                 Repeater {model:root.controls;delegate:Rectangle {
@@ -84,13 +84,13 @@ Item {
                     width:(parent.width-6*parent.spacing)/7;height:56*root.unit;radius:root.settings.radius*root.unit
                     color:root.toolsFocused && root.control===index?root.appearance.selectedColor:"transparent"
                     border.width:root.toolsFocused && root.control===index?2:1;border.color:root.appearance.focusColor
-                    Text {anchors.fill:parent;anchors.margins:4*root.unit;text:parent.index===3 && root.selectedView?"Choose apps":parent.modelData;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;color:root.appearance.textColor;font.pixelSize:root.settings.labelSize*root.unit}
+                    Text {anchors.fill:parent;anchors.margins:4*root.unit;text:parent.index===3 && root.selectedView?"Choose apps":parent.modelData;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;color:root.appearance.textColor;font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit))}
                     Accessible.role:Accessible.Button;Accessible.name:index===3 && root.selectedView?"Choose apps":modelData
                     MouseArea {anchors.fill:parent;enabled:!root.movingId;onClicked:{root.toolsFocused=true;root.control=index;root.activateTool()}}
                 }}
             }
-            Text {width:parent.width;text:root.description;visible:!!text;textFormat:Text.PlainText;color:root.appearance.mutedColor;font.pixelSize:root.settings.labelSize*root.unit;wrapMode:Text.Wrap}
-            Text {width:parent.width;text:root.message || (root.entries.length?"":"No apps in this selection.");visible:!!text;textFormat:Text.PlainText;color:root.appearance.mutedColor;font.pixelSize:root.settings.labelSize*root.unit;elide:Text.ElideRight}
+            Text {width:parent.width;text:root.description;visible:!!text;textFormat:Text.PlainText;color:root.appearance.mutedColor;font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit));wrapMode:Text.Wrap}
+            Text {width:parent.width;text:root.message || (root.entries.length?"":"No apps in this selection.");visible:!!text;textFormat:Text.PlainText;color:root.appearance.mutedColor;font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit));elide:Text.ElideRight}
             GridView {
                 id:grid;objectName:"studioAppPickerGrid";width:parent.width;height:parent.height-y;clip:true
                 cellWidth:width/root.settings.columns;cellHeight:root.settings.cardHeight*root.unit
@@ -103,8 +103,8 @@ Item {
                     border.width:root.movingId===modelData.action.appId?3:!root.toolsFocused && root.index===index?2:1;border.color:root.appearance.focusColor
                     readonly property bool chosen:root.selection.indexOf(modelData.action.appId)>=0
                     Image {anchors.horizontalCenter:parent.horizontalCenter;y:root.settings.gap*root.unit;width:root.settings.logoSize*root.unit;height:width;source:modelData.logoSource || "";fillMode:Image.PreserveAspectFit;asynchronous:true}
-                    Text {anchors.top:parent.top;anchors.right:parent.right;anchors.margins:root.settings.gap*root.unit;text:parent.chosen?"✓":"□";color:root.appearance.textColor;font.pixelSize:root.settings.labelSize*root.unit}
-                    Text {anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:root.settings.gap*root.unit;text:(modelData.missing?"Unavailable · ":"")+modelData.name;textFormat:Text.PlainText;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;color:root.appearance.textColor;font.family:root.appearance.fontFamily || "DejaVu Sans";font.pixelSize:root.settings.labelSize*root.unit}
+                    Text {anchors.top:parent.top;anchors.right:parent.right;anchors.margins:root.settings.gap*root.unit;text:parent.chosen?"✓":"□";color:root.appearance.textColor;font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit))}
+                    Text {anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:root.settings.gap*root.unit;text:(modelData.missing?"Unavailable · ":"")+modelData.name;textFormat:Text.PlainText;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;color:root.appearance.textColor;font.family:root.appearance.fontFamily || "DejaVu Sans";font.pixelSize:Math.max(1,Math.round((root.settings.labelSize || root.appearance.labelSize || 16)*root.unit))}
                     Accessible.role:Accessible.CheckBox;Accessible.name:modelData.name;Accessible.checked:chosen
                     MouseArea {anchors.fill:parent;onClicked:{
                         // Moving replaces the model and can destroy this delegate.

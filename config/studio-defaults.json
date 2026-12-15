@@ -81,6 +81,7 @@
   },
   "ambientSafeComponents": ["image", "slideshow", "looping-video", "clock", "text", "shape", "container"],
   "headerActions": {
+    "profiles": {"schemaVersion":1,"type":"settings","section":5},
     "sources": {
       "schemaVersion": 1,
       "type": "settings",
@@ -1566,49 +1567,49 @@
       "id": "page-tabs", "name": "Page tabs", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "page-menu",
       "placement": {"x": 0, "y": 0, "width": 2, "height": 1},
-      "presentation": {"variant": "launcher", "pageMenuEntryStyle": "text", "pageMenuPages": [], "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 10, "padding": 8, "visibleColumns": 6}}
+      "presentation": {"variant": "launcher", "pageMenuEntryStyle": "tabs", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 10, "padding": 8, "visibleColumns": 6}}
     },
     "action-bar": {
       "id": "action-bar", "name": "Header and action bar", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "action-bar",
       "placement": {"x": 0, "y": 0, "width": 4, "height": 1},
-      "presentation": {"variant": "launcher", "visibleLabel": "Actions", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 8}}
+      "presentation": {"panelControls": ["back","search","settings"], "variant": "launcher", "visibleLabel": "Actions", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 8, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 8}}
     },
     "filter-bar": {
       "id": "filter-bar", "name": "Filter and sort bar", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "filter-bar",
       "placement": {"x": 0, "y": 0, "width": 4, "height": 1},
-      "presentation": {"variant": "launcher", "visibleLabel": "All · Recent · Favorites", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 6, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 6}}
+      "presentation": {"filterStyle":"chips", "panelControls": ["all","recent","watched","continue","ascending","descending"], "variant": "launcher", "visibleLabel": "Filter and sort", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "row", "columns": 6, "rows": 1, "gap": 8, "padding": 8, "visibleColumns": 6}}
     },
     "featured-panel": {
       "id": "featured-panel", "name": "Featured panel", "kind": "widget",
       "widgetType": "library", "componentType": "library", "family": "featured-panel",
       "placement": {"x": 0, "y": 0, "width": 4, "height": 3},
-      "presentation": {"libraryKind": "movies", "libraryView": "recent", "libraryLayout": "row", "libraryColumns": 5, "libraryHero": true, "libraryHeroHeight": 48, "libraryChrome": true, "radius": 18}
+      "presentation": {"panelControls": ["play","start","queue"], "libraryKind": "movies", "libraryView": "recent", "libraryLayout": "row", "libraryColumns": 5, "libraryHero": true, "libraryHeroHeight": 48, "libraryChrome": true, "radius": 18}
     },
     "details-panel": {
       "id": "details-panel", "name": "Media details panel", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "details-panel",
       "placement": {"x": 0, "y": 0, "width": 3, "height": 3},
-      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 16}}
+      "presentation": {"panelControls": ["play","start","queue"], "variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 16}}
     },
     "dialog": {
       "id": "dialog", "name": "Dialog", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "dialog",
       "placement": {"x": 1, "y": 1, "width": 3, "height": 3},
-      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "focusWidth": 3, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 20}}
+      "presentation": {"panelControls": ["close"], "variant": "summary", "surfaceOpacity": 1, "radius": 18, "focusWidth": 3, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 8, "padding": 20}}
     },
     "drawer": {
       "id": "drawer", "name": "Drawer", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "drawer",
       "placement": {"x": 4, "y": 0, "width": 2, "height": 5},
-      "presentation": {"variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 6, "gap": 8, "padding": 16}}
+      "presentation": {"panelControls": ["close"], "variant": "summary", "surfaceOpacity": 1, "radius": 18, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 6, "gap": 8, "padding": 16}}
     },
     "search-results": {
       "id": "search-results", "name": "Search results", "kind": "widget",
       "widgetType": "library", "componentType": "library", "family": "search-results",
       "placement": {"x": 0, "y": 0, "width": 4, "height": 3},
-      "presentation": {"libraryKind": "movies", "libraryView": "search", "libraryLayout": "grid", "libraryColumns": 5, "libraryChrome": true}
+      "presentation": {"libraryKind": "movies", "libraryView": "all", "libraryLayout": "grid", "libraryColumns": 5, "libraryChrome": true}
     },
     "playback-bar": {
       "id": "playback-bar", "name": "Playback bar", "kind": "widget",
@@ -1620,19 +1621,19 @@
       "id": "quick-settings", "name": "Quick settings", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "quick-settings",
       "placement": {"x": 0, "y": 0, "width": 3, "height": 2},
-      "presentation": {"variant": "launcher", "visibleLabel": "Quick settings", "surfaceOpacity": 1, "radius": 16, "layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 2, "gap": 8, "padding": 12}}
+      "presentation": {"panelControls": ["sources","inputs","volume-down","mute","volume-up","profiles","settings"], "variant": "launcher", "visibleLabel": "Quick settings", "surfaceOpacity": 1, "radius": 16, "layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 2, "gap": 8, "padding": 12}}
     },
     "adaptive-container": {
       "id": "adaptive-container", "name": "Adaptive container", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "adaptive-container",
       "placement": {"x": 0, "y": 0, "width": 3, "height": 3},
-      "presentation": {"layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 3, "gap": 10, "padding": 10}, "responsive": {"schemaVersion": 1, "policy": "wrap", "minimumWidth": 180, "minimumHeight": 72, "aspect": 1.7777777778}}
+      "presentation": {"flowAlign":"start", "layout": {"schemaVersion": 1, "mode": "grid", "columns": 3, "rows": 3, "gap": 10, "padding": 10}, "responsive": {"schemaVersion": 1, "policy": "wrap", "minimumWidth": 180, "minimumHeight": 72, "aspect": 1.7777777778}}
     },
     "status-indicator": {
       "id": "status-indicator", "name": "Status and progress", "kind": "widget",
       "widgetType": "container", "componentType": "container", "family": "status-indicator",
       "placement": {"x": 0, "y": 0, "width": 2, "height": 1},
-      "presentation": {"visibleLabel": "Ready", "progress": 0, "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 4, "padding": 8}}
+      "presentation": {"visibleLabel": "Status", "surfaceOpacity": 1, "radius": 12, "layout": {"schemaVersion": 1, "mode": "column", "columns": 1, "rows": 1, "gap": 4, "padding": 8}}
     }
   },
   "appChildPreset": {
@@ -2548,6 +2549,38 @@
       {
         "tab": "Content",
         "scope": "presentation",
+        "key": "responsive",
+        "label": "Adaptive layout thresholds",
+        "type": "responsive",
+        "types": ["container"],
+        "families": ["adaptive-container"],
+        "schemaVersion": 1
+      },
+      {"tab":"Content","scope":"presentation","key":"hideStatusBadge","label":"Hide media status badges","type":"toggle","types":["library"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"fixedMedia","label":"Fixed title from a Kodi collection","type":"action","types":["library","container"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Layout","scope":"presentation","key":"flowAlign","label":"Wrapped row alignment","type":"choice","choices":["start","center","end"],"types":["container"],"families":["adaptive-container"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"filterStyle","label":"Filter display","type":"choice","choices":["chips","tabs","cycle"],"types":["container"],"families":["filter-bar"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"combineWatched","label":"Combine Watched with movie views","type":"toggle","types":["container"],"families":["filter-bar"],"schemaVersion":1},
+      {"tab":"Layout","scope":"presentation","key":"panelArtRight","label":"Artwork on the right","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Layout","scope":"presentation","key":"panelActionsFirst","label":"Actions above title","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Layout","scope":"presentation","key":"panelSummaryFirst","label":"Summary before metadata","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"hidePanelArt","label":"Hide artwork","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"hidePanelTitle","label":"Hide title","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"hidePanelMetadata","label":"Hide metadata","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {"tab":"Content","scope":"presentation","key":"hidePanelSummary","label":"Hide summary","type":"toggle","types":["container","library"],"families":["featured-panel","details-panel"],"schemaVersion":1},
+      {
+        "tab": "Content",
+        "scope": "presentation",
+        "key": "panelControls",
+        "label": "Controls and order",
+        "type": "buttonList",
+        "types": ["container","library"],
+        "families": ["featured-panel","action-bar","filter-bar","details-panel","dialog","drawer","quick-settings","device-controls"],
+        "schemaVersion": 1
+      },
+      {
+        "tab": "Content",
+        "scope": "presentation",
         "key": "pageMenuPages",
         "label": "Pages in this menu",
         "type": "buttonList",
@@ -2566,7 +2599,9 @@
         "choices": [
           {"name":"Text","value":"text"},
           {"name":"Cards","value":"summary"},
-          {"name":"Round buttons","value":"orb"}
+          {"name":"Round buttons","value":"orb"},
+          {"name":"Tabs","value":"tabs"},
+          {"name":"Carousel","value":"carousel"}
         ],
         "fallback": "text",
         "schemaVersion": 1

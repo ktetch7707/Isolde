@@ -502,6 +502,46 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         return validPresentationHeadingFlags({{key, v}}, section, container);
     if (key == "trailingAction")
         return validPresentationTrailingAction(value, section);
+    if (key == "hideStatusBadge")
+        return section && v.metaType().id() == QMetaType::Bool;
+    if (key == "fixedMedia")
+    {
+        // Only a canonical Kodi collection action can supply a fixed feature.
+        const auto link = v.toMap();
+        const auto type = link.value("type").toString();
+        return (container || value.contains("libraryKind")) && (type == "play-movie" || type == "open-show") &&
+               action(link) == link;
+    }
+    if (key == "flowAlign")
+        return container && v.metaType().id() == QMetaType::QString &&
+               QStringList{"start", "center", "end"}.contains(v.toString());
+    if (key == "filterStyle")
+        return container && v.metaType().id() == QMetaType::QString &&
+               QStringList{"chips", "tabs", "cycle"}.contains(v.toString());
+    if (key == "combineWatched")
+        return container && v.metaType().id() == QMetaType::Bool;
+    if (key == "panelArtRight" || key == "panelActionsFirst" || key == "panelSummaryFirst" ||
+        key == "hidePanelArt" || key == "hidePanelTitle" || key == "hidePanelSummary" || key == "hidePanelMetadata")
+        return (container || value.contains("libraryKind")) && v.metaType().id() == QMetaType::Bool;
+    if (key == "panelControls")
+    {
+        // The component can reference shell capabilities or existing page buttons, never executable text.
+        static const QSet<QString> controls{"back", "search", "settings", "sources", "inputs", "profiles", "volume-up",
+                                             "volume-down", "mute", "all", "recent", "watched", "continue",
+                                             "ascending", "descending", "play", "start", "queue", "close"};
+        if ((!container && !value.contains("libraryKind")) || v.metaType().id() != QMetaType::QVariantList || v.toList().size() > 32)
+            return false;
+        QSet<QString> seen;
+        for (const auto& control : v.toList())
+        {
+            const auto id = control.toString();
+            if (control.metaType().id() != QMetaType::QString || seen.contains(id) ||
+                !(controls.contains(id) || (id.startsWith("button:") && safeId(id.mid(7)))))
+                return false;
+            seen.insert(id);
+        }
+        return true;
+    }
     if (key == "pageMenuPages")
     {
         // Keep links bounded and declarative. The empty ID denotes the root page.
@@ -511,7 +551,8 @@ ComponentSchema::validPresentationField(const QString& key, const QVariant& v, c
         for (const auto& entry : v.toList())
         {
             const auto id = entry.toString();
-            if (entry.metaType().id() != QMetaType::QString || (!id.isEmpty() && !safeId(id)) ||
+            if (entry.metaType().id() != QMetaType::QString ||
+                (!id.isEmpty() && !safeId(id) && id != ":back" && !(id.startsWith(":section:") && safeId(id.mid(9)))) ||
                 visited.contains(id))
                 return false;
             visited.insert(id);
@@ -724,7 +765,9 @@ ComponentSchema::validPresentationStates(const QVariantMap& states)
                                          "labelSize", "labelBold", "labelSurfaceColor"};
     for (auto state = states.cbegin(); state != states.cend(); ++state)
     {
-        const auto parts = state.key().split('+', Qt::SkipEmptyParts);
+        auto parts = state.key().split('+');
+        if (parts.removeDuplicates() || (parts.size() > 1 && parts.contains("normal")))
+            return false;
         const bool validState = stateKeys.contains(state.key()) ||
             (parts.size() >= 2 && parts.size() <= 3 &&
              std::all_of(parts.cbegin(), parts.cend(),
@@ -2512,6 +2555,14 @@ ComponentSchema::action(const QVariantMap& input, QString* error)
     handlers.insert("play-movie", [](const QVariantMap& in, QString* err) { return actionCollection(in, "play-movie", err); });
     handlers.insert("open-show", [](const QVariantMap& in, QString* err) { return actionCollection(in, "open-show", err); });
     handlers.insert("open-page", [](const QVariantMap& in, QString* err) { return actionOpenPage(in, err); });
+    // Overlay actions are local references. They cannot contain a nested command or external destination.
+    handlers.insert("open-overlay", [](const QVariantMap& in, QString* err) {
+        const auto id = in.value("panelId");
+        if (id.metaType().id() != QMetaType::QString || !safeId(id.toString()) ||
+            in.size() != (in.contains("schemaVersion") ? 3 : 2))
+            return reject(err, "Choose a dialog or drawer on this page.");
+        return QVariantMap{{"schemaVersion", 1}, {"type", "open-overlay"}, {"panelId", id}};
+    });
     handlers.insert("show-page-in-panel", [](const QVariantMap& in, QString* err) {
         // Only named pages and component IDs can be addressed by a local panel action.
         auto result = actionOpenPage(in, err);
@@ -3047,7 +3098,8 @@ ComponentSchema::actions(const QVariantList& input, QString* error)
         const auto normalized = action(entry.toMap(), error);
         if (normalized.isEmpty())
             return {};
-        if (input.size() != 1 && normalized.value("type") == "show-page-in-panel")
+        if (input.size() != 1 && (normalized.value("type") == "show-page-in-panel" ||
+                                  normalized.value("type") == "open-overlay"))
         {
             if (error)
                 *error = "A page panel switch must be the only action on a component.";
@@ -3417,7 +3469,8 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
         for (auto it = targets.cbegin(); it != targets.cend(); ++it)
         {
             const auto target = it.value().toString();
-            if (!directions.contains(it.key()) || !safeId(target) || target == input.value("id").toString())
+            if (!directions.contains(it.key()) || it.value().metaType().id() != QMetaType::QString ||
+                !safeId(target) || target == input.value("id").toString())
                 return reject(error, "Invalid directional focus override.");
         }
         result["focusTargets"] = targets;
@@ -3437,14 +3490,20 @@ ComponentSchema::component(const QVariantMap& input, bool deriveSource, QString*
                 const auto sources = it.value().toList();
                 if (sources.size() > 8 || sources.isEmpty())
                     return reject(error, "Shared filters must reference between one and eight stable component identities.");
+                QSet<QString> seen;
                 for (const auto& filterSource : sources)
-                    if (!safeId(filterSource.toString()) ||
+                {
+                    if (filterSource.metaType().id() != QMetaType::QString || seen.contains(filterSource.toString()) ||
+                        !safeId(filterSource.toString()) ||
                         filterSource.toString() == input.value("id").toString())
                         return reject(error, "Invalid shared-filter component identity.");
+                    seen.insert(filterSource.toString());
+                }
                 continue;
             }
             const auto sourceId = it.value().toString();
-            if (!bindingKeys.contains(it.key()) || !safeId(sourceId) || sourceId == input.value("id").toString())
+            if (!bindingKeys.contains(it.key()) || it.value().metaType().id() != QMetaType::QString ||
+                !safeId(sourceId) || sourceId == input.value("id").toString())
                 return reject(error, "Component bindings must reference a valid stable component identity.");
         }
         result["bindings"] = bindings;

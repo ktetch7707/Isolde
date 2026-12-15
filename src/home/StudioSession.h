@@ -117,7 +117,8 @@ class StudioSession final : public QObject
                           const QSet<QString>& pageIds) const;
     void
     inspectComponentItem(const QJsonObject& item, const QString& pageId, QVariantList& findings,
-                         const QJsonObject& actionVal, const QSet<QString>& pageIds) const;
+                         const QJsonObject& actionVal, const QSet<QString>& pageIds,
+                         const QHash<QString, QJsonObject>& nodes) const;
     bool
     editorLocked() const
     {

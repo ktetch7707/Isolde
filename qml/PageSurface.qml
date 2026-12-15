@@ -93,6 +93,7 @@ Item {
     }
     function handleCommand(command){
         if(editing){editor.handleCommand(command);return}
+        if(content.pageActionsOpen || content.capturingInput){content.handleCommand(command);return}
         if(command===inputManager.home){closeAll();return}
         if(command===inputManager.back){if(content.widgetActive || content.groupActive)content.handleCommand(command);else back();return}
         if(command===inputManager.search){searchRequested();return}
@@ -127,6 +128,7 @@ Item {
         onSearchRequested:root.searchRequested()
         onAllAppsRequested:origin=>root.allAppsRequested(origin)
         onSettingsRequested:section=>{if(section===1)root.beginEditing();else root.settingsRequested(section)}
+        onPageBackRequested:root.back()
     }
     CustomizeHomeView {
         id:editor;anchors.fill:parent;visible:root.editing;layoutModel:root.layoutModel;provider:root.provider;initialPageId:root.activeId
