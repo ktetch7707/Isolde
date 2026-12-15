@@ -2492,7 +2492,9 @@ class SourcesJourneyContracts(unittest.TestCase):
                         oracle.remove_backed_up_reports(root,[dict(backups[0],**{field:value})],preserve_recent=False)
                 with self.assertRaisesRegex(RuntimeError,'Mounted'):
                     oracle.remove_backed_up_reports(root,backups,[root/'runs/ended'],preserve_recent=False)
-                removed = oracle.remove_backed_up_reports(root,[*backups,capture_backup],
+                with self.assertRaisesRegex(RuntimeError,'Invalid report'):
+                    oracle.remove_backed_up_reports(root,[capture_backup]*16385)
+                removed = oracle.remove_backed_up_reports(root,[*backups,*([capture_backup]*1025)],
                     protected={root/'runs/pinned'},preserve_recent=False)
             self.assertEqual(removed,[backups[0],capture_backup])
             self.assertFalse(capture.exists())

@@ -102,7 +102,7 @@ try {
             Where-Object { $_.Name -cmatch '^(?:evidence-[a-z0-9-]+-[0-9]+\.tar\.gz|studio-test-[a-z0-9-]+\.png)$' -and
                 $_.Directory.Parent.Name -cmatch '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' -and
                 !(($_.Attributes -bor $_.Directory.Attributes -bor $_.Directory.Parent.Attributes) -band [IO.FileAttributes]::ReparsePoint) } |
-            Sort-Object Length -Descending | Select-Object -First 1024 | ForEach-Object {
+            Sort-Object Length -Descending | Select-Object -First 16384 | ForEach-Object {
                 @{ runId = $_.Directory.Parent.Name; evidenceName = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
             })
         $evidenceReceipt = Join-Path $local 'host-visual-backups.json'

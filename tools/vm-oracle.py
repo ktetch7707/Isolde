@@ -300,7 +300,7 @@ def suite_selection(suite):
     if suite == "remote_bindings":
         pattern = "^(remote_bindings|studio_shell)$"
     if suite == "skin_pairs":
-        pattern = "^(studio_design_contracts|studio_shell)$"
+        pattern = "^(studio_design_contracts|studio_shell|studio_workflows)$"
     if suite == "shell_appearance":
         pattern = "^(studio_selection|studio_shell|surface_appearance_contracts|home_component_navigation)$"
     if suite == "studio_visuals":
@@ -1790,7 +1790,7 @@ class Oracle:
                 expected = {"software_updates", "software_updates_qml", "signing_keys",
                             "update_appliance", "desktop_deb_packaging"}
             if suite == "skin_pairs":
-                expected = {"studio_design_contracts", "studio_shell"}
+                expected = {"studio_design_contracts", "studio_shell", "studio_workflows"}
             if suite == "vpn":
                 expected = {"vpn_setup", "vpn_launch"}
             if suite == "sources":
@@ -2079,7 +2079,7 @@ class Oracle:
         if shutil.disk_usage(self.root).free<minimum_gib*1024**3:
             copies=self.run/'host-visual-backups.json'
             if copies.exists() or copies.is_symlink():
-                if copies.resolve()!=copies or not copies.is_file() or copies.stat().st_size>262144:
+                if copies.resolve()!=copies or not copies.is_file() or copies.stat().st_size>6*1024**2:
                     raise RuntimeError('Unsafe visual evidence backup receipt')
                 removed=remove_backed_up_reports(
                     self.root,json.loads(copies.read_text()),mounts,
@@ -3372,7 +3372,7 @@ def remove_backed_up_archives(root, backups, mounts=(), preserve_recent=False, t
 
 def remove_backed_up_reports(root, backups, mounts=(), protected=(), target_free=3*1024**3, preserve_recent=True):
     """Reclaim exported reports and captures only when the host copy has identical bytes."""
-    if root.resolve()!=root or not isinstance(backups,list) or len(backups)>1024:raise RuntimeError('Invalid report backup maintenance')
+    if root.resolve()!=root or not isinstance(backups,list) or len(backups)>16384:raise RuntimeError('Invalid report backup maintenance')
     runs=root/'runs';removed=[]
     if type(preserve_recent) is not bool:raise RuntimeError('Invalid report retention policy')
     recent=set(sorted((p for p in runs.iterdir() if p.is_dir() and not p.is_symlink() and (p/'report.tar.gz').is_file()),key=lambda p:(p/'report.tar.gz').stat().st_mtime,reverse=True)[:3]) if preserve_recent else set()
