@@ -421,7 +421,9 @@ Item {
     readonly property real cardGap:(style.cardGap===undefined?16:style.cardGap)*unit
     readonly property real posterHeight:listMode?0:(style.libraryPosterHeight || 0)*unit
     readonly property real squareSize:Math.max(0,Math.min(grid.cellWidth-cardGap,posterHeight || grid.cellWidth-cardGap))
-    readonly property real panelInset:style.panelColor?(style.padding ?? 12)*unit:chrome?5:0
+    // An opacity-only panel inherits the live palette instead of pinning a starter's colors.
+    readonly property bool hasPanel:!!style.panelColor || style.panelOpacity!==undefined
+    readonly property real panelInset:hasPanel?(style.padding ?? 12)*unit:chrome?5:0
     // Keep narrow shelf toolbars legible as focus moves beyond the visible buttons.
     onToolbarIndexChanged: if(toolbar.count)toolbar.positionViewAtIndex(toolbarIndex,ListView.Contain)
     signal engage()
@@ -648,8 +650,8 @@ Item {
         }
     }
     Rectangle {
-        anchors.fill:parent;visible:!!(root.runtimeStyle.surfaceColor || root.style.panelColor) && !root.nowPlaying
-        color:root.runtimeStyle.surfaceColor || root.style.panelColor || "transparent";opacity:root.runtimeStyle.surfaceOpacity ?? root.style.panelOpacity ?? 1
+        anchors.fill:parent;visible:!!(root.runtimeStyle.surfaceColor || root.hasPanel) && !root.nowPlaying
+        color:root.runtimeStyle.surfaceColor || root.style.panelColor || emptyPalette.surface;opacity:root.runtimeStyle.surfaceOpacity ?? root.style.panelOpacity ?? 1
         radius:root.style.radius ?? 14
     }
     Column {
@@ -826,7 +828,7 @@ Item {
                 MouseArea {anchors.fill:parent;onClicked:{root.engage();root.recoverShelf()}}
             }
         }
-        Text {visible:!root.setupPreview && (root.usingSamples || !root.needsMediaSetup && root.chrome && (!root.style.panelColor || root.client && !!root.client.playlistStatus));textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
+        Text {visible:!root.setupPreview && (root.usingSamples || !root.needsMediaSetup && root.chrome && (!root.hasPanel || root.client && !!root.client.playlistStatus));textFormat:Text.PlainText; width:parent.width;elide:Text.ElideRight;text:root.usingSamples?"Design samples · not your library or viewing history":root.readOnly?"Read-only Kodi preview · playback and refresh are intercepted":root.music && root.client && root.client.playlistStatus?root.client.playlistStatus:(root.client?root.client.status:"")+" · OK enters / plays · Menu details · Back leaves widget";color:root.appearance.mutedColor || "#AAA5AF";font.pixelSize:12 }
     }
     Rectangle {
         anchors.fill:parent;visible:!root.games && !root.unifiedGuide && !!root.details;color:root.appearance.surfaceColor || "#202126";radius:12

@@ -82,9 +82,18 @@ Item {
             width:root.horizontal?(list.width-(root.capacity-1)*list.spacing)/root.capacity:list.width
             height:root.horizontal?list.height:(list.height-(root.capacity-1)*list.spacing)/root.capacity
             scale:root.centered && root.selected!==index ? 0.78 : 1
+            // Short tabs have room for one centered label. Keep current-page
+            // emphasis separate from the moving remote focus outline.
+            readonly property bool tabEntry:root.style.pageMenuEntryStyle==="tabs"
             item:({name:modelData.name,current:modelData.id===root.activeId,appSymbol:modelData.name.slice(0,1),
-                presentation:Object.assign({},root.style,{variant:root.centered?"summary":root.style.pageMenuEntryStyle || "text",layout:undefined})})
+                presentation:Object.assign({},tabEntry?{bodyAlign:"center",bodyPadding:0,bodyLines:1,bodyWrap:false,bodyBold:modelData.id===root.activeId}: {},root.style,{variant:tabEntry?"text":root.centered?"summary":root.style.pageMenuEntryStyle || "text",layout:undefined})})
             appearance:root.appearance;unit:root.unit
+            Rectangle {
+                visible:parent.tabEntry && parent.modelData.id===root.activeId
+                anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter
+                width:parent.width*.7;height:Math.max(2,(root.style.borderWidth || 2)*root.unit)
+                color:root.style.focusColor || root.appearance.focusColor || parent.selColor
+            }
             selected:(root.engaged || root.highlighted) && root.selected===index
             onActivated:{if(!root.readOnly){root.engage();root.activate(index)}}
         }
