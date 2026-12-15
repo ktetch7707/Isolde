@@ -263,6 +263,32 @@ Item {
             compare(studioFixture.disk(), original)
         }
 
+        // Blank must be reachable through the same setup controls as a populated starter.
+        function test_blank_layout_preview_keeps_profile_unchanged() {
+            setupState.complete = false
+            const original = studioFixture.disk()
+            const wizard = createTemporaryObject(setupWizardComponent, parent)
+            verify(wizard !== null)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "layout")
+            const index = wizard.choices.indexOf("Blank")
+            verify(index >= 0)
+            for (let i = 0; i < index; i++) keyClick(Qt.Key_Down)
+            compare(wizard.selected, index)
+            keyClick(Qt.Key_Return)
+            compare(wizard.step, "build")
+            verify(wizard.previewHome !== null)
+            compare(wizard.previewHome.items.length, 0)
+            wizard.focusChoice(3)
+            keyClick(Qt.Key_Return)
+            verify(wizard.trying)
+            keyClick(Qt.Key_Escape)
+            verify(!wizard.trying)
+            compare(studioFixture.disk(), original)
+        }
+
         // A failed save keeps the retry focused and permits session-only access.
         function test_setup_failed_save_keeps_an_actionable_exit() {
             setupState.complete = false

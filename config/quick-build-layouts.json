@@ -3220,6 +3220,35 @@
           "schemaVersion": 1
         }
       }
+    },
+    {
+      "id": "layout-blank",
+      "name": "Blank",
+      "description": "Start with an empty Home and no extra pages. Choose Edit Home, then Add component to begin.",
+      "layout": {
+        "schemaVersion": 2,
+        "components": [],
+        "categories": [],
+        "pages": [],
+        "composition": {
+          "schemaVersion": 1,
+          "enabled": true,
+          "pageNavigation": "none",
+          "headerMode": "identity",
+          "identity": "Home",
+          "headerControls": ["settings", "edit"],
+          "fit": false,
+          "grid": {
+            "mode": "screen",
+            "columns": 8,
+            "rows": 5,
+            "margin": 10,
+            "gap": 8,
+            "snap": true,
+            "overlap": false
+          }
+        }
+      }
     }
   ],
   "themes": [

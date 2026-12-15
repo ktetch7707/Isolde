@@ -131,7 +131,7 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
         std::any_of(previewTitles.cbegin(), previewTitles.cend(),
                     [](const auto& value) { return !validName(value.toString()); }) ||
         recommendations.isEmpty() || recommendations.size() > 8 ||
-        entries.isEmpty() || entries.size() > 8 || !object.value("pages").isArray() ||
+        entries.isEmpty() || entries.size() > 9 || !object.value("pages").isArray() ||
         object.value("pages").toArray().isEmpty() || !object.value("themes").isArray() ||
         object.value("themes").toArray().isEmpty() || object.value("themes").toArray().size() > 12)
         return {};
@@ -146,6 +146,7 @@ QJsonObject quickBuildCatalog(const QString& defaultPath)
         if (entry.size() != 4 || !id.startsWith("layout-") || !ComponentSchema::safeId(id) ||
             ids.contains(id) || !validName(name) || description.trimmed().isEmpty() ||
             description.size() > 240 || layout.value("schemaVersion").toDouble(-1) != 2 ||
+            (layout.contains("pages") && (!layout["pages"].isArray() || !layout["pages"].toArray().isEmpty())) ||
             layout.contains("theme") || layout.contains("activeSkinId"))
             return {};
         ids.insert(id);
@@ -843,7 +844,9 @@ QJsonObject HomeLayout::quickSetupSnapshot(const QString& id, const QVariantMap&
             if (entry.value("id").toString() == id)
             {
                 auto layout = entry.value("layout").toObject();
-                layout["pages"] = catalog.value("pages");
+                // An explicit empty page list opts out of the shared starter library.
+                if (!layout.contains("pages"))
+                    layout["pages"] = catalog.value("pages");
                 layout["rootPage"] = QJsonObject{{"name", tr("Home")}, {"visible", true}, {"position", 0}};
                 snapshot = {{"schemaVersion", 1}, {"name", entry.value("name")},
                             {"layout", layout}, {"assets", QJsonObject{}}};

@@ -123,7 +123,7 @@ void StudioDesignTests::originalSkinPairsMatchAndThemesCanBeSwapped()
     HomeLayout home(&registry);
     const auto defaultPath = QFINDTESTDATA("../config/default-home-layout.json");
     QVERIFY(home.load(defaultPath, dir.filePath("home.json")));
-    QCOMPARE(home.skinLayoutChoices().size(), 12);
+    QCOMPARE(home.skinLayoutChoices().size(), 13);
     const auto before = home.committedDocument();
     const auto artifacts = qEnvironmentVariable("ISOLDE_TEST_ARTIFACTS");
     for (const auto& id : {QString("builtin-default"), QString("builtin-lounge"),
@@ -185,7 +185,7 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
                              {"accent", "#cc77aa"},
                              {"highlight", "#88ccff"}};
     const auto layouts = home.quickBuildLayouts();
-    QCOMPARE(layouts.size(), 8);
+    QCOMPARE(layouts.size(), 9);
     const auto themes = home.quickBuildThemes();
     QCOMPARE(themes.size(), 6);
     for (const auto& value : layouts)
@@ -197,7 +197,15 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
             auto* candidate = qobject_cast<HomeLayout*>(home.openQuickSetupPreview(id, palette));
             QVERIFY2(candidate && candidate != &home, qPrintable(id + ": " + home.errorString()));
             QCOMPARE(candidate->appearance()["surfaceColor"].toString(), palette.value("cards").toString().toLower());
-            QVERIFY(candidate->pages().size() >= 10);
+            if (id == "layout-blank")
+            {
+                QVERIFY(candidate->components().isEmpty());
+                QVERIFY(candidate->pages().isEmpty());
+                const auto controls = candidate->composition().value("headerControls").toStringList();
+                QVERIFY(controls.contains("settings") && controls.contains("edit"));
+            }
+            else
+                QVERIFY(candidate->pages().size() >= 10);
             QCOMPARE(home.committedDocument(), before);
         }
     }
@@ -235,6 +243,13 @@ StudioDesignTests::quickSetupPreviewsAndAppliesStarterWithPaletteAtomically()
     QCOMPARE(home.appearance()["surfaceColor"].toString(), QString("#222222"));
     QCOMPARE(home.backgroundStart(), QString("#111111"));
     QVERIFY(home.focusOrigin().isEmpty());
+    QVERIFY(home.undoQuickSetup());
+    QCOMPARE(home.committedDocument(), before);
+    // A blank design must remain editable and reversible after activation.
+    QVERIFY2(home.applyStudioPair("layout-blank", "builtin-default", colors), qPrintable(home.errorString()));
+    QVERIFY(home.components().isEmpty());
+    QVERIFY(home.pages().isEmpty());
+    QCOMPARE(home.backgroundStart(), QString("#111111"));
     QVERIFY(home.undoQuickSetup());
     QCOMPARE(home.committedDocument(), before);
     QVERIFY(home.applyQuickSetup("builtin-compact-launcher", colors));

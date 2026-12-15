@@ -95,7 +95,7 @@ Rectangle {
         const starter=quickStarters[quickStarter]
         if(!starter || !quickScheme || mode!=="quick")return
         previewModel=layoutModel.previewStudioPair(starter.id,quickScheme.id,Object.keys(customColors).length?quickColors:{})
-        message=previewModel?"":layoutModel.errorString || qsTr("Choose another layout or palette.")
+        message=previewModel?(quickStep==="layout"?starter.description || "":""):layoutModel.errorString || qsTr("Choose another layout or palette.")
     }
     // Publish layout and palette through one atomic setup operation.
     function applyQuick() {
@@ -216,7 +216,7 @@ Rectangle {
                 refreshQuickPreview();return
             }
             if(command!==inputManager.confirm && command!==inputManager.navigateRight)return
-            if(quickStep==="layout"){quickStep="palette";return}
+            if(quickStep==="layout"){quickStep="palette";message="";return}
             if(quickStep==="palette"){quickStep="build";buildIndex=0;message="";return}
             if(buildIndex===0){
                 if(!previewModel)return
